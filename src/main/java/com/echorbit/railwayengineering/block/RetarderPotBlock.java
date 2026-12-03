@@ -1,7 +1,7 @@
 package com.echorbit.railwayengineering.block;
 
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
-import com.echorbit.railwayengineering.logic.YardSpec;
+import com.echorbit.railwayengineering.logic.RetarderDrive;
 import com.mojang.serialization.MapCodec;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
@@ -23,8 +23,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * 减速顶（对应现实里的油气减速顶 / Dowty 型）：装在钢轨内侧或外侧，无外部能源。
- * 车辆速度低于临界速度时顶帽被压下去、不起作用；高于临界速度才顶住车轮起制动作用。
+ * 减速顶：装在钢轨内侧或外侧，无外部能源。车辆速度低于临界速度时顶帽被压下去、不起作用；
+ * 高于临界速度才顶住车轮，产生制动作用。
  */
 public class RetarderPotBlock extends FacingBlock implements EntityBlock {
     public static final MapCodec<RetarderPotBlock> CODEC = simpleCodec(RetarderPotBlock::new);
@@ -37,11 +37,11 @@ public class RetarderPotBlock extends FacingBlock implements EntityBlock {
     public static final BooleanProperty PRESSED = BooleanProperty.create("pressed");
 
     /**
-     * 碰撞箱只有 2/16 格高，和原版按钮一致。
+     * 碰撞箱只有 2/16 格高，与原版按钮一致。
      * <p>
-     * 减速顶本来就只有顶帽露出轨面，早期版本按模型高度给了 9.3/16 的碰撞箱，
-     * 结果列车经过时会被这一格"顶"住——Create 的列车碰撞是逐格检测的，
-     * 方块顶面高出轨面多少就卡多少。压低到按钮那种高度后，列车只当它是道砟。
+     * 顶帽本应只有一小截露出轨面，若按模型高度给碰撞箱，列车经过时会被这一格顶住——
+     * Create 的列车碰撞是逐格检测的，方块顶面高出轨面多少就卡多少。压到按钮那种高度后，
+     * 列车只当它是道砟。
      */
     private static final VoxelShape SHAPE = Block.box(4.5, 0.0, 4.5, 11.5, 2.0, 11.5);
     /** 压下去时的碰撞箱：比顶起时低 0.4，和原版按钮踩下去一样。 */
@@ -72,14 +72,14 @@ public class RetarderPotBlock extends FacingBlock implements EntityBlock {
     }
 
     /**
-     * 右键切换临界速度档位。对应用户侧的"可调顶"：同一个顶群，头部可以调低提前减速，
-     * 尾部调高避免抱死。真正的可控顶（电缆 + 集中控制）以后接联锁柜再说。
+     * 右键切换临界速度档位。同一条线上连续布置时，头部可以调低提前减速，尾部调高避免抱死。
+     * 真正的可控顶（电缆 + 集中控制）以后接联锁柜再说。
      */
     @Override
     public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (level.getBlockEntity(pos) instanceof RetarderPotBlockEntity pot) {
             if (!level.isClientSide) {
-                double kmh = YardSpec.blocksPerTickToKmh(pot.cycleCritical());
+                double kmh = RetarderDrive.blocksPerTickToKmh(pot.cycleCritical());
                 player.displayClientMessage(
                         Component.translatable("message.create_railway_engineering.pot_critical",
                                 String.format(Locale.ROOT, "%.1f", kmh)), true);

@@ -10,7 +10,7 @@ import net.neoforged.fml.ModList;
  * 这正是 SimuRail 远端手持控制器使用的通道，最终走它的正常制动力结算，
  * 不会绕过轮轨摩擦模型。
  *
- * <p>三条从 0.1.4 源码里核实过的硬约束（以前不知道，白调了一版）：
+ * <p>三条硬约束，均按 0.1.4 的实现核对，改动前请先复看：
  * <ul>
  *   <li>覆盖值带时间戳，{@code now - 时间戳 > 2} 就被丢掉——**必须每 tick 刷新**，
  *       隔 2 tick 刷一次的写法正好卡在边界上。</li>
@@ -141,7 +141,7 @@ public final class SimuRailBridge {
      *
      * <p>留这个入口是因为"格/秒还是格/刻"不能想当然：换错了要么永远不到临界速度
      * （差 20 倍 → 完全不刹车），要么见车就顶死。{@link RetarderDrive} 拿它和
-     * 世界坐标采样对比，现场标定系数。
+     * 世界坐标采样对比，现场比对得出的系数。
      */
     public static double speedRaw(Object bogeyEntity) {
         resolve();

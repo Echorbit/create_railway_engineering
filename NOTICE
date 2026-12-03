@@ -1,0 +1,26 @@
+机械动力：铁道工程 (Create: Railway Engineering)
+Copyright 2026 Echorbit
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------
+
+第三方组件 / Third-party components
+
+本项目不含第三方源代码。运行时通过公开 API 与以下模组交互：
+
+  Create          MIT                 https://github.com/Creators-of-Create/Create
+  Create Simurail MIT                 https://github.com/Crystaelix/Create-Simurail
+  Sable           PolyForm Shield     https://github.com/ryanhcode/sable
+
+上述模组不随本模组分发，此处列出的名称仅用于说明运行环境。

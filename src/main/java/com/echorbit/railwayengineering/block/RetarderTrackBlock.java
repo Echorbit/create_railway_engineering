@@ -2,6 +2,7 @@ package com.echorbit.railwayengineering.block;
 
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.item.TrackDeviceItem;
+import com.echorbit.railwayengineering.logic.RetarderDrive;
 import com.mojang.serialization.MapCodec;
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackMaterial;
@@ -32,8 +33,7 @@ import net.minecraft.world.phys.BlockHitResult;
  *
  * <p>铺设走 Create 的 {@code TrackBlockItem} / {@code TrackPlacement}：
  * 两点选线、曲线、坡道、自动接轨都由 Create 自己完成，铺出来的形状值与本类
- * blockstate 一一对应。曲线、坡道、交叉段铺得出来，但<b>上面没有减速顶</b>
- * ——真实编组场的制动位也只在直股上。
+ * blockstate 一一对应。曲线、坡道、交叉段铺得出来，但<b>上面没有减速顶</b>：顶只落在直股上。
  *
  * <p>新增的只有两件事：
  * <ul>
@@ -184,7 +184,7 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
             return InteractionResult.PASS;
         }
         if (!level.isClientSide) {
-            double kmh = com.echorbit.railwayengineering.logic.YardSpec.blocksPerTickToKmh(track.cycleCritical());
+            double kmh = RetarderDrive.blocksPerTickToKmh(track.cycleCritical());
             player.displayClientMessage(
                     Component.translatable("message.create_railway_engineering.pot_critical",
                             String.format(Locale.ROOT, "%.1f", kmh)), true);
