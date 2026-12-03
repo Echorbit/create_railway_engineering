@@ -1,0 +1,1012 @@
+{
+  "variants": {
+    "shape=none,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "minecraft:block/air"
+    },
+    "shape=none,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "minecraft:block/air"
+    },
+    "shape=zo,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo"
+    },
+    "shape=zo,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=zo,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_zo_pressed"
+    },
+    "shape=xo,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo"
+    },
+    "shape=xo,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=xo,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create_railway_engineering:block/retarder_track_xo_pressed"
+    },
+    "shape=pd,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/diag"
+    },
+    "shape=pd,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/diag"
+    },
+    "shape=nd,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=nd,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/diag_2"
+    },
+    "shape=an,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=an,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 180
+    },
+    "shape=as,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=as,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending"
+    },
+    "shape=ae,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=ae,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 270
+    },
+    "shape=aw,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=aw,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/ascending",
+      "y": 90
+    },
+    "shape=tn,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=tn,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 180
+    },
+    "shape=ts,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=ts,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport"
+    },
+    "shape=te,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=te,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 270
+    },
+    "shape=tw,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=tw,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/teleport",
+      "y": 90
+    },
+    "shape=cr_o,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_o,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_ortho"
+    },
+    "shape=cr_d,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_d,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_diag"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdx,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_xo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_pdz,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d1_zo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndx,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_xo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=false,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=false,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=false,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=false,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=false,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=true,pressed=false,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=true,pressed=false,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=true,pressed=true,mounted=false": {
+      "model": "create:block/track/cross_d2_zo"
+    },
+    "shape=cr_ndz,waterlogged=true,turn=true,pressed=true,mounted=true": {
+      "model": "create:block/track/cross_d2_zo"
+    }
+  }
+}

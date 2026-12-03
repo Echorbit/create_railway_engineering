@@ -1,0 +1,11 @@
+{
+  "itemGroup.create_railway_engineering": "机械动力：铁道工程",
+  "block.create_railway_engineering.retarder_pot": "减速顶",
+  "block.create_railway_engineering.retarder_pot.desc": "连续调速设备。轨腰内侧的顶帽被车轮压下，靠摩擦吸收动能，不需要外部能源。",
+  "block.create_railway_engineering.retarder_pot.hint": "对着任意列车直轨（机械动力、汽鸣铁道均可）使用，整格换成带一对减速顶的轨道；对着别处使用则放一台地面减速顶。高于临界速度才出力，右键切换档位。",
+  "block.create_railway_engineering.retarder_track": "带减速顶的列车轨道",
+  "block.create_railway_engineering.retarder_track.desc": "两根钢轨内侧各带一台减速顶的列车轨道。连接、信号、车站、联锁与普通轨道完全一致。",
+  "block.create_railway_engineering.retarder_track.hint": "像普通轨道一样两点选线铺设；曲线与坡道段铺成普通轨道外观。直股上物理转向架压过时顶帽下沉并制动，连铺几格才明显。右键切换临界速度。",
+  "create_railway_engineering.msg.retarder_track.exists": "这一格已经是带减速顶的轨道了",
+  "message.create_railway_engineering.pot_critical": "减速顶临界速度：%s km/h"
+}

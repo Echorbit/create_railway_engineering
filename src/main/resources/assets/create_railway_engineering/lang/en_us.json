@@ -1,0 +1,11 @@
+{
+  "itemGroup.create_railway_engineering": "Create: Railway Engineering",
+  "block.create_railway_engineering.retarder_pot": "Retarder Pot",
+  "block.create_railway_engineering.retarder_pot.desc": "Continuous speed control: a cap set inside the rail web is pressed down by each wheel and absorbs energy through friction. No external power.",
+  "block.create_railway_engineering.retarder_pot.hint": "Use on any straight train track (Create or Steam 'n' Rails) to swap that block for one with a pair of pots; use elsewhere to place a ground unit. Brakes only above its critical speed; right-click to cycle it.",
+  "block.create_railway_engineering.retarder_track": "Retarder Track",
+  "block.create_railway_engineering.retarder_track.desc": "Train track with a retarder pot inside each rail. Connections, signals, stations and interlocking treat it exactly like plain track.",
+  "block.create_railway_engineering.retarder_track.hint": "Lay it like normal track: click a start point, then an end point; curves and slopes come out as plain track. On straight runs a passing physical bogey sinks the cap and is braked. Lay several in a row for a visible drop. Right-click cycles the critical speed.",
+  "create_railway_engineering.msg.retarder_track.exists": "This track already has retarder pots",
+  "message.create_railway_engineering.pot_critical": "Retarder critical speed: %s km/h"
+}

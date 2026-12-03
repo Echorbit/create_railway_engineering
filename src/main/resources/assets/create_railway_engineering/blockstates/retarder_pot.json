@@ -1,0 +1,64 @@
+{
+  "variants": {
+    "facing=north,active=false,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot"
+    },
+    "facing=east,active=false,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 90
+    },
+    "facing=south,active=false,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 180
+    },
+    "facing=west,active=false,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 270
+    },
+    "facing=north,active=true,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot"
+    },
+    "facing=east,active=true,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 90
+    },
+    "facing=south,active=true,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 180
+    },
+    "facing=west,active=true,pressed=false": {
+      "model": "create_railway_engineering:block/retarder_pot",
+      "y": 270
+    },
+    "facing=north,active=false,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed"
+    },
+    "facing=east,active=false,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 90
+    },
+    "facing=south,active=false,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 180
+    },
+    "facing=west,active=false,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 270
+    },
+    "facing=north,active=true,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed"
+    },
+    "facing=east,active=true,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 90
+    },
+    "facing=south,active=true,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 180
+    },
+    "facing=west,active=true,pressed=true": {
+      "model": "create_railway_engineering:block/retarder_pot_pressed",
+      "y": 270
+    }
+  }
+}

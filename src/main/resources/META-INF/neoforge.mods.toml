@@ -1,0 +1,50 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "create_railway_engineering"
+version = "${file.jarVersion}"
+displayName = "机械动力：铁道工程"
+authors = "Echorbit"
+description = '''
+机械动力：铁道工程（Create: Railway Engineering）——只做编组场里最基础的一件设备：减速顶。
+
+减速顶是油气式连续调速设备，没有外部能源：车轮压过顶帽时把它顶回去，
+高于临界速度才出力，压回临界速度就撒手。本模组提供两种形态：
+
+  · 减速顶：装在轨旁的单台设备，也可以对着任意列车直轨装上一对；
+  · 带减速顶的列车轨道：像普通轨道一样铺设，直股自带一对减速顶与压下动画。
+
+车辆检测与制动交给 Create SimuRail 的物理转向架（可选依赖）；
+不生成列车、不做调度。所有模型与贴图自绘。
+'''
+
+[[dependencies.create_railway_engineering]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.create_railway_engineering]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.create_railway_engineering]]
+modId = "create"
+type = "required"
+versionRange = "[6.0.0,)"
+ordering = "NONE"
+side = "BOTH"
+
+# 只有装了它，才认得出物理转向架；没装时减速顶照常安装，只是没有车可顶。
+[[dependencies.create_railway_engineering]]
+modId = "simurail"
+type = "optional"
+versionRange = "[0.1.4,)"
+ordering = "NONE"
+side = "BOTH"
