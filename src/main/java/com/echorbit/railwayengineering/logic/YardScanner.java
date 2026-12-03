@@ -75,11 +75,32 @@ public final class YardScanner {
     /**
      * 找设备附近的转向架。
      *
-     * @param axis       轨道走向
+     * @param axis       轨道走向（单轴）
      * @param radius     水平半径（格）
      * @param lateralTol 横向容差，超过视为不在本股道
      */
     public static List<Contact> contacts(Level level, BlockPos center, Direction axis, int radius, double lateralTol) {
+        return contacts(level, center, axis.getStepX(), axis.getStepZ(), radius, lateralTol);
+    }
+
+    /**
+     * 找设备附近的转向架，轨道走向用向量表示。
+     *
+     * <p>之所以不用 {@link Direction}：平地 45° 斜线（PD / ND）的走向是
+     * (±1, 0, ±1)，任何枚举都表达不了。这里对传入向量做归一化，
+     * 于是 (1,1) 也得到真实的格数，不会把 along / lateral 放大 √2 倍。
+     */
+    public static List<Contact> contacts(Level level, BlockPos center, double ax, double az,
+                                         int radius, double lateralTol) {
+        double len = Math.hypot(ax, az);
+        if (len < 1.0E-6) {
+            ax = 0;
+            az = 1;
+            len = 1;
+        }
+        ax /= len;
+        az /= len;
+
         List<Contact> found = new ArrayList<>();
         Set<BlockEntity> seen = new HashSet<>();
         double cx = center.getX() + 0.5;
@@ -96,7 +117,7 @@ public final class YardScanner {
                         continue;
                     }
                     add(found, p, be, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
-                            cx, cy, cz, axis, lateralTol, radius);
+                            cx, cy, cz, ax, az, lateralTol, radius);
                 }
             }
         }
@@ -107,7 +128,7 @@ public final class YardScanner {
                 continue;
             }
             add(found, b.localPos(), b.entity(), b.x(), b.y(), b.z(),
-                    cx, cy, cz, axis, lateralTol, radius);
+                    cx, cy, cz, ax, az, lateralTol, radius);
         }
         return found;
     }
@@ -115,14 +136,14 @@ public final class YardScanner {
     private static void add(List<Contact> found, BlockPos localPos, BlockEntity be,
                             double wx, double wy, double wz,
                             double cx, double cy, double cz,
-                            Direction axis, double lateralTol, int radius) {
+                            double ax, double az, double lateralTol, int radius) {
         if (Math.abs(wy - cy) > 2.5) {
             return;
         }
         double dx = wx - cx;
         double dz = wz - cz;
-        double along = dx * axis.getStepX() + dz * axis.getStepZ();
-        double lateral = Math.abs(dx * axis.getStepZ() - dz * axis.getStepX());
+        double along = dx * ax + dz * az;
+        double lateral = Math.abs(dx * az - dz * ax);
         // 沿轨方向放宽到 radius + 1.5（车身长度方向会有小数），横向严格按股道判
         if (Math.abs(along) > radius + 1.5 || lateral > lateralTol) {
             return;

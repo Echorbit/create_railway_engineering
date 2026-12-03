@@ -1,7 +1,7 @@
 package com.echorbit.railwayengineering;
 
 import com.echorbit.railwayengineering.command.ProbeCommand;
-import com.echorbit.railwayengineering.logic.WrenchRemoval;
+import com.echorbit.railwayengineering.logic.WrenchInteraction;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.echorbit.railwayengineering.registry.ModBlocks;
 import com.echorbit.railwayengineering.registry.ModCreativeTab;
@@ -24,6 +24,10 @@ import net.neoforged.neoforge.common.NeoForge;
 public class CreateRailwayEngineering {
     public static final String MODID = "create_railway_engineering";
 
+    /** 诊断用日志：轨道渲染接线、减速顶判定都往这里写，方便区分"没生效"和"没接上"。 */
+    public static final org.slf4j.Logger LOGGER =
+            com.mojang.logging.LogUtils.getLogger();
+
     public CreateRailwayEngineering(IEventBus modBus, ModContainer container) {
         ModBlocks.BLOCKS.register(modBus);
         ModItems.ITEMS.register(modBus);
@@ -33,7 +37,8 @@ public class CreateRailwayEngineering {
         // 诊断命令：减速顶不减速时，用它分清是没找到车、速度读错，还是 SimuRail 没接上。
         NeoForge.EVENT_BUS.addListener(ProbeCommand::register);
 
-        // 扳手拆顶：只对"另装上去"的减速顶生效，一体成型的带顶轨道不接手。
-        NeoForge.EVENT_BUS.addListener(WrenchRemoval::onRightClickBlock);
+        // 扳手交互：不潜行右键＝调临界速度档位，潜行右键＝拆另装上去的减速顶。
+        // 空手不再改档位，避免误触把整条线的档位调乱。
+        NeoForge.EVENT_BUS.addListener(WrenchInteraction::onRightClickBlock);
     }
 }

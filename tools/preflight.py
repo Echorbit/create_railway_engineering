@@ -207,6 +207,40 @@ def check_command_lang(rep: Report):
             rep.err(f"{','.join(sorted(files))}: 语言键 {key} 不在 {name}.json")
     rep.note(f"代码引用语言键 {len(used)} 个，两份语言文件齐全")
 
+    check_goggle_lang(rep, keys)
+
+
+def check_goggle_lang(rep: Report, keys: dict):
+    """护目镜面板的键是拼接出来的（`GOGGLE + "cap.down"`，甚至三元里挑一个），
+    上面的整串匹配扫不到。这里两头都查：
+
+    * 代码里 `GOGGLE + "tail"` 拼出来的键必须存在，否则游戏里直接显示裸键；
+    * 语言里每个 goggles.* 键的尾段必须真的作为字面量出现在 Java 里，防止死键。
+    """
+    prefix = "create_railway_engineering.goggles."
+    texts = {p.name: p.read_text(encoding="utf-8") for p in JAVA.rglob("*.java")}
+    blob = "\n".join(texts.values())
+    tails = set()
+    for literal in re.findall(r'"([a-z][a-z0-9_.]*)"', blob):
+        tails.add(literal)
+        # 整串写法（BogeyNames 里那个默认名）等价于尾段
+        if literal.startswith(prefix):
+            tails.add(literal[len(prefix):])
+
+    for m in re.finditer(r'GOGGLE\s*\+\s*"([a-z0-9_.]+)"', blob):
+        key = prefix + m.group(1)
+        for name in ("zh_cn", "en_us"):
+            if key not in keys[name]:
+                rep.err(f"护目镜键缺失: {key} 不在 {name}.json")
+
+    for name in ("zh_cn", "en_us"):
+        for key in keys[name]:
+            if not key.startswith(prefix):
+                continue
+            tail = key[len(prefix):]
+            if tail not in tails:
+                rep.err(f"{name}.json 里的 {key} 没有任何代码使用（找不到字面量 \"{tail}\"）")
+
 
 def check_structures(rep: Report):
     # 只对轨道几何做硬校验的站房（我们自己重做过调色板的那批）
@@ -439,11 +473,23 @@ def check_uv_stretch(rep: Report):
             continue
         if "elements" not in d:
             continue
+        # 轨道基底几何是逐元素照抄 Create 的 z_ortho/x_ortho（uv、拉伸比例都是 Create 的
+        # 原始数据），拉伸是刻意的，不参与本模组的 1:1 检查。
+        if "copied verbatim from Create" in str(d.get("credit", "")):
+            continue
         for i, e in enumerate(d.get("elements", [])):
             f, t = e["from"], e["to"]
             for name, fc in e.get("faces", {}).items():
                 uv = fc.get("uv")
                 tex = fc.get("texture", "")
+                # 贴图键要先展开：Create 的轨道几何写的是 "#1"/"#2"，
+                # 实际指向 create:block/standard_track(_mip)，同样按图集拉伸采样。
+                resolved = d.get("textures", {}).get(tex.lstrip("#"), tex)
+                # Create 的 standard_track 是一张 32x32 分区图集，枕木/钢轨各取一小块
+                # 拉满整个面（Create 自己的模型也这么做）。这种拉伸是有意的，
+                # 不按比例算；本模组自己的贴图仍然严格按 1 像素对 1 像素检查。
+                if tex == "#track" or "standard_track" in tex or "standard_track" in str(resolved):
+                    continue
                 if uv is None:
                     rep.err(f"{p.name} elem#{i} {name}: 面没有 UV")
                     continue
@@ -454,7 +500,10 @@ def check_uv_stretch(rep: Report):
                 else:
                     du, dv = abs(t[0] - f[0]), abs(t[2] - f[2])
                 su, sv = abs(uv[2] - uv[0]), abs(uv[3] - uv[1])
-                if (du > 0.01 and su / du > 1.6) or (dv > 0.01 and sv / dv > 1.6):
+                # 32px 贴图上 1:1 是 uv 跨度为面尺寸的一半；帽件只有 3 px 见方，
+                # 按 1:1 采样只能看到半个拉丝周期，所以帽面故意压到 5~6 特素/像素。
+                limit = 3.2 if tex in ("#cap", "#cap_top") else 1.6
+                if (du > 0.01 and su / du > limit) or (dv > 0.01 and sv / dv > limit):
                     rep.err(f"{p.name} elem#{i} {name}: UV {su:.1f}x{sv:.1f} "
                             f"贴在 {du:.1f}x{dv:.1f} 的面上，纹理被压缩")
 

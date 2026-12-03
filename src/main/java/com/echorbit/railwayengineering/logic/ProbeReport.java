@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.Level;
 
 /**
@@ -12,46 +13,83 @@ import net.minecraft.world.level.Level;
  *
  * <p>减速顶不出力时，原因无非三种：附近没有车、速度读错（SimuRail 的单位不是格/刻）、
  * 制动覆盖没接上。这里把三者并列写出，地面版与轨道版共用同一套格式。
+ *
+ * <p>每行都走语言文件：{@code en_us} 为默认，{@code zh_cn} 是中文语言包。
  */
 public final class ProbeReport {
+    public static final String KEY = "command.create_railway_engineering.probe.";
+
     private ProbeReport() {
     }
 
     /**
-     * @param label     设备名，用于首行
+     * @param labelKey  设备名的语言键（沿用方块自己的名称）
      * @param stateLine 该方块特有的状态行
      */
-    public static List<String> build(Level level, BlockPos pos, Direction axis, int step,
-                                     double critical, String label, String stateLine) {
-        List<String> out = new ArrayList<>();
-        out.add(String.format(Locale.ROOT, "%s %s · 轨道走向 %s · 档位 %d/%d · 临界 %.1f km/h（%.3f 格/刻）",
-                label, pos.toShortString(), axis, step + 1, RetarderDrive.POT_CRITICAL_STEPS.length,
-                RetarderDrive.blocksPerTickToKmh(critical), critical));
-        out.add("SimuRail：" + SimuRailBridge.status());
-        out.add(String.format(Locale.ROOT, "速度单位：格/秒 ÷%.0f（%s）", RetarderDrive.factor(),
-                RetarderDrive.calibrated() ? "已按现场对比确定" : "默认值，等有车经过再确认"));
+    public static List<Component> build(Level level, BlockPos pos, Direction axis, int step,
+                                        double critical, String labelKey, Component stateLine) {
+        List<Component> out = new ArrayList<>();
+        out.add(Component.translatable(KEY + "header",
+                Component.translatable(labelKey), pos.toShortString(), axis.getName(),
+                step + 1, RetarderDrive.POT_CRITICAL_STEPS.length,
+                kmh(critical), fixed(critical, 3)));
+        out.add(Component.translatable(KEY + "simurail", simuRail()));
+        out.add(Component.translatable(KEY + "unit", fixed(RetarderDrive.factor(), 0),
+                Component.translatable(KEY + (RetarderDrive.calibrated()
+                        ? "unit.calibrated" : "unit.default"))));
         out.add(stateLine);
-        out.add("Sable 子世界：" + (SableBogeys.available()
-                ? "已接入，当前 " + SableBogeys.subLevelCount(level) + " 个"
-                : "未接入（" + SableBogeys.lastError() + "）"));
+        out.add(Component.translatable(KEY + "sable", sable(level)));
 
         List<YardScanner.Contact> contacts = YardScanner.contacts(
                 level, pos, axis, RetarderDrive.SCAN_ALONG, RetarderDrive.SCAN_LATERAL);
-        out.add("扫描范围：" + contacts.size() + " 个物理转向架");
+        out.add(Component.translatable(KEY + "scan", contacts.size()));
         for (YardScanner.Contact c : contacts) {
             double raw = SimuRailBridge.speedRaw(c.entity());
             double v = RetarderDrive.speedOf(level, c);
-            String source = Double.isNaN(raw)
-                    ? "坐标采样"
-                    : String.format(Locale.ROOT, "SimuRail 原始 %.3f ÷%.0f", raw, RetarderDrive.factor());
-            String verdict = v > critical ? "制动 " + RetarderDrive.STRENGTH + " 级" : "低于临界，不制动";
-            out.add(String.format(Locale.ROOT, "  (%.1f, %.1f, %.1f) 沿轨 %+.1f 横向 %.1f · %.1f km/h（%s）→ %s",
-                    c.wx(), c.wy(), c.wz(), c.along(), c.lateral(),
-                    RetarderDrive.blocksPerTickToKmh(v), source, verdict));
+            Component source = Double.isNaN(raw)
+                    ? Component.translatable(KEY + "source.sample")
+                    : Component.translatable(KEY + "source.raw",
+                            fixed(raw, 3), fixed(RetarderDrive.factor(), 0));
+            Component verdict = Component.translatable(KEY + (v > critical
+                    ? "verdict.brake" : "verdict.idle"), RetarderDrive.STRENGTH);
+            out.add(Component.translatable(KEY + "contact",
+                    fixed(c.wx(), 1), fixed(c.wy(), 1), fixed(c.wz(), 1),
+                    signed(c.along()), fixed(c.lateral(), 1),
+                    kmh(v), source, verdict));
         }
         if (contacts.isEmpty()) {
-            out.add("  （没车时这是正常结果；有车经过仍为 0 个，多半是转向架没被子世界列表扫到）");
+            out.add(Component.translatable(KEY + "empty"));
         }
         return out;
+    }
+
+    private static Component simuRail() {
+        return switch (SimuRailBridge.link()) {
+            case ABSENT -> Component.translatable(KEY + "simurail.absent");
+            case UNBOUND -> Component.translatable(KEY + "simurail.unbound",
+                    SimuRailBridge.linkDetail());
+            case FAULTED -> Component.translatable(KEY + "simurail.faulted",
+                    SimuRailBridge.linkDetail());
+            case READY -> Component.translatable(KEY + "simurail.ready");
+        };
+    }
+
+    private static Component sable(Level level) {
+        boolean ready = SableBogeys.available();
+        return Component.translatable(KEY + (ready ? "sable.ready" : "sable.absent"),
+                ready ? (Object) SableBogeys.subLevelCount(level) : SableBogeys.lastError());
+    }
+
+    /** 数字一律先格式化再交给语言文件，避免各语言对占位符精度的处理不一致。 */
+    private static String fixed(double value, int digits) {
+        return String.format(Locale.ROOT, "%." + digits + "f", value);
+    }
+
+    private static String signed(double value) {
+        return String.format(Locale.ROOT, "%+.1f", value);
+    }
+
+    private static String kmh(double blocksPerTick) {
+        return fixed(RetarderDrive.blocksPerTickToKmh(blocksPerTick), 1);
     }
 }

@@ -145,100 +145,100 @@
       "model": "create_railway_engineering:block/retarder_track_xo_pressed"
     },
     "shape=pd,waterlogged=false,turn=false,pressed=false,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=false,turn=false,pressed=false,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=false,turn=false,pressed=true,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=false,turn=false,pressed=true,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=false,turn=true,pressed=false,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=false,turn=true,pressed=false,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=false,turn=true,pressed=true,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=false,turn=true,pressed=true,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=true,turn=false,pressed=false,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=true,turn=false,pressed=false,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=true,turn=false,pressed=true,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=true,turn=false,pressed=true,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=true,turn=true,pressed=false,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=true,turn=true,pressed=false,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd"
     },
     "shape=pd,waterlogged=true,turn=true,pressed=true,mounted=false": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=pd,waterlogged=true,turn=true,pressed=true,mounted=true": {
-      "model": "create:block/track/diag"
+      "model": "create_railway_engineering:block/retarder_track_pd_pressed"
     },
     "shape=nd,waterlogged=false,turn=false,pressed=false,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=false,turn=false,pressed=false,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=false,turn=false,pressed=true,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=false,turn=false,pressed=true,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=false,turn=true,pressed=false,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=false,turn=true,pressed=false,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=false,turn=true,pressed=true,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=false,turn=true,pressed=true,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=true,turn=false,pressed=false,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=true,turn=false,pressed=false,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=true,turn=false,pressed=true,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=true,turn=false,pressed=true,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=true,turn=true,pressed=false,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=true,turn=true,pressed=false,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd"
     },
     "shape=nd,waterlogged=true,turn=true,pressed=true,mounted=false": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=nd,waterlogged=true,turn=true,pressed=true,mounted=true": {
-      "model": "create:block/track/diag_2"
+      "model": "create_railway_engineering:block/retarder_track_nd_pressed"
     },
     "shape=an,waterlogged=false,turn=false,pressed=false,mounted=false": {
       "model": "create:block/track/ascending",

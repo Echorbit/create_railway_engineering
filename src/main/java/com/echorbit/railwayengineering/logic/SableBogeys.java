@@ -5,7 +5,11 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -39,7 +43,8 @@ public final class SableBogeys {
     /** 首次扫到转向架时记一行，之后不再刷屏。 */
     private static boolean logged;
     /** 一个转向架：方块实体 + 它此刻的世界坐标（含小数，比整格坐标准得多）。 */
-    public record Bogey(BlockEntity entity, double x, double y, double z, BlockPos localPos) {
+    public record Bogey(BlockEntity entity, double x, double y, double z, BlockPos localPos,
+                        java.util.UUID subLevelId, Object subLevel) {
         public double distSqrTo(double px, double py, double pz) {
             double dx = x - px, dy = y - py, dz = z - pz;
             return dx * dx + dy * dy + dz * dz;
@@ -60,6 +65,12 @@ public final class SableBogeys {
     private static Method getActors;
     private static Method getLoadedChunks;
     private static Method getChunk;
+    private static Method getUniqueId;
+    private static Method getMassTracker;
+    private static Method getMass;
+    private static Method getCenterOfMass;
+    private static Method logicalPose;
+    private static Method poseTransformPosition;
     private static Field pivotPose;
     private static Method transformPosition;
     private static String lastError = "";
@@ -68,6 +79,12 @@ public final class SableBogeys {
     private static Level cachedLevel;
     private static long cachedTick = Long.MIN_VALUE;
     private static List<Bogey> cache = Collections.emptyList();
+
+    /** 车钩图，同样按 tick 缓存。 */
+    private static Level linkLevel;
+    private static long linkTick = Long.MIN_VALUE;
+    private static Map<java.util.UUID, Set<java.util.UUID>> links = Map.of();
+    private static Field partnerSubLevelID;
 
     private SableBogeys() {
     }
@@ -94,6 +111,21 @@ public final class SableBogeys {
             pivotPose = bogey.getDeclaredField("pivotPose");
             pivotPose.setAccessible(true);
             transformPosition = pivotPose.getType().getMethod("transformPosition", Vec3.class);
+
+            // 质量与归属：一节车厢 = 一个 Sable 子世界（多节靠自动车钩约束连接，不是同一个刚体）
+            getUniqueId = subLevel.getMethod("getUniqueId");
+            logicalPose = subLevel.getMethod("logicalPose");
+            poseTransformPosition = Class.forName("dev.ryanhcode.sable.companion.math.Pose3dc")
+                    .getMethod("transformPosition", Vec3.class);
+            Class<?> server = Class.forName("dev.ryanhcode.sable.sublevel.ServerSubLevel");
+            getMassTracker = server.getMethod("getMassTracker");
+            Class<?> massData = Class.forName("dev.ryanhcode.sable.api.physics.mass.MassData");
+            getMass = massData.getMethod("getMass");
+            getCenterOfMass = massData.getMethod("getCenterOfMass");
+            Class<?> coupler = Class.forName(
+                    "com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity");
+            partnerSubLevelID = coupler.getDeclaredField("partnerSubLevelID");
+            partnerSubLevelID.setAccessible(true);
             available = true;
         } catch (Throwable t) {
             available = false;
@@ -184,7 +216,7 @@ public final class SableBogeys {
                     Object actors = getActors.invoke(plot);
                     if (actors instanceof Iterable<?> it) {
                         for (Object actor : it) {
-                            collect(out, actor);
+                            collect(out, actor, sub);
                         }
                     }
                 } catch (Throwable ignored) {
@@ -199,7 +231,7 @@ public final class SableBogeys {
                                 Object chunk = getChunk.invoke(holder);
                                 if (chunk instanceof LevelChunk lc) {
                                     for (BlockEntity be : lc.getBlockEntities().values()) {
-                                        collect(out, be);
+                                        collect(out, be, sub);
                                     }
                                 }
                             }
@@ -216,7 +248,7 @@ public final class SableBogeys {
     }
 
     /** 把一个候选对象收进结果：必须是指向架方块实体，且能读出世界坐标。 */
-    private static void collect(List<Bogey> out, Object candidate) {
+    private static void collect(List<Bogey> out, Object candidate, Object subLevel) {
         if (!(candidate instanceof BlockEntity be)) {
             return;
         }
@@ -231,6 +263,135 @@ public final class SableBogeys {
         } catch (Throwable ignored) {
             return;
         }
-        out.add(new Bogey(be, world.x, world.y, world.z, be.getBlockPos()));
+        java.util.UUID id = null;
+        try {
+            id = (java.util.UUID) getUniqueId.invoke(subLevel);
+        } catch (Throwable ignored) {
+            // 拿不到 id 时按"单独一节车"处理
+        }
+        out.add(new Bogey(be, world.x, world.y, world.z, be.getBlockPos(), id, subLevel));
+    }
+
+    // ------------------------------------------------------------ 载重
+
+    /** 某台转向架所在子世界（= 一节车厢）的质量；读不到返回 {@link Double#NaN}。 */
+    public static double massOf(Object subLevel) {
+        resolve();
+        if (!available || subLevel == null) {
+            return Double.NaN;
+        }
+        try {
+            Object tracker = getMassTracker.invoke(subLevel);
+            return tracker == null ? Double.NaN : ((Number) getMass.invoke(tracker)).doubleValue();
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return Double.NaN;
+        }
+    }
+
+    /** 该子世界的重心（世界坐标）；读不到返回 null。 */
+    public static Vec3 centerOfMassOf(Object subLevel) {
+        resolve();
+        if (!available || subLevel == null) {
+            return null;
+        }
+        try {
+            Object tracker = getMassTracker.invoke(subLevel);
+            if (tracker == null) {
+                return null;
+            }
+            Object com = getCenterOfMass.invoke(tracker);
+            if (!(com instanceof org.joml.Vector3dc v)) {
+                return null;
+            }
+            Object pose = logicalPose.invoke(subLevel);
+            return (Vec3) poseTransformPosition.invoke(pose, new Vec3(v.x(), v.y(), v.z()));
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /** 同一节车厢（同一子世界）里的所有转向架。 */
+    public static List<Bogey> inCar(Level level, java.util.UUID subLevelId) {
+        List<Bogey> out = new ArrayList<>();
+        if (subLevelId == null) {
+            return out;
+        }
+        for (Bogey b : all(level)) {
+            if (subLevelId.equals(b.subLevelId())) {
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 车钩连通图：{@code 子世界 UUID → 对端 UUID}。
+     *
+     * <p>多节车厢不是同一个刚体，而是各自独立的子世界，通过
+     * {@code AutomaticCouplerBlockEntity} 的约束连接。它有一个
+     * {@code protected UUID partnerSubLevelID}，就是"全列车"唯一可靠的依据
+     * （看相邻位置或重合同一列车会误判）。
+     */
+    public static Map<java.util.UUID, Set<java.util.UUID>> couplerLinks(Level level) {
+        resolve();
+        if (!available) {
+            return Map.of();
+        }
+        long now = level.getGameTime();
+        if (level == linkLevel && now == linkTick) {
+            return links;
+        }
+        Map<java.util.UUID, Set<java.util.UUID>> out = new HashMap<>();
+        try {
+            Object container = getContainer.invoke(null, level);
+            if (container != null && getAllSubLevels.invoke(container) instanceof List<?> list) {
+                for (Object sub : list) {
+                    java.util.UUID self = null;
+                    try {
+                        self = (java.util.UUID) getUniqueId.invoke(sub);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    Object plot;
+                    try {
+                        plot = getPlot.invoke(sub);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    Object actors;
+                    try {
+                        actors = getActors.invoke(plot);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (!(actors instanceof Iterable<?> it)) {
+                        continue;
+                    }
+                    for (Object actor : it) {
+                        if (!(actor instanceof BlockEntity be)
+                                || !be.getClass().getName().endsWith("AutomaticCouplerBlockEntity")) {
+                            continue;
+                        }
+                        try {
+                            Object partner = partnerSubLevelID.get(be);
+                            if (partner instanceof java.util.UUID other) {
+                                out.computeIfAbsent(self, k -> new HashSet<>()).add(other);
+                                out.computeIfAbsent(other, k -> new HashSet<>()).add(self);
+                            }
+                        } catch (Throwable ignored) {
+                            // 单个车钩读不到不影响其它
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        linkLevel = level;
+        linkTick = now;
+        links = out;
+        return out;
     }
 }

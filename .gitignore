@@ -6,3 +6,7 @@ out/
 .idea/
 .workbuddy/
 *.jar.disabled
+
+# 设计过程中的图标备份，不随仓库发布
+docs/icon_prev_*.png
+docs/icon_*_backup.png

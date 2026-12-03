@@ -9,20 +9,35 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.block.Block;
 
 /**
- * 「带减速顶的列车轨道」：一节<b>自带一对减速顶的轨道</b>，铺法与 Create 的列车轨道完全一致。
+ * 「带减速顶的列车轨道」：一节<b>自带一对减速顶的轨道</b>。
  *
- * <p>继承 {@link TrackBlockItem}，所以两点选线、曲线、坡道、自动接轨、拆轨回退全部由
- * Create 自己那套逻辑负责——{@code TrackPlacement} 铺轨时取的是
- * {@code ((BlockItem) stack.getItem()).getBlock()}，也就是本模组的方块，
- * 因此不需要再维护一份铺轨代码，也不会出现"铺上去接不进轨道图"的半成品。
+ * <p><b>不覆写 {@code useOn}</b>——这是刻意的，也是这次修 bug 的关键。
  *
- * <p>曲线、坡道段会铺成普通轨道外观（上面没有减速顶）：真实编组场的制动位本来
- * 也只在直股上，顶装在曲线上没有意义。
+ * <p>Create 的两点选线、预览线、自动接轨、连续延长、拆轨回退，全部写在
+ * {@link TrackBlockItem#useOn} 内部，并且依赖它自己维护的两个数据组件
+ * （{@code TRACK_CONNECTING_FROM} / {@code TRACK_EXTENDED_CURVE}）。子类只要在中间插一次
+ * 判断并返回 {@code FAIL}，链路就断了：第二击落在"不是严格同轴 / 同对角"的位置时，Create
+ * 本来会铺一段曲线，我们先拒绝——表现就是"点了没反应，也接不上"。
  *
- * <p>若要把<b>已有的</b>一格直轨换成带顶的，仍然用「减速顶」物品对着它使用——
- * 那是替换，不是铺设，两件事分开。
+ * <p>Railway（Steam 'n' Rails）给自定义轨道注册物品时用的就是
+ * {@code .item(TrackBlockItem::new)}，同样不加子类逻辑，所以它的轨道铺起来和原版一致。
+ *
+ * <p>那"减速顶只能装在直股"这条规则放哪了？放在<b>方块侧</b>：
+ * <ul>
+ *   <li>外观：减速顶只画在 {@code z_ortho / x_ortho / pd / nd} 四个模型上，弯道与坡道沿用
+ *       Create 自己的分段模型，本来就没有顶；</li>
+ *   <li>功能：{@code RetarderTrackBlockEntity.tick} 一开头就判 shape，非直股直接跳过；</li>
+ *   <li>方块实体：{@link com.echorbit.railwayengineering.block.RetarderTrackBlock#onPlace}
+ *       只给直股补 {@code HAS_BE}，曲线段的连接仍由 Create 自己管。</li>
+ * </ul>
+ *
+ * <p>铺出来的是不是本模组的方块，也不由物品决定：{@code TrackPlacement.placeTracks} 按
+ * {@code TrackMaterial.getBlock()} 取方块，{@code TrackMaterial.fromItem} 又走方块的
+ * {@code getMaterial()}，所以手里拿本物品铺出来的必然是本模组的方块（见
+ * {@link com.echorbit.railwayengineering.registry.ModTrackMaterial}）。
  */
 public class RetarderTrackItem extends TrackBlockItem {
+
     public RetarderTrackItem(Block block, Properties props) {
         super(block, props);
     }

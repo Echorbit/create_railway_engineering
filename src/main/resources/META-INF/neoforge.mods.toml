@@ -5,20 +5,10 @@ license = "Apache-2.0"
 [[mods]]
 modId = "create_railway_engineering"
 version = "${file.jarVersion}"
-displayName = "机械动力：铁道工程"
+displayName = "Create: Railway Engineering"
 authors = "Echorbit"
-description = '''
-机械动力：铁道工程（Create: Railway Engineering）——只做编组场里最基础的一件设备：减速顶。
-
-减速顶为无外部能源的连续调速设备：车轮压过顶帽时压缩其行程，摩擦功吸收动能；
-高于临界速度才施加制动，速度回落即解除。本模组提供两种形态：
-
-  · 减速顶：装在轨旁的单台设备，也可以对着任意列车直轨装上一对；
-  · 带减速顶的列车轨道：像普通轨道一样铺设，直股自带一对减速顶与压下动画。
-
-车辆检测与制动力施加交给 Create SimuRail 的物理转向架（可选依赖）；
-不生成列车、不做调度。所有模型与贴图自绘。
-'''
+logoFile = "create_railway_engineering.logo.png"
+description = "Create: Railway Engineering — an experimental train track mod."
 
 [[dependencies.create_railway_engineering]]
 modId = "neoforge"
@@ -37,11 +27,14 @@ side = "BOTH"
 [[dependencies.create_railway_engineering]]
 modId = "create"
 type = "required"
-versionRange = "[6.0.0,)"
+# 本模组直接继承 create:track 的方块与方块实体、调用 TrackPlacement / TrackBlockEntity，
+# 这些都是 6.0.x 的 API；6.1 起不保证兼容，所以上限卡在 6.1。
+versionRange = "[6.0.0,6.1.0)"
 ordering = "NONE"
 side = "BOTH"
 
-# 只有装了它，才认得出物理转向架；没装时减速顶照常安装，只是没有车可顶。
+# Physical bogeys are only recognised when SimuRail is present; without it the devices
+# still place and animate normally, there is simply nothing to brake.
 [[dependencies.create_railway_engineering]]
 modId = "simurail"
 type = "optional"

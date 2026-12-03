@@ -1,0 +1,14 @@
+# 统一换行，避免 Windows 检出后整仓 diff
+* text=auto eol=lf
+
+# Gradle wrapper：脚本按各自平台换行，jar 保持二进制
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.bat text eol=crlf
+
+# 二进制资源，禁止文本处理
+*.jar binary
+*.png binary
+*.ogg binary
+*.nbt binary
+*.excraft binary

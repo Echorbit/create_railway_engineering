@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.logic;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import net.neoforged.fml.ModList;
 
@@ -80,19 +81,33 @@ public final class SimuRailBridge {
         }
     }
 
-    /** 给玩家看的接入状态。{@code /create_railway_engineering pot probe} 会把它打出来。 */
-    public static String status() {
+    /** 接入状态。具体措辞交给语言文件，这里只给判定结果。 */
+    public enum Link {
+        /** SimuRail 未安装，设备只作装饰。 */
+        ABSENT,
+        /** 装了 SimuRail，但制动方法没找到（版本不匹配）。 */
+        UNBOUND,
+        /** 方法找到了，但调用抛异常。 */
+        FAULTED,
+        /** 制动覆盖可用。 */
+        READY
+    }
+
+    public static Link link() {
         resolve();
         if (!present()) {
-            return "SimuRail 未安装（only decorative）";
+            return Link.ABSENT;
         }
         if (setBrake == null) {
-            return "SimuRail 在，但制动方法没接上 —— " + lastError;
+            return Link.UNBOUND;
         }
-        if (!lastCallError.isEmpty()) {
-            return "制动方法接上了，但调用报错 —— " + lastCallError;
-        }
-        return "制动覆盖可用";
+        return lastCallError.isEmpty() ? Link.READY : Link.FAULTED;
+    }
+
+    /** 非 {@link Link#READY} 时的原因；可用时为空串。 */
+    public static String linkDetail() {
+        resolve();
+        return setBrake == null ? lastError : lastCallError;
     }
 
     /** 反射是否真正接通（false 时所有 brake 调用都是空操作）。 */
@@ -154,6 +169,112 @@ public final class SimuRailBridge {
         } catch (Throwable t) {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
             return Double.NaN;
+        }
+    }
+
+    // ------------------------------------------------------------ 转向架规格
+
+    /**
+     * 一台转向架的静态规格。
+     *
+     * <p>来源是 SimuRail 的 {@code PhysicsBogeyOptions.type}（{@code BogeySubtype}）：
+     * {@code axleCount()} 直接给轴数，{@code style()} 给样式（可本地化的 displayName），
+     * {@code wheelRadius()} 给轮半径。**轴数默认 2**，只有样式在
+     * {@code BogeyPropertyOverrides} 里注册过覆盖值才会变（Create 的 small/large、
+     * Railway 的窄轨、Create-Bits-Bobs 的 1~5 轴都在注册表里），所以不能自己按尺寸猜。
+     *
+     * @param styleId    样式 id（{@code create:standard} 之类），客户端用它查显示名
+     * @param axles      轴数
+     * @param wheelRadius 轮半径，单位格
+     */
+    public record BogeyInfo(String styleId, int axles, double wheelRadius) {
+        public static final BogeyInfo UNKNOWN = new BogeyInfo("", 0, 0);
+
+        public boolean known() {
+            return axles > 0;
+        }
+    }
+
+    private static boolean infoResolved;
+    private static Method getOptions;
+    private static Field optionsType;
+    private static Method axleCount;
+    private static Method wheelRadius;
+    private static Method style;
+    private static Field styleId;
+    /** 规格是静态的，按方块实体缓存；转向架被拆掉时随弱引用回收。 */
+    private static final java.util.Map<net.minecraft.world.level.block.entity.BlockEntity, BogeyInfo> INFO_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static synchronized void resolveInfo() {
+        if (infoResolved) {
+            return;
+        }
+        infoResolved = true;
+        if (!present()) {
+            return;
+        }
+        try {
+            Class<?> c = Class.forName(BOGEY_CLASS);
+            getOptions = c.getMethod("getOptions");
+            Class<?> opt = Class.forName("com.crystaelix.simurail.content.bogey.PhysicsBogeyOptions");
+            optionsType = opt.getField("type");
+            Class<?> subtype = Class.forName("com.crystaelix.simurail.api.bogey.BogeySubtype");
+            axleCount = subtype.getMethod("axleCount");
+            wheelRadius = subtype.getMethod("wheelRadius");
+            style = subtype.getMethod("style");
+            Class<?> styleClass = Class.forName("com.simibubi.create.content.trains.bogey.BogeyStyle");
+            styleId = styleClass.getField("id");
+        } catch (Throwable t) {
+            getOptions = null;
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+    }
+
+    /** 读一台转向架的规格；读不到返回 {@link BogeyInfo#UNKNOWN}。 */
+    public static BogeyInfo bogeyInfo(Object bogeyEntity) {
+        if (!(bogeyEntity instanceof net.minecraft.world.level.block.entity.BlockEntity be)) {
+            return BogeyInfo.UNKNOWN;
+        }
+        resolveInfo();
+        if (getOptions == null) {
+            return BogeyInfo.UNKNOWN;
+        }
+        BogeyInfo cached = INFO_CACHE.get(be);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            Object options = getOptions.invoke(be);
+            Object type = optionsType == null || options == null ? null : optionsType.get(options);
+            if (type == null) {
+                return BogeyInfo.UNKNOWN;
+            }
+            int axles = ((Number) axleCount.invoke(type)).intValue();
+            double radius = 0;
+            try {
+                radius = ((Number) wheelRadius.invoke(type)).doubleValue();
+            } catch (Throwable ignored) {
+                // 老版本没有这个方法，轮径缺省
+            }
+            String id = "";
+            try {
+                Object s = style.invoke(type);
+                if (s != null && styleId != null) {
+                    Object v = styleId.get(s);
+                    id = v == null ? "" : v.toString();
+                }
+            } catch (Throwable ignored) {
+                // 样式读不到不影响轴数
+            }
+            BogeyInfo info = new BogeyInfo(id, axles, radius);
+            if (info.known()) {
+                INFO_CACHE.put(be, info);
+            }
+            return info;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return BogeyInfo.UNKNOWN;
         }
     }
 

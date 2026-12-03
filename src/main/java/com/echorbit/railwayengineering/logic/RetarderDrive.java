@@ -50,6 +50,8 @@ public final class RetarderDrive {
     private int criticalStep = POT_DEFAULT_STEP;
     private int pressTicks;
     private boolean warm;
+    /** 最近从顶帽上方经过的转向架；面板据此显示车型与轴重。 */
+    private BlockEntity lastBogey;
 
     /** SimuRail 速度单位换算系数：20 表示格/秒，1 表示格/刻。由 {@link #unitFactor} 现场比对确定。 */
     private static double factor = 20.0;
@@ -78,6 +80,14 @@ public final class RetarderDrive {
         return pressTicks;
     }
 
+    /** 最近从顶帽上方经过的转向架，没有车经过时为 null。 */
+    public BlockEntity lastBogey() {
+        if (lastBogey != null && lastBogey.isRemoved()) {
+            lastBogey = null;
+        }
+        return lastBogey;
+    }
+
     public void setPressTicks(int ticks) {
         pressTicks = Math.max(0, ticks);
     }
@@ -86,9 +96,18 @@ public final class RetarderDrive {
      * 跑一 tick。
      *
      * @param pos  设备位置，用作扫描中心与制动覆盖的控制器坐标
-     * @param axis 轨道走向
+     * @param axis 轨道走向（单轴）
      */
     public State tick(Level level, BlockPos pos, Direction axis) {
+        return tick(level, pos, axis.getStepX(), axis.getStepZ());
+    }
+
+    /**
+     * 跑一 tick，轨道走向用向量表示（平地 45° 斜线用得了）。
+     *
+     * @param ax,az 沿轨方向的向量分量，不要求归一化（扫描器会自己归一化）
+     */
+    public State tick(Level level, BlockPos pos, double ax, double az) {
         if (level.isClientSide) {
             return new State(false, pressTicks > 0);
         }
@@ -96,7 +115,7 @@ public final class RetarderDrive {
             return new State(false, pressTicks > 0);
         }
 
-        List<YardScanner.Contact> contacts = YardScanner.contacts(level, pos, axis, SCAN_ALONG, SCAN_LATERAL);
+        List<YardScanner.Contact> contacts = YardScanner.contacts(level, pos, ax, az, SCAN_ALONG, SCAN_LATERAL);
         double critical = criticalSpeed();
 
         boolean wheelOn = false;
@@ -104,6 +123,8 @@ public final class RetarderDrive {
         for (YardScanner.Contact c : contacts) {
             if (Math.abs(c.along()) <= PRESS_ZONE && c.lateral() <= ON_TRACK_LATERAL) {
                 wheelOn = true;
+                // 记下"刚过去的那台转向架"，护目镜面板才能报车型与轴重
+                lastBogey = c.entity();
             }
             // 只有车轮确实位于顶帽上方才出力：顶的行程很短，车一过即松开。
             // 若整段接近区都刹车，减速会变成一路拖拽，失去限速器的特性。

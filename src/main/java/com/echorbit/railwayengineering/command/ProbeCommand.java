@@ -5,6 +5,7 @@ import com.echorbit.railwayengineering.block.RetarderPotBlock;
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
+import com.echorbit.railwayengineering.logic.ProbeReport;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -50,15 +51,15 @@ public final class ProbeCommand {
             }
         }
         if (best == null) {
-            src.sendFailure(Component.literal(RADIUS + " 格内没有减速顶"));
+            src.sendFailure(Component.translatable(ProbeReport.KEY + "none", RADIUS));
             return 0;
         }
         var state = level.getBlockState(best);
         var lines = state.getBlock() instanceof RetarderTrackBlock
                 ? RetarderTrackBlockEntity.probe(level, best, state)
                 : RetarderPotBlockEntity.probe(level, best, state);
-        for (String line : lines) {
-            src.sendSuccess(() -> Component.literal(line), false);
+        for (Component line : lines) {
+            src.sendSuccess(() -> line, false);
         }
         return 1;
     }
