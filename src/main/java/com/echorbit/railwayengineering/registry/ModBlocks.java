@@ -11,18 +11,19 @@ import net.minecraft.world.level.material.MapColor;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-/** 方块注册表：一个地面减速顶，一种带减速顶的列车轨道。 */
+/** Block registry: one trackside retarder pot and one retarder track. */
 public final class ModBlocks {
     public static final DeferredRegister<Block> BLOCKS =
             DeferredRegister.create(BuiltInRegistries.BLOCK, CreateRailwayEngineering.MODID);
 
-    /** 地面减速顶：装在轨旁或道砟上的单台设备，不占轨道格。 */
+    /** Trackside retarder pot: a single unit placed beside the rails or on the ballast, not taking a track block. */
     public static final DeferredHolder<Block, RetarderPotBlock> RETARDER_POT =
             BLOCKS.register("retarder_pot", () -> new RetarderPotBlock(props()));
 
     /**
-     * 带减速顶的列车轨道：继承 Create 的轨道方块，两根钢轨内侧各一台减速顶。
-     * 底轨直接套 Create 的直轨模型，只叠一对减速顶与压下动画。
+     * Retarder track: extends Create's track block, with one retarder inside each rail.
+     * The base track reuses Create's straight model directly, with only a pair of retarders and the pressed
+     * animation layered on top.
      */
     public static final DeferredHolder<Block, RetarderTrackBlock> RETARDER_TRACK =
             BLOCKS.register("retarder_track", () -> new RetarderTrackBlock(trackProps()));
@@ -36,7 +37,7 @@ public final class ModBlocks {
                 .sound(SoundType.METAL);
     }
 
-    /** 轨道类方块：薄、不挡光，碰撞沿用轨道本身。 */
+    /** Track-like block: thin, does not block light, collision follows the track itself. */
     private static BlockBehaviour.Properties trackProps() {
         return BlockBehaviour.Properties.of()
                 .mapColor(MapColor.METAL)

@@ -9,40 +9,43 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
 /**
- * 减速顶的驱动核心：扫描附近的物理转向架，按临界速度施加或撤销制动覆盖，并维护顶帽的压下计时。
+ * The driving core of a retarder: scan nearby physical bogeys, apply or release a brake override
+ * according to the critical speed, and keep the cap-pressed timer.
  *
- * <p>地面减速顶与轨道减速顶共用这套判断，区别只在方块状态怎么呈现。两者各持一个实例，互不影响。
+ * <p>Trackside pots and track-mounted pots share this logic; only the blockstate presentation
+ * differs. Each holds its own instance and they do not affect one another.
  *
- * <p>与 SimuRail 的接口有三条约束，细节见 {@link SimuRailBridge}：制动覆盖带时间戳、需逐刻刷新；
- * brake 与 strength 两级相乘；速度单位需要现场比对换算。
+ * <p>Three constraints apply to the SimuRail interface, details in {@link SimuRailBridge}: the brake
+ * override is timestamped and must be refreshed every tick; brake and strength multiply; the speed
+ * unit has to be confirmed in the field.
  */
 public final class RetarderDrive {
-    /** 临界速度档位，单位 格/刻。前三档覆盖常用调速区间，第四档取连挂作业的上限。 */
+    /** Critical speed steps in blocks per tick. The first three cover normal speed control, the fourth the shunting limit. */
     public static final double[] POT_CRITICAL_STEPS = {0.05, 0.0555, 0.0625, 0.07};
-    /** 默认档位下标。 */
+    /** Index of the default step. */
     public static final int POT_DEFAULT_STEP = 2;
 
-    /** 施加到车轮上的制动力级数。取值使单个车位的减速接近限速器而非制动器。 */
+    /** Brake level applied to the wheels. Chosen so a single block slows like a speed limiter, not a brake. */
     public static final int STRENGTH = 5;
-    /** 出力范围：沿轨偏移超过此值即不再制动。 */
+    /** Action range: no braking once the along-track offset exceeds this. */
     public static final double BRAKE_ZONE = 0.9;
-    /** 顶帽压下的判定范围，比出力范围略宽，动画才不会在方块边界上闪。 */
+    /** Cap-press detection range, slightly wider than the action range so the animation does not flicker on block borders. */
     public static final double PRESS_ZONE = 1.0;
-    /** 车轮离开后顶帽再保持压下的刻数。 */
+    /** Ticks the cap stays pressed after a wheel has left. */
     public static final int PRESS_HOLD = 5;
-    /** 空场时的扫描间隔（刻）。一旦扫到车就改为逐刻扫描，否则制动覆盖会过期。 */
+    /** Scan period (ticks) on an empty yard. Once a train is seen it switches to every tick, otherwise the brake override would expire. */
     public static final int IDLE_PERIOD = 4;
 
-    /** 扫描范围：沿轨方向（格）。 */
+    /** Scan range along the track (blocks). */
     public static final int SCAN_ALONG = 1;
-    /** 扫描范围：横向（格），略大于股道半宽，容许转向架轻微偏摆。 */
+    /** Scan range laterally (blocks), slightly more than half the track width, allowing a little bogey sway. */
     public static final double SCAN_LATERAL = 1.3;
-    /** 车轮仍在股道内的横向界限（格）。 */
+    /** Lateral limit for a wheel still being on the track (blocks). */
     private static final double ON_TRACK_LATERAL = 1.5;
-    /** 出力所要求的横向界限（格），比判定顶帽压下略严。 */
+    /** Lateral limit required for braking (blocks), a little stricter than cap-press detection. */
     private static final double BRAKE_LATERAL = 1.2;
 
-    /** 一次 tick 的结果：是否正在制动、顶帽是否压下。 */
+    /** One tick's result: whether braking is active and whether the caps are pressed. */
     public record State(boolean braking, boolean pressed) {
     }
 
@@ -50,14 +53,14 @@ public final class RetarderDrive {
     private int criticalStep = POT_DEFAULT_STEP;
     private int pressTicks;
     private boolean warm;
-    /** 最近从顶帽上方经过的转向架；面板据此显示车型与轴重。 */
+    /** The bogey that last passed over the caps; the panel reads the style and axle load from it. */
     private BlockEntity lastBogey;
 
-    /** SimuRail 速度单位换算系数：20 表示格/秒，1 表示格/刻。由 {@link #unitFactor} 现场比对确定。 */
+    /** SimuRail speed unit factor: 20 means blocks per second, 1 means blocks per tick. Confirmed in the field by {@link #unitFactor}. */
     private static double factor = 20.0;
     private static boolean calibrated;
 
-    /** 当前档位的临界速度（格/刻）。 */
+    /** Critical speed of the current step (blocks per tick). */
     public double criticalSpeed() {
         return POT_CRITICAL_STEPS[criticalStep];
     }
@@ -70,7 +73,7 @@ public final class RetarderDrive {
         criticalStep = step >= 0 && step < POT_CRITICAL_STEPS.length ? step : POT_DEFAULT_STEP;
     }
 
-    /** 右键切档，返回新档位的临界速度（格/刻）。 */
+    /** Advance to the next step, returning the new critical speed (blocks per tick). */
     public double cycleCritical() {
         criticalStep = (criticalStep + 1) % POT_CRITICAL_STEPS.length;
         return criticalSpeed();
@@ -80,7 +83,7 @@ public final class RetarderDrive {
         return pressTicks;
     }
 
-    /** 最近从顶帽上方经过的转向架，没有车经过时为 null。 */
+    /** The bogey that last passed over the caps, or null when no train has passed. */
     public BlockEntity lastBogey() {
         if (lastBogey != null && lastBogey.isRemoved()) {
             lastBogey = null;
@@ -93,19 +96,19 @@ public final class RetarderDrive {
     }
 
     /**
-     * 跑一 tick。
+     * Run one tick.
      *
-     * @param pos  设备位置，用作扫描中心与制动覆盖的控制器坐标
-     * @param axis 轨道走向（单轴）
+     * @param pos  device position, used as the scan centre and as the brake override controller
+     * @param axis track heading (single axis)
      */
     public State tick(Level level, BlockPos pos, Direction axis) {
         return tick(level, pos, axis.getStepX(), axis.getStepZ());
     }
 
     /**
-     * 跑一 tick，轨道走向用向量表示（平地 45° 斜线用得了）。
+     * Run one tick with the track heading as a vector (so level 45-degree diagonals work).
      *
-     * @param ax,az 沿轨方向的向量分量，不要求归一化（扫描器会自己归一化）
+     * @param ax,az heading components, not required to be normalised (the scanner normalises them)
      */
     public State tick(Level level, BlockPos pos, double ax, double az) {
         if (level.isClientSide) {
@@ -123,11 +126,12 @@ public final class RetarderDrive {
         for (YardScanner.Contact c : contacts) {
             if (Math.abs(c.along()) <= PRESS_ZONE && c.lateral() <= ON_TRACK_LATERAL) {
                 wheelOn = true;
-                // 记下"刚过去的那台转向架"，护目镜面板才能报车型与轴重
+                // Remember "the bogey that just passed" so the goggles panel can report style and axle load
                 lastBogey = c.entity();
             }
-            // 只有车轮确实位于顶帽上方才出力：顶的行程很短，车一过即松开。
-            // 若整段接近区都刹车，减速会变成一路拖拽，失去限速器的特性。
+            // Only brake while a wheel is actually over the cap: the cap's stroke is short, so it
+            // releases as soon as the train has passed. Braking across the whole approach would turn
+            // speed control into a continuous drag.
             if (Math.abs(c.along()) > BRAKE_ZONE || c.lateral() > BRAKE_LATERAL) {
                 continue;
             }
@@ -139,7 +143,8 @@ public final class RetarderDrive {
         }
         warm = !contacts.isEmpty();
 
-        // 车走了、或慢到临界速度以下，都要撤掉覆盖，否则会在 SimuRail 里留下幽灵制动
+        // Whether the train has left or slowed below the critical speed, the override must be
+        // released, otherwise a ghost brake is left behind in SimuRail.
         braking.removeIf(entity -> {
             if (current.contains(entity)) {
                 return false;
@@ -157,7 +162,7 @@ public final class RetarderDrive {
         return new State(!current.isEmpty(), pressTicks > 0);
     }
 
-    /** 优先用 SimuRail 自己算的线速度；读不到才退回世界坐标采样估计。 */
+    /** Prefer the linear speed SimuRail computed itself; fall back to world-position sampling only when unreadable. */
     public static double speedOf(Level level, YardScanner.Contact c) {
         double raw = SimuRailBridge.speedRaw(c.entity());
         if (Double.isNaN(raw)) {
@@ -167,11 +172,13 @@ public final class RetarderDrive {
     }
 
     /**
-     * SimuRail 的 {@code getMovementSpeed()} 究竟是「格/秒」还是「格/刻」，只能靠现场比对确定：
-     * 世界坐标采样得到的速度一定是格/刻。
+     * Whether SimuRail's {@code getMovementSpeed()} is blocks per second or blocks per tick can only
+     * be settled by comparison in the field: a speed sampled from world positions is always blocks
+     * per tick.
      *
-     * <p>两者比一次，比值接近 20 就按格/秒解释，接近 1 就按格/刻解释。这样即使某个版本改了
-     * 物理步长，减速顶也不会突然变成「永不刹车」或「见车就刹死」。静止的车不参与比对。
+     * <p>Compare the two once: a ratio near 20 means blocks per second, near 1 means blocks per tick.
+     * That way a version that changes its physics step will not suddenly make the retarder "never
+     * brake" or "brake every train to a stop". Stationary trains do not take part in the comparison.
      */
     private static double unitFactor(double raw, double sample) {
         if (sample > 0.02 && raw > 0.02) {
@@ -187,7 +194,7 @@ public final class RetarderDrive {
         return factor;
     }
 
-    /** 当前采用的换算系数，只给 probe 看。 */
+    /** The factor currently in use, for probe only. */
     public static double factor() {
         return factor;
     }
@@ -196,12 +203,12 @@ public final class RetarderDrive {
         return calibrated;
     }
 
-    /** 格/刻 → 公里/小时（速度尺度 1 格 = 1 m），仅用于提示与诊断文本。 */
+    /** Blocks per tick to km/h (speed scale 1 block = 1 m), used for hints and diagnostics only. */
     public static double blocksPerTickToKmh(double bpt) {
         return bpt * 20.0 * 3.6;
     }
 
-    /** 方块被拆掉或替换时松掉所有覆盖。 */
+    /** Release every override when the block is broken or replaced. */
     public void releaseAll(BlockPos controller) {
         for (BlockEntity entity : braking) {
             SimuRailBridge.release(entity, controller);

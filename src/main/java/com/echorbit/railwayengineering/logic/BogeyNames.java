@@ -6,12 +6,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 把转向架样式的 id 变成可本地化的名字。
+ * Turn a bogey style id into a localisable name.
  *
- * <p>Create 的 {@code AllBogeyStyles.BOGEY_STYLES} 是 {@code Map<ResourceLocation, BogeyStyle>}，
- * 每项带 {@code displayName}（一个 translatable Component，客户端按当前语言渲染）。
- * 我们不直接 import 那个类：它所在的注册链里有 registrate 类型，离线编译的 classpath 不一定齐；
- * 反射读两个 public 字段就够，读不到时退化成显示 id。
+ * <p>Create's {@code AllBogeyStyles.BOGEY_STYLES} is a {@code Map<ResourceLocation, BogeyStyle>} whose entries
+ * carry {@code displayName} (a translatable Component the client renders in the current language). That class is
+ * not imported directly: its registration chain involves registrate types, which may be incomplete on the offline
+ * compile classpath; reading two public fields by reflection is enough, and it degrades to showing the id when
+ * unreadable.
  */
 public final class BogeyNames {
     private static boolean resolved;
@@ -57,7 +58,7 @@ public final class BogeyNames {
                     }
                 }
             } catch (Throwable ignored) {
-                // 退化成 id
+                // Degrade to the id
             }
         }
         return Component.literal(id);

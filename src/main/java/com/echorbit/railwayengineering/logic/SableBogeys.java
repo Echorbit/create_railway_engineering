@@ -19,30 +19,31 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 列出所有物理转向架的**世界坐标**。
+ * List the **world positions** of every physical bogey.
  *
- * <p>为什么不能直接扫方块位置：SimuRail 的物理转向架是 Sable 子世界（sub-level）里的方块，
- * 存在 {@code LevelPlot} 的独立区块坐标里，不是玩家看到的那一格。所以
- * {@code level.getBlockEntity(轨道旁边)} 永远返回 null —— 这就是"减速顶没有减速效果、
- * 也没有动画"的根因（{@link YardScanner} 一直扫到 0 辆车，连 SimuRail 桥都不会被调用）。
+ * <p>Why the block position cannot simply be scanned: SimuRail's physical bogeys are blocks inside a
+ * Sable sub-level, stored in the {@code LevelPlot}'s own chunk coordinates rather than in the block the
+ * player sees. So {@code level.getBlockEntity(next to the track)} always returns null — which is the
+ * root cause of "the retarder neither brakes nor animates" ({@link YardScanner} always found 0 trains,
+ * so the SimuRail bridge was never even called).
  *
- * <p>正确路径（与 SimuRail 自己找轨道的方式一致）：
+ * <p>The correct path (the same one SimuRail uses to find track):
  * <pre>
  *   SubLevelContainer.getContainer(level)
  *     → getAllSubLevels()
- *     → subLevel.getPlot().getBlockEntityActors()   // PhysicsBogeyBlockEntity 实现了 BlockEntitySubLevelActor
- *     → bogey.pivotPose.transformPosition(零向量)    // 局部坐标 → 世界坐标
+ *     → subLevel.getPlot().getBlockEntityActors()   // PhysicsBogeyBlockEntity implements BlockEntitySubLevelActor
+ *     → bogey.pivotPose.transformPosition(zero vector) // local coordinates → world coordinates
  * </pre>
- * {@code findGround} 里也是这么转的：{@code bogey.pivotPose.transformPosition(axleFrame.position)}，
- * 然后用世界坐标在 ServerLevel 里射线找轨道。
+ * {@code findGround} transforms the same way: {@code bogey.pivotPose.transformPosition(axleFrame.position)},
+ * then raycasts for track in the ServerLevel using world coordinates.
  *
- * <p>全程反射，没装 Sable/SimuRail 时整个类静默失效，模组照常加载。
+ * <p>All reflection. Without Sable/SimuRail the whole class goes silent and the mod still loads.
  */
 public final class SableBogeys {
     private static final Logger LOGGER = LoggerFactory.getLogger("create_railway_engineering/SableBogeys");
-    /** 首次扫到转向架时记一行，之后不再刷屏。 */
+    /** Log one line the first time bogeys are found, then stop spamming. */
     private static boolean logged;
-    /** 一个转向架：方块实体 + 它此刻的世界坐标（含小数，比整格坐标准得多）。 */
+    /** One bogey: the block entity plus its current world position (fractional, far more accurate than a block position). */
     public record Bogey(BlockEntity entity, double x, double y, double z, BlockPos localPos,
                         java.util.UUID subLevelId, Object subLevel) {
         public double distSqrTo(double px, double py, double pz) {
@@ -75,12 +76,12 @@ public final class SableBogeys {
     private static Method transformPosition;
     private static String lastError = "";
 
-    /** 一个 tick 只扫一次，所有减速顶共用；场里放几十台设备时不会把开销乘上去。 */
+    /** Scanned once per tick and shared by all retarders, so dozens of devices do not multiply the cost. */
     private static Level cachedLevel;
     private static long cachedTick = Long.MIN_VALUE;
     private static List<Bogey> cache = Collections.emptyList();
 
-    /** 车钩图，同样按 tick 缓存。 */
+    /** Coupler graph, also cached per tick. */
     private static Level linkLevel;
     private static long linkTick = Long.MIN_VALUE;
     private static Map<java.util.UUID, Set<java.util.UUID>> links = Map.of();
@@ -107,12 +108,14 @@ public final class SableBogeys {
             getLoadedChunks = plot.getMethod("getLoadedChunks");
             getChunk = Class.forName("dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder")
                     .getMethod("getChunk");
-            // 源码里是 `protected final Pose3d pivotPose`，public 查不到，必须 getDeclaredField
+            // The source declares `protected final Pose3d pivotPose`, which getField cannot see, so
+            // getDeclaredField is required
             pivotPose = bogey.getDeclaredField("pivotPose");
             pivotPose.setAccessible(true);
             transformPosition = pivotPose.getType().getMethod("transformPosition", Vec3.class);
 
-            // 质量与归属：一节车厢 = 一个 Sable 子世界（多节靠自动车钩约束连接，不是同一个刚体）
+            // Mass and ownership: one car = one Sable sub-level (several cars are joined by automatic
+            // coupler constraints, not one rigid body)
             getUniqueId = subLevel.getMethod("getUniqueId");
             logicalPose = subLevel.getMethod("logicalPose");
             poseTransformPosition = Class.forName("dev.ryanhcode.sable.companion.math.Pose3dc")
@@ -143,7 +146,7 @@ public final class SableBogeys {
         return lastError;
     }
 
-    /** 当前所有子世界里转向架的世界坐标（同一 tick 内缓存）。 */
+    /** World positions of the bogeys in every current sub-level (cached within a tick). */
     public static List<Bogey> all(Level level) {
         resolve();
         if (!available) {
@@ -159,7 +162,7 @@ public final class SableBogeys {
         if (!logged && !cache.isEmpty()) {
             logged = true;
             Bogey b = cache.get(0);
-            LOGGER.info("[create_railway_engineering] Sable 子世界扫到 {} 个物理转向架，首个世界坐标 ({}, {}, {})",
+            LOGGER.info("[create_railway_engineering] Sable sub-levels yielded {} physical bogeys, first world position ({}, {}, {})",
                     cache.size(), String.format(java.util.Locale.ROOT, "%.1f", b.x()),
                     String.format(java.util.Locale.ROOT, "%.1f", b.y()),
                     String.format(java.util.Locale.ROOT, "%.1f", b.z()));
@@ -167,7 +170,7 @@ public final class SableBogeys {
         return cache;
     }
 
-    /** 子世界数量，只用于诊断输出。 */
+    /** Sub-level count, used for diagnostics only. */
     public static int subLevelCount(Level level) {
         resolve();
         if (!available) {
@@ -211,7 +214,7 @@ public final class SableBogeys {
                     continue;
                 }
                 int before = out.size();
-                // A. actor 列表：最便宜的入口，转向架实现了 BlockEntitySubLevelActor
+                // A. actor list: the cheapest entry point, bogeys implement BlockEntitySubLevelActor
                 try {
                     Object actors = getActors.invoke(plot);
                     if (actors instanceof Iterable<?> it) {
@@ -220,9 +223,10 @@ public final class SableBogeys {
                         }
                     }
                 } catch (Throwable ignored) {
-                    // 掉到下面的区块兜底
+                    // Fall through to the chunk scan below
                 }
-                // B. 兜底：这个子世界的 actor 列表里没有转向架，就直接翻它已加载区块的方块实体
+                // B. Fallback: no bogeys in this sub-level's actor list, so walk the block entities of
+                // its loaded chunks instead
                 if (out.size() == before) {
                     try {
                         Object holders = getLoadedChunks.invoke(plot);
@@ -237,7 +241,8 @@ public final class SableBogeys {
                             }
                         }
                     } catch (Throwable ignored) {
-                        // 两种入口都失败：返回已收集到的（可能为空），probe 会把原因打出来
+                        // Both entry points failed: return whatever was collected (possibly empty) and
+                        // probe will print the reason
                     }
                 }
             }
@@ -247,7 +252,7 @@ public final class SableBogeys {
         return out;
     }
 
-    /** 把一个候选对象收进结果：必须是指向架方块实体，且能读出世界坐标。 */
+    /** Accept one candidate: it must be a bogey block entity with a readable world position. */
     private static void collect(List<Bogey> out, Object candidate, Object subLevel) {
         if (!(candidate instanceof BlockEntity be)) {
             return;
@@ -258,7 +263,7 @@ public final class SableBogeys {
         Vec3 world;
         try {
             Object pose = pivotPose.get(be);
-            // pivotPose 是「子世界局部 → 世界」的变换，与 findGround 里的用法一致
+            // pivotPose is the "sub-level local → world" transform, used the same way as in findGround
             world = (Vec3) transformPosition.invoke(pose, new Vec3(0.5, 0.0, 0.5));
         } catch (Throwable ignored) {
             return;
@@ -267,14 +272,14 @@ public final class SableBogeys {
         try {
             id = (java.util.UUID) getUniqueId.invoke(subLevel);
         } catch (Throwable ignored) {
-            // 拿不到 id 时按"单独一节车"处理
+            // Without an id, treat it as a car of its own
         }
         out.add(new Bogey(be, world.x, world.y, world.z, be.getBlockPos(), id, subLevel));
     }
 
-    // ------------------------------------------------------------ 载重
+    // ------------------------------------------------------------ Load
 
-    /** 某台转向架所在子世界（= 一节车厢）的质量；读不到返回 {@link Double#NaN}。 */
+    /** Mass of the sub-level (= one car) holding a bogey; {@link Double#NaN} when unreadable. */
     public static double massOf(Object subLevel) {
         resolve();
         if (!available || subLevel == null) {
@@ -289,7 +294,7 @@ public final class SableBogeys {
         }
     }
 
-    /** 该子世界的重心（世界坐标）；读不到返回 null。 */
+    /** Centre of mass of that sub-level (world coordinates); null when unreadable. */
     public static Vec3 centerOfMassOf(Object subLevel) {
         resolve();
         if (!available || subLevel == null) {
@@ -312,7 +317,7 @@ public final class SableBogeys {
         }
     }
 
-    /** 同一节车厢（同一子世界）里的所有转向架。 */
+    /** Every bogey in the same car (same sub-level). */
     public static List<Bogey> inCar(Level level, java.util.UUID subLevelId) {
         List<Bogey> out = new ArrayList<>();
         if (subLevelId == null) {
@@ -327,12 +332,12 @@ public final class SableBogeys {
     }
 
     /**
-     * 车钩连通图：{@code 子世界 UUID → 对端 UUID}。
+     * Coupler connectivity graph: {@code sub-level UUID → opposite UUID}.
      *
-     * <p>多节车厢不是同一个刚体，而是各自独立的子世界，通过
-     * {@code AutomaticCouplerBlockEntity} 的约束连接。它有一个
-     * {@code protected UUID partnerSubLevelID}，就是"全列车"唯一可靠的依据
-     * （看相邻位置或重合同一列车会误判）。
+     * <p>Several cars are not one rigid body but independent sub-levels joined by
+     * {@code AutomaticCouplerBlockEntity} constraints. It holds a
+     * {@code protected UUID partnerSubLevelID}, which is the only reliable basis for "the whole train"
+     * (looking at neighbouring positions or overlapping sub-levels gives false positives).
      */
     public static Map<java.util.UUID, Set<java.util.UUID>> couplerLinks(Level level) {
         resolve();
@@ -381,7 +386,7 @@ public final class SableBogeys {
                                 out.computeIfAbsent(other, k -> new HashSet<>()).add(self);
                             }
                         } catch (Throwable ignored) {
-                            // 单个车钩读不到不影响其它
+                            // One unreadable coupler does not affect the others
                         }
                     }
                 }

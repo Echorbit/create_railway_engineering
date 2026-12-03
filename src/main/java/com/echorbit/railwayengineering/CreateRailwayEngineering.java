@@ -12,19 +12,23 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 
 /**
- * 机械动力：铁道工程 —— 只做两件东西：<b>减速顶</b>，以及<b>带减速顶的列车轨道</b>。
+ * Create: Railway Engineering — it does exactly two things: the <b>retarder</b> and the
+ * <b>retarder track</b>.
  *
- * <p>减速顶是无外部能源的连续调速设备：车轮压过顶帽时压缩其行程，摩擦功吸收动能。
- * 出力具有速度选择性——高于临界速度才顶住车轮，速度回落即解除，故性质是限速装置而非制动装置。
+ * <p>A retarder is a continuous speed-control device with no external power: a wheel passing over the cap
+ * compresses its travel and friction absorbs kinetic energy. Its action is speed-selective — it only holds a
+ * wheel above the critical speed and releases as soon as the speed drops back, so it behaves as a speed
+ * limiter rather than a brake.
  *
- * <p>本模组把这条物理做在 Create 的列车轨道上：车辆检测与制动力施加全部交给 SimuRail 的
- * 物理转向架（可选依赖），本模组不生成列车，也不做调度。
+ * <p>This mod applies that physics to Create's train track: vehicle detection and brake force are entirely
+ * delegated to SimuRail's physical bogeys (an optional dependency); the mod neither spawns trains nor does any
+ * scheduling.
  */
 @Mod(CreateRailwayEngineering.MODID)
 public class CreateRailwayEngineering {
     public static final String MODID = "create_railway_engineering";
 
-    /** 诊断用日志：轨道渲染接线、减速顶判定都往这里写，方便区分"没生效"和"没接上"。 */
+    /** Diagnostic logger: track render wiring and retarder decisions both write here, to tell "not working" from "not wired up". */
     public static final org.slf4j.Logger LOGGER =
             com.mojang.logging.LogUtils.getLogger();
 
@@ -34,11 +38,13 @@ public class CreateRailwayEngineering {
         ModBlockEntities.TYPES.register(modBus);
         ModCreativeTab.TABS.register(modBus);
 
-        // 诊断命令：减速顶不减速时，用它分清是没找到车、速度读错，还是 SimuRail 没接上。
+        // Diagnostic command: when a retarder does not slow anything, it separates "no train found", "speed read
+        // wrong" and "SimuRail not bound".
         NeoForge.EVENT_BUS.addListener(ProbeCommand::register);
 
-        // 扳手交互：不潜行右键＝调临界速度档位，潜行右键＝拆另装上去的减速顶。
-        // 空手不再改档位，避免误触把整条线的档位调乱。
+        // Wrench interaction: right click without sneaking = change the critical-speed step, right click while
+        // sneaking = take off a pot that was fitted afterwards. Empty hand no longer changes the step, so a
+        // misclick cannot scramble the steps of a whole line.
         NeoForge.EVENT_BUS.addListener(WrenchInteraction::onRightClickBlock);
     }
 }

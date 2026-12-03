@@ -1,10 +1,12 @@
 package com.echorbit.railwayengineering.item;
 
 /**
- * 标记接口：手里拿着这种物品时，右键 Create 轨道应当把落点放回轨道格本身，
- * 由物品直接替换方块，而不是走原版"放到点击面相邻格"的逻辑。
+ * Marker interface: when this kind of item is held, right-clicking Create track keeps the placement target on the
+ * track block itself and lets the item replace the block directly, instead of following the vanilla "place on the
+ * block adjacent to the clicked face" logic.
  *
- * <p>方块包需要判断手里的物品，但不能反向依赖具体的物品类，所以用这个空接口。
+ * <p>The block package needs to test for the held item but must not depend on a concrete item class, hence this
+ * empty interface.
  */
 public interface TrackDeviceItem {
 }

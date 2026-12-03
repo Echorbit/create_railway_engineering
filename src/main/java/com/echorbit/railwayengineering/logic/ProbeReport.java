@@ -9,12 +9,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.Level;
 
 /**
- * {@code /create_railway_engineering pot probe} 的输出正文。
+ * Body of the {@code /create_railway_engineering pot probe} output.
  *
- * <p>减速顶不出力时，原因无非三种：附近没有车、速度读错（SimuRail 的单位不是格/刻）、
- * 制动覆盖没接上。这里把三者并列写出，地面版与轨道版共用同一套格式。
+ * <p>When a retarder applies no force there are only three possible reasons: no train nearby, the speed read
+ * wrong (SimuRail's unit is not blocks per tick), or the brake override not bound. This prints all three side by
+ * side; the trackside and track versions share the same format.
  *
- * <p>每行都走语言文件：{@code en_us} 为默认，{@code zh_cn} 是中文语言包。
+ * <p>Every line goes through the language files: {@code en_us} is the default and {@code zh_cn} the Chinese pack.
  */
 public final class ProbeReport {
     public static final String KEY = "command.create_railway_engineering.probe.";
@@ -23,8 +24,8 @@ public final class ProbeReport {
     }
 
     /**
-     * @param labelKey  设备名的语言键（沿用方块自己的名称）
-     * @param stateLine 该方块特有的状态行
+     * @param labelKey  language key of the device name (reusing the block's own name)
+     * @param stateLine the state line specific to that block
      */
     public static List<Component> build(Level level, BlockPos pos, Direction axis, int step,
                                         double critical, String labelKey, Component stateLine) {
@@ -80,7 +81,7 @@ public final class ProbeReport {
                 ready ? (Object) SableBogeys.subLevelCount(level) : SableBogeys.lastError());
     }
 
-    /** 数字一律先格式化再交给语言文件，避免各语言对占位符精度的处理不一致。 */
+    /** Numbers are always formatted first and then handed to the language files, so no language disagrees about placeholder precision. */
     private static String fixed(double value, int digits) {
         return String.format(Locale.ROOT, "%." + digits + "f", value);
     }

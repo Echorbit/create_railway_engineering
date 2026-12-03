@@ -6,24 +6,25 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.crafting.Ingredient;
 
 /**
- * 本模组轨道自己的 {@link TrackMaterial}。
+ * The {@link TrackMaterial} for this mod's track.
  *
- * <p><b>为什么必须有它</b>：Create 的铺轨（{@code TrackPlacement.placeTracks}）不是按手里的
- * 物品取方块，而是按 {@code TrackMaterial.getBlock()} 取：
+ * <p><b>Why it is required:</b> Create's track laying ({@code TrackPlacement.placeTracks}) does not take the
+ * block from the held item but from {@code TrackMaterial.getBlock()}:
  *
  * <pre>
  *   copyProperties(placementState, placementInfo.trackMaterial.getBlock().defaultBlockState())
  * </pre>
  *
- * <p>所以只要本模组的方块挂在 {@link TrackMaterial#ANDESITE} 上，不管手里拿的是什么，
- * 铺到地上的永远是 {@code create:track}，一格减速顶都不会有。给它一个自己的材质，
- * 铺轨、贝塞尔连接、轨道图、存档里的连接材质就全部落到本模组的方块上，不需要事后换块。
+ * <p>So as long as this mod's block is attached to {@link TrackMaterial#ANDESITE}, whatever the player holds,
+ * what gets laid is always {@code create:track} with not a single retarder. Giving it a material of its own makes
+ * laying, bezier connections, the track graph and the connection material in the save all resolve to this mod's
+ * block, with no need to swap blocks afterwards.
  *
- * <p>{@code TrackMaterial} 的构造器会自己把实例写进 {@code TrackMaterial.ALL}，
- * 因此存档里的连接能按 id 反序列化回来；id 认不出来时 Create 会退回安山岩，不会炸。
+ * <p>The {@code TrackMaterial} constructor registers the instance into {@code TrackMaterial.ALL} itself, so
+ * connections in a save deserialise back by id; an unknown id falls back to andesite rather than crashing.
  *
- * <p>模型沿用安山岩轨道的分段模型：本模组方块自己的 blockstate 模型已经把整格画全了，
- * 段与段之间的贝塞尔只负责补接缝。
+ * <p>The model reuses the andesite track's segmented model: this mod's own blockstate model already draws the
+ * whole block, and the bezier between segments only fills the seams.
  */
 public final class ModTrackMaterial {
 
@@ -33,13 +34,13 @@ public final class ModTrackMaterial {
     private static final ResourceLocation PARTICLE =
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "block/retarder_rust");
 
-    /** 轨道材质。方块构造时要用，必须早于 {@link ModBlocks#RETARDER_TRACK} 求值。 */
+    /** The track material. Needed when the block is constructed, so it must be evaluated before {@link ModBlocks#RETARDER_TRACK}. */
     public static final TrackMaterial RETARDER = new TrackMaterial(
             ID,
             "retarder",
-            () -> () -> ModBlocks.RETARDER_TRACK.get(),     // 材质 → 方块：铺轨取的就是它
+            () -> () -> ModBlocks.RETARDER_TRACK.get(),     // material → block: this is what laying resolves
             PARTICLE,
-            Ingredient.EMPTY,                               // 睡木 / 钢轨料只用于配方的自动生成，这里不做
+            Ingredient.EMPTY,                               // ties / rail stock only feed recipe generation, not used here
             Ingredient.EMPTY,
             TrackMaterial.TrackType.STANDARD,
             () -> () -> TrackMaterial.ANDESITE.getModelHolder());

@@ -26,26 +26,26 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 地面减速顶的方块实体。
+ * Block entity of a trackside retarder pot.
  *
- * <p>本身不判断速度，检测与制动全部委托给 {@link RetarderDrive}；这里只负责把结果落到方块状态、
- * 补一声顶帽落座的响动，以及存读档。
+ * <p>It does not judge speed itself: detection and braking are all delegated to {@link RetarderDrive}.
+ * This class only writes the result into the blockstate, adds the thud of a cap seating, and saves / loads.
  *
- * <p>只认 SimuRail 的物理转向架：原版 Create 的 contraption 列车没有可施加制动力的刚体，
- * 扫不到也不作适配。
+ * <p>Only SimuRail's physical bogeys are recognised: vanilla Create contraption trains have no rigid body
+ * a brake force could be applied to, so they are not detected and no adaptation is attempted.
  */
 public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleInformation {
     private static final String TAG_STEP = "critical_step";
     private static final String TAG_PRESS = "press_ticks";
 
-    /** 护目镜面板的数据行键前缀，与轨道版共用同一批文案。 */
+    /** Key prefix of the goggles panel rows, sharing the same wording as the track version. */
     private static final String GOGGLE = "create_railway_engineering.goggles.";
 
     private final RetarderDrive drive = new RetarderDrive();
 
-    /** 最近经过车辆的数据，面板要读，所以随同步包一起下发。 */
+    /** Data of the last train that passed. The panel reads it, so it is sent down with the sync packet. */
     private final LoadSnapshot load = new LoadSnapshot();
-    /** 上次算过的转向架，避免每 tick 重算。 */
+    /** The bogey last computed, to avoid recomputing every tick. */
     private BlockEntity loadFor;
 
     public RetarderPotBlockEntity(BlockPos pos, BlockState state) {
@@ -59,18 +59,20 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
     public double cycleCritical() {
         double speed = drive.cycleCritical();
         setChanged();
-        // 档位存在方块实体里，客户端护目镜面板要靠这份数据才知道改了。
-        // 普通 BlockEntity 默认不发更新包，所以下面补了 getUpdatePacket / getUpdateTag。
+        // The step lives in the block entity, and the client goggles panel only learns about a change from
+        // this data. A plain BlockEntity sends no update packet by default, hence getUpdatePacket /
+        // getUpdateTag below.
         syncToClient();
         return speed;
     }
 
     /**
-     * 工程师护目镜面板（地面减速顶）。
+     * Engineer's Goggles panel (trackside pot).
      *
-     * <p>与轨道版共用 {@code create_railway_engineering.goggles.*} 文案，区别只在最后一行：
-     * 地面版没有「一体式 / 另装」之分。Create 的 {@code GoggleOverlayRenderer} 只对
-     * {@code instanceof IHaveGoggleInformation} 的方块实体、且玩家戴着护目镜时才会调用本方法。
+     * <p>Shares the {@code create_railway_engineering.goggles.*} wording with the track version; only the
+     * last line differs, since the trackside one has no "integrated / fitted later" distinction. Create's
+     * {@code GoggleOverlayRenderer} only calls this method for block entities that are
+     * {@code instanceof IHaveGoggleInformation} and while the player wears goggles.
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
@@ -85,12 +87,13 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
                 + (state.getValue(RetarderPotBlock.PRESSED) ? "cap.down" : "cap.up"))));
         tooltip.add(row(Component.translatable(GOGGLE
                 + (state.getValue(RetarderPotBlock.ACTIVE) ? "working.on" : "working.off"))));
-        // 与轨道版同一份载重快照：车型、轴数、本架 / 单轴载荷、本节与全列重量
+        // The same load snapshot as the track version: style, axle count, this bogey / axle load, this car
+        // and the whole train
         load.addRows(tooltip, GOGGLE);
         return true;
     }
 
-    /** 面板里的一行：与 Create 的 {@code forGoggles} 一致的缩进与灰色。 */
+    /** One row of the panel: the same indent and grey as Create's {@code forGoggles}. */
     private static Component row(Component value) {
         return Component.literal(" ").append(value).withStyle(ChatFormatting.GRAY);
     }
@@ -108,7 +111,7 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         level.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
     }
 
-    /** 普通 BlockEntity 默认不把数据发给客户端；护目镜面板要读档位，得自己接上。 */
+    /** A plain BlockEntity does not send its data to the client by default; the goggles panel needs the step, so wire it up. */
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         return saveWithoutMetadata(registries);
@@ -126,8 +129,8 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         Direction track = state.getValue(RetarderPotBlock.FACING);
         RetarderDrive.State st = be.drive.tick(level, pos, track);
 
-        // 有车刚经过就重算一次载重（与轨道版同一套算法，按转向架缓存，
-        // 同一列车经过多台设备时不会把全子世界的质量重复累加）。
+        // Recompute the load whenever a new train has just passed (the same algorithm as the track version,
+        // cached per bogey so one train passing several devices does not re-sum a whole sub-level's mass).
         BlockEntity passing = be.drive.lastBogey();
         if (passing != null && passing != be.loadFor) {
             be.loadFor = passing;
@@ -135,7 +138,7 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
             be.syncToClient();
         }
 
-        // 两个属性一次写掉：分两次 setBlock 会各自触发一遍邻居更新
+        // Write both properties at once: two separate setBlock calls would each fire a neighbour update
         BlockState want = state
                 .setValue(RetarderPotBlock.ACTIVE, st.braking())
                 .setValue(RetarderPotBlock.PRESSED, st.pressed());
@@ -143,14 +146,14 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
             boolean landing = st.pressed() && !state.getValue(RetarderPotBlock.PRESSED);
             level.setBlock(pos, want, Block.UPDATE_ALL);
             if (landing) {
-                // 顶帽落座的一声闷响，音量压低，连成排时不会吵
+                // A muffled thud as the cap seats, kept quiet so a long row does not get noisy
                 level.playSound(null, pos, SoundEvents.METAL_PRESSURE_PLATE_CLICK_ON,
                         SoundSource.BLOCKS, 0.22f, 1.6f);
             }
         }
     }
 
-    /** {@code /create_railway_engineering pot probe} 的正文。 */
+    /** Body of {@code /create_railway_engineering pot probe}. */
     public static List<Component> probe(Level level, BlockPos pos, BlockState state) {
         if (!(level.getBlockEntity(pos) instanceof RetarderPotBlockEntity be)) {
             return List.of(Component.translatable(ProbeReport.KEY + "not.pot"));

@@ -9,14 +9,15 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.block.Block;
 
 /**
- * 带说明的方块物品。
+ * A block item with a description.
  * <p>
- * 两个语言键，都由 {@code getDescriptionId()} 派生（即 {@code block.create_railway_engineering.<名>}）：
+ * Two language keys, both derived from {@code getDescriptionId()} (i.e.
+ * {@code block.create_railway_engineering.<name>}):
  * <ul>
- *   <li>{@code .desc} —— 灰色，一句话说清这方块干什么；</li>
- *   <li>{@code .hint} —— 深灰，写操作方式和关键参数。</li>
+ *   <li>{@code .desc} — grey, one sentence on what the block does;</li>
+ *   <li>{@code .hint} — dark grey, how to use it and the key parameters.</li>
  * </ul>
- * 分成两行是有意的：上面回答"这是什么"，下面回答"我要怎么用"。
+ * Splitting into two lines is deliberate: the first answers "what is this", the second "how do I use it".
  */
 public class DescribedBlockItem extends BlockItem {
     public DescribedBlockItem(Block block, Properties props) {

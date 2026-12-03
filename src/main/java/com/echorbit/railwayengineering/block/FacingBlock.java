@@ -8,10 +8,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 
 /**
- * 减速顶的基类：只负责水平朝向。
+ * Base class of the retarder pot: horizontal facing only.
  *
- * <p>模型约定：朝北（north）时股道沿 Z 轴、顶帽在股道内侧；其余朝向由 blockstate
- * 的 y 旋转得到。减速顶本身不需要红石，所以不声明 {@code isSignalSource}。
+ * <p>Model convention: facing north puts the track along the z axis with the cap on the inside of the track; other
+ * facings come from the blockstate's y rotation. A retarder needs no redstone, so {@code isSignalSource} is not
+ * declared.
  */
 public abstract class FacingBlock extends HorizontalDirectionalBlock {
     protected FacingBlock(Properties props) {
@@ -28,7 +29,7 @@ public abstract class FacingBlock extends HorizontalDirectionalBlock {
         return defaultBlockState().setValue(FACING, ctx.getHorizontalDirection().getOpposite());
     }
 
-    /** 供子类在构造函数里复用：默认朝北。 */
+    /** For subclasses to reuse in their constructor: north by default. */
     protected static Direction defaultFacing() {
         return Direction.NORTH;
     }

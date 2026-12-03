@@ -12,53 +12,55 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 车重与转向架/轴载荷的计算。
+ * Car mass and bogey / axle load computation.
  *
- * <p><b>数据来源（已对照 Sable 2.0.6 与 SimuRail 0.1.4 的字节码核对）</b>
+ * <p><b>Where the data comes from (checked against the bytecode of Sable 2.0.6 and SimuRail 0.1.4)</b>
  * <ul>
- *   <li>质量：{@code ServerSubLevel implements PhysicsPipelineBody}，
- *       {@code getMassTracker()} 返回 {@code MergedMassTracker}，
- *       其 {@code update()} 只把「本子世界自身 + 本子世界里的 KinematicContraption」相加，
- *       <b>不会并入相邻车厢</b>。所以一个子世界的质量就是「一节车厢的质量」。</li>
- *   <li>方块质量：{@code PhysicsBlockPropertyHelper.getMass} 读
- *       {@code PhysicsBlockPropertyTypes.MASS}（默认 1.0，非固体方块为 0）。
- *       单位是 Sable 的内部质量单位，本模组按 1 单位 ≈ 1 吨显示。</li>
- *   <li>重心：{@code MassTracker.build} 用子世界局部方块坐标累加，
- *       所以 {@code getCenterOfMass()} 是<b>子世界局部坐标</b>，必须经
- *       {@code logicalPose().transformPosition()} 转到世界再算纵向投影。</li>
- *   <li>转向架归属：物理转向架是子世界 {@code LevelPlot} 里的方块实体，
- *       一台转向架的自重是配置项 {@code bogeyPivotMass}（固定常量），
- *       <b>不能</b>当成它承担的载荷。</li>
+ *   <li>Mass: {@code ServerSubLevel implements PhysicsPipelineBody}, and {@code getMassTracker()}
+ *       returns a {@code MergedMassTracker} whose {@code update()} only sums "this sub-level itself
+ *       plus the KinematicContraptions inside it" — it <b>does not merge in neighbouring cars</b>. So
+ *       one sub-level's mass is "the mass of one car".</li>
+ *   <li>Block mass: {@code PhysicsBlockPropertyHelper.getMass} reads
+ *       {@code PhysicsBlockPropertyTypes.MASS} (1.0 by default, 0 for non-solid blocks). The unit is
+ *       Sable's internal mass unit; this mod displays 1 unit as roughly 1 tonne.</li>
+ *   <li>Centre of mass: {@code MassTracker.build} accumulates in sub-level local block coordinates,
+ *       so {@code getCenterOfMass()} is in <b>sub-level local coordinates</b> and must go through
+ *       {@code logicalPose().transformPosition()} to world space before the longitudinal projection.</li>
+ *   <li>Bogey ownership: a physical bogey is a block entity inside the sub-level's {@code LevelPlot},
+ *       and a bogey's own weight is the config value {@code bogeyPivotMass} (a fixed constant) — it
+ *       must <b>not</b> be mistaken for the load it carries.</li>
  * </ul>
  *
- * <p><b>载荷分配</b>：车厢视为刚性梁，各转向架是等刚度竖向支点。
- * 支点位移只能取「平动 + 绕横轴转动」两种刚体模态，于是
+ * <p><b>Load distribution</b>: the car is treated as a rigid beam and each bogey as an equally stiff
+ * vertical support. A support displacement can only take the two rigid-body modes "translation plus
+ * rotation about the transverse axis", so
  * <pre>
- *   w_i = k (δ + θ·s_i)         s_i = 支点相对重心的纵向坐标
- *   Σ w_i = W                   Σ w_i·s_i = 0（对重心取矩）
+ *   w_i = k (δ + θ·s_i)         s_i = longitudinal coordinate of the support relative to the centre of mass
+ *   Σ w_i = W                   Σ w_i·s_i = 0 (moments taken about the centre of mass)
  * </pre>
- * 两架时这个解退化为杠杆法 {@code R1 = W·d2/L}，三架以上才需要解这个方程，
- * 也正是超静定问题的合理近似。出现负反力（重心落在支点之外）时把该支点剔除
- * 再解一次，最多迭代 n 次。
+ * With two supports this degenerates to the lever rule {@code R1 = W·d2/L}; three or more supports is
+ * what actually needs the system solved, and that is also the sensible approximation of the
+ * statically indeterminate case. When a negative reaction appears (centre of mass outside the support
+ * span) that support is dropped and the system solved again, at most n iterations.
  */
 public final class TrainLoad {
-    /** Sable 质量单位 → 吨。1 单位 = 1 个方块的默认质量。 */
+    /** Sable mass unit to tonnes. 1 unit = the default mass of one block. */
     public static final double UNITS_PER_TONNE = 1.0;
 
-    /** 一台转向架的载荷。 */
+    /** The load on one bogey. */
     public record BogeyLoad(BlockEntity entity, SimuRailBridge.BogeyInfo info, double along, double load) {
     }
 
     /**
-     * 一次计算的结果。
+     * The result of one computation.
      *
-     * @param carMass    本节车厢质量（质量单位）
-     * @param carBogeys  本节车厢的转向架数
-     * @param carAxles   本节车厢的轴数合计
-     * @param fleetMass  全列质量（沿车钩连通的所有车厢）
-     * @param fleetCars  全列车厢数
-     * @param bogey      本设备最近经过的那台转向架（可为 null）
-     * @param axleLoad   该转向架的单轴载荷（可为 NaN）
+     * @param carMass    mass of this car (mass units)
+     * @param carBogeys  number of bogeys on this car
+     * @param carAxles   total axle count of this car
+     * @param fleetMass  mass of the whole train (every car coupled together)
+     * @param fleetCars  number of cars in the train
+     * @param bogey      the bogey that last passed this device (may be null)
+     * @param axleLoad   axle load of that bogey (may be NaN)
      */
     public record Report(double carMass, int carBogeys, int carAxles,
                          double fleetMass, int fleetCars,
@@ -70,7 +72,7 @@ public final class TrainLoad {
         }
     }
 
-    /** 同一 tick 内复用：场里几十台设备盯着同一列车时不会把开销乘上去。 */
+    /** Reused within one tick: dozens of devices watching the same train do not multiply the cost. */
     private static Level cachedLevel;
     private static long cachedTick = Long.MIN_VALUE;
     private static Map<UUID, Report> cached = Map.of();
@@ -79,9 +81,10 @@ public final class TrainLoad {
     }
 
     /**
-     * 算一台转向架所在车厢与全列的载荷。
+     * Compute the load on the car holding one bogey, plus the load of the whole train.
      *
-     * @param ax,az 轨道走向（设备所在轨道的方向，用来把支点位置投影成纵向坐标）
+     * @param ax,az track heading (direction of the track the device sits on, used to project support
+     *              positions into a longitudinal coordinate)
      */
     public static Report of(Level level, BlockEntity bogey, double ax, double az) {
         if (level == null || bogey == null) {
@@ -100,7 +103,7 @@ public final class TrainLoad {
         return ofCar(level, carId, bogey, ax, az);
     }
 
-    /** 按车厢 id 计算；{@code focus} 是要单独列出的那台转向架，可为 null。 */
+    /** Compute by car id; {@code focus} is the bogey to report separately and may be null. */
     public static Report ofCar(Level level, UUID carId, BlockEntity focus, double ax, double az) {
         Map<UUID, Report> all = snapshot(level);
         Report r = all.get(carId);
@@ -110,7 +113,7 @@ public final class TrainLoad {
         if (focus == null) {
             return r;
         }
-        // 逐个转向架的载荷只在需要时算一次（面板显示本架/本轴）
+        // Per-bogey loads are computed once, only when needed (the panel shows this bogey / this axle)
         List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, carId);
         Object sub = bogeys.isEmpty() ? null : bogeys.get(0).subLevel();
         Vec3 com = SableBogeys.centerOfMassOf(sub);
@@ -136,7 +139,7 @@ public final class TrainLoad {
         return r;
     }
 
-    /** 该子世界每台转向架的载荷（面板要列全部时用）。 */
+    /** Load on every bogey of that sub-level (used when the panel lists them all). */
     public static List<BogeyLoad> bogeysOf(Level level, UUID carId, double ax, double az) {
         List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, carId);
         if (bogeys.isEmpty()) {
@@ -160,7 +163,7 @@ public final class TrainLoad {
         return out;
     }
 
-    // ------------------------------------------------------------ 内部
+    // ------------------------------------------------------------ Internals
 
     private static Map<UUID, Report> snapshot(Level level) {
         long now = level.getGameTime();
@@ -183,7 +186,7 @@ public final class TrainLoad {
             }
         }
 
-        // 车钩连通分量：同一列车 = 一个连通块
+        // Coupler connected components: one train = one connected block
         Map<UUID, Set<UUID>> links = SableBogeys.couplerLinks(level);
         Map<UUID, Report> out = new HashMap<>();
         Set<UUID> visited = new HashSet<>();
@@ -213,7 +216,7 @@ public final class TrainLoad {
             for (UUID id : block) {
                 double m = massByCar.getOrDefault(id, Double.NaN);
                 if (!massByCar.containsKey(id)) {
-                    continue; // 连通到没转向架的块，只为算总重
+                    continue; // coupled to a block without bogeys, counted for total mass only
                 }
                 out.put(id, new Report(m,
                         bogeysByCar.getOrDefault(id, 0),
@@ -228,7 +231,7 @@ public final class TrainLoad {
         return out;
     }
 
-    /** 转向架相对重心的纵向坐标（沿轨方向）。 */
+    /** Longitudinal coordinate of a bogey relative to the centre of mass (along the track). */
     private static double project(SableBogeys.Bogey b, Vec3 com, double ax, double az) {
         double len = Math.hypot(ax, az);
         if (len < 1.0E-6) {
@@ -238,10 +241,12 @@ public final class TrainLoad {
     }
 
     /**
-     * 等刚度支点分配。{@code pos} 是各支点相对重心的纵向坐标，和为 0 的矩条件自动成立。
+     * Equal-stiffness support distribution. {@code pos} holds each support's longitudinal coordinate
+     * relative to the centre of mass, so the zero-moment condition holds automatically.
      *
-     * <p>负反力（重心在支点范围之外）说明该支点会被抬起，物理上不受压，
-     * 剔除后重解——现实中三架车过变坡点就是这种情况。
+     * <p>A negative reaction (centre of mass outside the support span) means that support would be
+     * lifted and is physically not in compression; it is dropped and the system solved again — which
+     * is exactly what happens to a three-bogie car crossing a crest.
      */
     public static double[] distribute(double[] pos, double total) {
         int n = pos.length;
@@ -268,7 +273,7 @@ public final class TrainLoad {
             double delta;
             double theta;
             if (Math.abs(det) < 1.0E-9) {
-                // 所有支点重合（或只有一台），均分即可
+                // All supports coincide (or there is only one), so an even split is correct
                 delta = total / s0;
                 theta = 0;
             } else {

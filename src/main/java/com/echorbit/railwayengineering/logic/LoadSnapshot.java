@@ -7,10 +7,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
 /**
- * 「最近经过的车辆」这份数据：车型、轴数、单轴载荷、本节车厢与全列重量。
+ * The "last train that passed" data: bogey style, axle count, axle load, this car and the whole train.
  *
- * <p>地面减速顶与轨道减速顶共用，避免两边各写一遍吨位格式化和 NaN 判断。
- * 数据在服务端算好写进 NBT，护目镜面板（客户端）直接读，不做任何物理计算。
+ * <p>Shared by the trackside pot and the track-mounted pot, so neither has to reimplement tonnage formatting
+ * and NaN checks. The data is computed on the server and written into NBT, and the goggles panel (client side)
+ * reads it directly without doing any physics.
  */
 public final class LoadSnapshot {
     private static final String TAG_STYLE = "load_style";
@@ -31,17 +32,17 @@ public final class LoadSnapshot {
     private double bogeyLoad = Double.NaN;
     private double axleLoad = Double.NaN;
 
-    /** 有没有可显示的车辆数据。只知道整节重量、说不出转向架时也算有。 */
+    /** Whether there is any vehicle data to show. Knowing only the whole-car mass, without a bogey, still counts. */
     public boolean hasVehicle() {
         return axles > 0 || !Double.isNaN(carMass);
     }
 
     /**
-     * 落一份计算结果。
+     * Store one computation result.
      *
-     * <p>{@code bogey()} 可以是 null：只要不指定「重点看哪一台」，{@link TrainLoad#ofCar}
-     * 只给整节与全列的汇总，单架 / 单轴两行就没有数据。这种情况仍然要显示车型与总重，
-     * 所以不能整份丢掉。
+     * <p>{@code bogey()} may be null: unless "which bogey to focus on" is specified, {@link TrainLoad#ofCar}
+     * only returns the car and train summaries, so the per-bogey and per-axle rows have no data. The style and
+     * total mass must still be shown in that case, so the whole snapshot cannot simply be dropped.
      */
     public void apply(TrainLoad.Report r) {
         if (r == null || !r.known()) {
@@ -98,7 +99,7 @@ public final class LoadSnapshot {
         axleLoad = tag.contains(TAG_AXLE) ? tag.getDouble(TAG_AXLE) : Double.NaN;
     }
 
-    /** 面板行；没有车经过时只给一行提示。 */
+    /** Panel rows; a single hint line when no train has passed. */
     public void addRows(List<Component> tooltip, String keyPrefix) {
         if (!hasVehicle()) {
             tooltip.add(row(Component.translatable(keyPrefix + "bogey.none")));

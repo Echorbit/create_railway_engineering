@@ -5,20 +5,24 @@ import java.lang.reflect.Method;
 import net.neoforged.fml.ModList;
 
 /**
- * 铁道模拟（SimuRail）桥。用反射调用，保证没装该模组时整个模组照常加载、方块照常显示。
+ * SimuRail bridge. Everything goes through reflection so the whole mod still loads and blocks still
+ * render when that mod is absent.
  *
- * <p>用到的几个方法都在 {@code PhysicsBogeyBlockEntity} 上，语义是"远端控制器覆盖"：
- * 这正是 SimuRail 远端手持控制器使用的通道，最终走它的正常制动力结算，
- * 不会绕过轮轨摩擦模型。
+ * <p>The methods used live on {@code PhysicsBogeyBlockEntity} and mean "remote controller override":
+ * this is exactly the channel SimuRail's handheld remote controller uses, so the braking ends up in
+ * its normal force resolution and does not bypass the wheel-rail friction model.
  *
- * <p>三条硬约束，均按 0.1.4 的实现核对，改动前请先复看：
+ * <p>Three hard constraints, all checked against the 0.1.4 implementation — re-read it before
+ * changing anything:
  * <ul>
- *   <li>覆盖值带时间戳，{@code now - 时间戳 > 2} 就被丢掉——**必须每 tick 刷新**，
- *       隔 2 tick 刷一次的写法正好卡在边界上。</li>
- *   <li>brake 覆盖是 {@code (值/15)²}，strength 覆盖是 {@code 值/15}，两者在
- *       {@code getBrakeStrength() * getStressMultiplier()} 里相乘——同时设同一个值等于三次方，
- *       设 3 级只剩 0.8%，跟没刹车一样。所以 strength 一律给 15（满倍率），只调 brake。</li>
- *   <li>{@code getMovementSpeed()} 直接给真实线速度（格/刻），不用再靠格子位移估。</li>
+ *   <li>The override is timestamped and dropped once {@code now - timestamp > 2}, so it <b>must be
+ *       refreshed every tick</b>; refreshing every other tick lands exactly on the boundary.</li>
+ *   <li>The brake override is {@code (value/15)²} and the strength override is {@code value/15}, and
+ *       the two are multiplied in {@code getBrakeStrength() * getStressMultiplier()} — setting the
+ *       same value on both is a cube, and a level of 3 leaves 0.8%, i.e. no braking at all. So
+ *       strength is always set to 15 (full multiplier) and only brake is modulated.</li>
+ *   <li>{@code getMovementSpeed()} gives the real linear speed (blocks per tick) directly, with no
+ *       need to estimate it from block displacement.</li>
  * </ul>
  */
 public final class SimuRailBridge {
@@ -36,7 +40,7 @@ public final class SimuRailBridge {
     private static Method setStrength;
     private static Method removeController;
     private static Method movementSpeed;
-    /** 反射失败的原因。早先这里把异常吞掉，减速顶不减速时无从查起。 */
+    /** Why reflection failed. Early versions swallowed the exception, leaving no way to explain a retarder that does not slow anything down. */
     private static String lastError = "";
     private static String lastCallError = "";
 
@@ -69,27 +73,27 @@ public final class SimuRailBridge {
             removeController = c.getMethod("removeRemoteController", net.minecraft.core.BlockPos.class);
             movementSpeed = c.getMethod("getMovementSpeed");
             lastError = "";
-            LOGGER.info("[create_railway_engineering] 已接上 SimuRail 制动覆盖：{}", BOGEY_CLASS);
+            LOGGER.info("[create_railway_engineering] SimuRail brake override bound: {}", BOGEY_CLASS);
         } catch (Throwable t) {
             setBrake = null;
             setStrength = null;
             removeController = null;
             movementSpeed = null;
             lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
-            LOGGER.warn("[create_railway_engineering] 找不到 SimuRail 的制动覆盖方法，减速器/减速顶只会转状态、不会真的减速：{}",
+            LOGGER.warn("[create_railway_engineering] SimuRail brake override methods not found, retarders will only change state and never actually slow anything: {}",
                     lastError);
         }
     }
 
-    /** 接入状态。具体措辞交给语言文件，这里只给判定结果。 */
+    /** Link state. The wording lives in the language files; only the verdict is given here. */
     public enum Link {
-        /** SimuRail 未安装，设备只作装饰。 */
+        /** SimuRail is not installed, devices are decoration only. */
         ABSENT,
-        /** 装了 SimuRail，但制动方法没找到（版本不匹配）。 */
+        /** SimuRail is installed but the braking methods were not found (version mismatch). */
         UNBOUND,
-        /** 方法找到了，但调用抛异常。 */
+        /** The methods were found but invoking them threw. */
         FAULTED,
-        /** 制动覆盖可用。 */
+        /** The brake override is usable. */
         READY
     }
 
@@ -104,21 +108,22 @@ public final class SimuRailBridge {
         return lastCallError.isEmpty() ? Link.READY : Link.FAULTED;
     }
 
-    /** 非 {@link Link#READY} 时的原因；可用时为空串。 */
+    /** The reason when not {@link Link#READY}; an empty string when usable. */
     public static String linkDetail() {
         resolve();
         return setBrake == null ? lastError : lastCallError;
     }
 
-    /** 反射是否真正接通（false 时所有 brake 调用都是空操作）。 */
+    /** Whether reflection is actually wired up (when false every brake call is a no-op). */
     public static boolean brakeReady() {
         resolve();
         return setBrake != null;
     }
 
     /**
-     * 施加 1~15 的制动力覆盖。strength 归一化后会被 SimuRail 平方，所以这里的 3 级只有 4%。
-     * strength 覆盖固定给 15（满倍率），否则两级相乘会变成三次方，低档位等于没刹车。
+     * Apply a brake override of 1..15. SimuRail squares the normalised strength, so a level of 3 here
+     * is only 4%. The strength override is pinned to 15 (full multiplier), otherwise the two levels
+     * multiply into a cube and low steps brake nothing.
      */
     public static void brake(Object bogeyEntity, net.minecraft.core.BlockPos controller, int strength) {
         resolve();
@@ -133,18 +138,20 @@ public final class SimuRailBridge {
             }
             lastCallError = "";
         } catch (Throwable t) {
-            // 模组版本变动时降级成"只显示不制动"，但把原因留下来给 probe 看
+            // A mod version change degrades to "display only, no braking", but keep the reason for probe
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
         }
     }
 
     /**
-     * 转向架的真实线速度，单位 格/刻（已从 Sable 的 格/秒 换算）；读不到返回 {@link Double#NaN}。
+     * The bogey's real linear speed in blocks per tick (already converted from Sable's blocks per
+     * second); {@link Double#NaN} when unreadable.
      *
-     * <p>注意单位：Sable 的物理管线按秒积分（SimuRail 配置里 {@code trackCheckTime} 默认 0.1、
-     * 单位是秒，{@code timeStep} 直接按秒递减），所以 {@code getMovementSpeed()} 给的是格/秒。
-     * 本模组内部一律用格/刻，这里必须除以 20——差这一下，门限会差 20 倍，
-     * 结果就是"任何车一上路就被顶死"。
+     * <p>Mind the unit: Sable's physics pipeline integrates per second (SimuRail's config defaults
+     * {@code trackCheckTime} to 0.1 in seconds, and {@code timeStep} is decremented in seconds), so
+     * {@code getMovementSpeed()} gives blocks per second. This mod uses blocks per tick internally,
+     * hence the division by 20 — miss it and every threshold is off by 20x, which means "any train on
+     * the rails gets pinned to a stop".
      */
     public static double speedBpt(Object bogeyEntity) {
         double raw = speedRaw(bogeyEntity);
@@ -152,11 +159,12 @@ public final class SimuRailBridge {
     }
 
     /**
-     * {@code getMovementSpeed()} 的原始值，<b>不做单位换算</b>。
+     * The raw {@code getMovementSpeed()} value, <b>without any unit conversion</b>.
      *
-     * <p>留这个入口是因为"格/秒还是格/刻"不能想当然：换错了要么永远不到临界速度
-     * （差 20 倍 → 完全不刹车），要么见车就顶死。{@link RetarderDrive} 拿它和
-     * 世界坐标采样对比，现场比对得出的系数。
+     * <p>This entry point exists because "blocks per second or per tick" cannot be assumed: get it
+     * wrong and either the critical speed is never reached (off by 20x, no braking at all) or every
+     * train is braked to a stop. {@link RetarderDrive} compares it against world-position sampling to
+     * pin the factor down in the field.
      */
     public static double speedRaw(Object bogeyEntity) {
         resolve();
@@ -172,20 +180,21 @@ public final class SimuRailBridge {
         }
     }
 
-    // ------------------------------------------------------------ 转向架规格
+    // ------------------------------------------------------------ Bogey specs
 
     /**
-     * 一台转向架的静态规格。
+     * The static spec of one bogey.
      *
-     * <p>来源是 SimuRail 的 {@code PhysicsBogeyOptions.type}（{@code BogeySubtype}）：
-     * {@code axleCount()} 直接给轴数，{@code style()} 给样式（可本地化的 displayName），
-     * {@code wheelRadius()} 给轮半径。**轴数默认 2**，只有样式在
-     * {@code BogeyPropertyOverrides} 里注册过覆盖值才会变（Create 的 small/large、
-     * Railway 的窄轨、Create-Bits-Bobs 的 1~5 轴都在注册表里），所以不能自己按尺寸猜。
+     * <p>Source is SimuRail's {@code PhysicsBogeyOptions.type} (a {@code BogeySubtype}):
+     * {@code axleCount()} gives the axle count directly, {@code style()} the style (a localisable
+     * displayName) and {@code wheelRadius()} the wheel radius. <b>The axle count defaults to 2</b>
+     * and only changes when the style registered an override in {@code BogeyPropertyOverrides}
+     * (Create's small/large, Railway's narrow gauge, Create-Bits-Bobs' 1..5 axles are all in that
+     * registry), so it must not be guessed from the size.
      *
-     * @param styleId    样式 id（{@code create:standard} 之类），客户端用它查显示名
-     * @param axles      轴数
-     * @param wheelRadius 轮半径，单位格
+     * @param styleId     style id (such as {@code create:standard}); the client looks up the display name with it
+     * @param axles       axle count
+     * @param wheelRadius wheel radius in blocks
      */
     public record BogeyInfo(String styleId, int axles, double wheelRadius) {
         public static final BogeyInfo UNKNOWN = new BogeyInfo("", 0, 0);
@@ -202,7 +211,7 @@ public final class SimuRailBridge {
     private static Method wheelRadius;
     private static Method style;
     private static Field styleId;
-    /** 规格是静态的，按方块实体缓存；转向架被拆掉时随弱引用回收。 */
+    /** Specs are static, so they are cached per block entity and collected with it via weak references. */
     private static final java.util.Map<net.minecraft.world.level.block.entity.BlockEntity, BogeyInfo> INFO_CACHE =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
@@ -231,7 +240,7 @@ public final class SimuRailBridge {
         }
     }
 
-    /** 读一台转向架的规格；读不到返回 {@link BogeyInfo#UNKNOWN}。 */
+    /** Read one bogey's spec; {@link BogeyInfo#UNKNOWN} when unreadable. */
     public static BogeyInfo bogeyInfo(Object bogeyEntity) {
         if (!(bogeyEntity instanceof net.minecraft.world.level.block.entity.BlockEntity be)) {
             return BogeyInfo.UNKNOWN;
@@ -255,7 +264,7 @@ public final class SimuRailBridge {
             try {
                 radius = ((Number) wheelRadius.invoke(type)).doubleValue();
             } catch (Throwable ignored) {
-                // 老版本没有这个方法，轮径缺省
+                // Older versions lack this method; leave the wheel radius unset
             }
             String id = "";
             try {
@@ -265,7 +274,7 @@ public final class SimuRailBridge {
                     id = v == null ? "" : v.toString();
                 }
             } catch (Throwable ignored) {
-                // 样式读不到不影响轴数
+                // An unreadable style does not affect the axle count
             }
             BogeyInfo info = new BogeyInfo(id, axles, radius);
             if (info.known()) {
@@ -286,11 +295,11 @@ public final class SimuRailBridge {
         try {
             removeController.invoke(bogeyEntity, controller);
         } catch (Throwable ignored) {
-            // 同上
+            // Same as above
         }
     }
 
-    // -------------------------------------------------------------- 转辙器
+    // -------------------------------------------------------------- Switches
 
     private static synchronized void resolveSwitch() {
         if (switchResolved) {
@@ -313,7 +322,7 @@ public final class SimuRailBridge {
         }
     }
 
-    /** 该位置是不是一台 SimuRail 转辙器。 */
+    /** Whether this position holds a SimuRail switch. */
     public static boolean isSwitchAt(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
         if (!present() || pos == null || level == null) {
             return false;
@@ -323,8 +332,8 @@ public final class SimuRailBridge {
     }
 
     /**
-     * 读道岔的实际位置：0 = 直股，1 = 左开，2 = 右开，-1 = 读不到。
-     * 转辙机的"表示"应该来自这里，而不是自己的记忆。
+     * Read the switch's actual position: 0 = straight, 1 = left, 2 = right, -1 = unreadable.
+     * The switch "indication" should come from here rather than from our own memory.
      */
     public static int readSwitchState(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
         if (!present() || pos == null || level == null) {
@@ -354,7 +363,7 @@ public final class SimuRailBridge {
         }
     }
 
-    /** 命令道岔：reverse=true 时优先扳向有出口的那一侧。 */
+    /** Command the switch: with reverse=true, prefer the side that actually has an exit. */
     public static boolean setSwitchState(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos, boolean reverse) {
         if (!present() || pos == null || level == null) {
             return false;

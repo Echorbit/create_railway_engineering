@@ -25,34 +25,37 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 轨道减速顶的方块实体：制动与顶帽动画，外加 Create 的贝塞尔连接存储。
+ * Block entity of a track-mounted retarder: braking and cap animation, plus Create's bezier
+ * connection storage.
  *
- * <p>必须继承 {@code TrackBlockEntity}：本方块可以直接用铺轨方式铺设，铺完曲线后
- * {@code TrackPlacement} 会把 {@code BezierConnection} 写进该位置的方块实体，并在写入前
- * 做 {@code instanceof TrackBlockEntity} 判断。不继承的话曲线与坡道会「铺得出来但接不上」，
- * 轨道图是断的。
+ * <p>Extending {@code TrackBlockEntity} is mandatory: this block can be laid as track, and after a
+ * curve is laid {@code TrackPlacement} writes the {@code BezierConnection} into the block entity at
+ * that position, after an {@code instanceof TrackBlockEntity} check. Without the inheritance, curves
+ * and slopes would "lay but not connect", leaving the track graph broken.
  *
- * <p>检测与制动委托给 {@link RetarderDrive}，与地面减速顶共用同一套判断。
+ * <p>Detection and braking are delegated to {@link RetarderDrive}, sharing the same logic as the
+ * trackside pot.
  */
 public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveGoggleInformation {
     private static final String TAG_STEP = "critical_step";
     private static final String TAG_PRESS = "press_ticks";
     private static final String TAG_BRAKE = "braking";
 
-    /** 护目镜面板的数据行键前缀，具体文案在语言文件里。 */
+    /** Key prefix of the goggles panel rows; the wording lives in the language files. */
     private static final String GOGGLE = "create_railway_engineering.goggles.";
 
     private final RetarderDrive drive = new RetarderDrive();
 
     /**
-     * 最近一次 tick 是否在出力。护栏要求：这个值要同步给客户端，护目镜面板才读得到；
-     * 顶上压没压下去看方块状态 {@code PRESSED} 就够了，不必再同步。
+     * Whether the last tick applied any braking. This value must be synced to the client, otherwise
+     * the goggles panel cannot read it; whether the caps are pressed is already covered by the
+     * {@code PRESSED} blockstate, so it need not be synced.
      */
     private boolean braking;
 
-    /** 最近经过车辆的数据，面板要读，所以随 clientPacket 一起同步。 */
+    /** Data of the last train that passed. The panel reads it, so it is synced with the clientPacket. */
     private final LoadSnapshot load = new LoadSnapshot();
-    /** 上次算过的转向架，避免每 tick 重算。 */
+    /** The bogey last computed, to avoid recomputing every tick. */
     private BlockEntity loadFor;
 
     public RetarderTrackBlockEntity(BlockPos pos, BlockState state) {
@@ -65,21 +68,23 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
 
     public double cycleCritical() {
         double speed = drive.cycleCritical();
-        // 档位存在方块实体里，客户端面板要靠 clientPacket 那份 NBT 才知道改了
+        // The step lives in the block entity, and the client panel only learns about a change through
+        // the clientPacket copy of the NBT.
         notifyUpdate();
         return speed;
     }
 
     /**
-     * 工程师护目镜面板。
+     * Engineer's Goggles panel.
      *
-     * <p>照 Create 的做法：{@code GoggleOverlayRenderer.renderOverlay} 对鼠标指向的方块实体做
-     * {@code instanceof IHaveGoggleInformation} 判断，并且只在玩家戴着护目镜时调用本方法；
-     * 返回 {@code true} 才画那个盒子。Create 自己用 {@code CreateLang...forGoggles(tooltip)}
-     * 排版，这里没有 catnip 依赖，直接给灰色小字 + 一个前导空格，成品观感一致。
+     * <p>Following Create: {@code GoggleOverlayRenderer.renderOverlay} checks the block entity under
+     * the cursor for {@code instanceof IHaveGoggleInformation} and only calls this method while the
+     * player wears goggles; returning {@code true} is what draws the box. Create lays this out with
+     * {@code CreateLang...forGoggles(tooltip)}, while catnip is not a dependency here, so grey small
+     * text plus a leading space gives the same look.
      *
-     * <p>只有直股（ZO / XO / 平地斜线）才有减速顶，别的形状返回 false，免得对着普通曲线
-     * 冒出一个空面板。
+     * <p>Only straight runs (ZO / XO / level diagonals) carry retarders; other shapes return false so
+     * an empty panel does not pop up over an ordinary curve.
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
@@ -99,13 +104,13 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         tooltip.add(row(Component.translatable(GOGGLE + (pressed ? "cap.down" : "cap.up"))));
         tooltip.add(row(Component.translatable(GOGGLE + (braking ? "working.on" : "working.off"))));
         tooltip.add(row(Component.translatable(GOGGLE + (builtin ? "mount.builtin" : "mount.addon"))));
-        // 最近经过的车辆：车型、轴数、本架 / 单轴载荷、本节与全列重量。
-        // 文案与数据格式都在 LoadSnapshot 里，地面减速顶共用同一份。
+        // The last train that passed: bogey style, axle count, this bogey / axle load, this car and the
+        // whole train. Wording and data format both live in LoadSnapshot, shared with the trackside pot.
         load.addRows(tooltip, GOGGLE);
         return true;
     }
 
-    /** 面板里的一行：与 Create 的 {@code forGoggles} 一致的缩进与灰色。 */
+    /** One row of the panel: the same indent and grey as Create's {@code forGoggles}. */
     private static Component row(Component value) {
         return Component.literal(" ").append(value).withStyle(ChatFormatting.GRAY);
     }
@@ -120,7 +125,7 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
 
     @Override
     public void tick() {
-        // 先跑 Create 自己那套（连接校验、倾斜平滑），再算减速顶
+        // Run Create's own logic first (connection validation, tilt smoothing), then the retarder
         super.tick();
         Level level = getLevel();
         BlockPos pos = worldPosition;
@@ -128,21 +133,23 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         if (level == null || level.isClientSide) {
             return;
         }
-        // 外部工具直接改区块时不走 onRemove，方块实体会留在这里
+        // External tools editing the chunk directly bypass onRemove, leaving the block entity behind
         if (!(level.getBlockState(pos).getBlock() instanceof RetarderTrackBlock)) {
             level.removeBlockEntity(pos);
             return;
         }
-        // 只有平地直股装顶；曲线、坡道、道岔铺得出来，但没有制动与压下动作
+        // Only level straight runs carry pots; curves, slopes and switches lay fine but have no braking
+        // or cap animation
         if (!RetarderTrackBlock.isStraightShape(state.getValue(TrackBlock.SHAPE))) {
             return;
         }
-        // 斜线的走向是 (±1, ±1)，Direction 表达不了，用向量
+        // A diagonal heads (±1, ±1), which a Direction cannot express, so use a vector
         double[] dir = RetarderTrackBlock.trackDirection(state);
         RetarderDrive.State st = drive.tick(level, pos, dir[0], dir[1]);
 
-        // 有车刚经过就重算一次载重。按转向架缓存，同一列车经过多台设备时
-        // TrainLoad 内部按 tick 复用结果，不会把全子世界的质量重复累加。
+        // Recompute the load whenever a new train has just passed. Cached per bogey: when the same train
+        // passes several devices, TrainLoad reuses the result within a tick and does not re-sum the mass
+        // of a whole sub-level each time.
         BlockEntity passing = drive.lastBogey();
         if (passing != null && passing != loadFor) {
             loadFor = passing;
@@ -152,25 +159,25 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
 
         if (braking != st.braking()) {
             braking = st.braking();
-            // 只补发方块实体数据；顶帽那次 setBlock 本身已经发过方块更新了
+            // Only resend the block entity data; the cap's setBlock already sent a block update
             sendData();
         }
         if (state.getValue(RetarderTrackBlock.PRESSED) != st.pressed()) {
             level.setBlock(pos, state.setValue(RetarderTrackBlock.PRESSED, st.pressed()), Block.UPDATE_ALL);
             if (st.pressed()) {
-                // 顶帽落座的一声闷响，音量压低，连成排时不会吵
+                // A muffled thud as the cap seats, kept quiet so a long row does not get noisy
                 level.playSound(null, pos, SoundEvents.METAL_PRESSURE_PLATE_CLICK_ON,
                         SoundSource.BLOCKS, 0.22f, 1.6f);
             }
         }
     }
 
-    /** 把一次载重计算的结果落到快照上（随后由 {@code write(clientPacket)} 同步）。 */
+    /** Store one load computation in the snapshot (later synced by {@code write(clientPacket)}). */
     private void applyLoad(TrainLoad.Report r) {
         load.apply(r);
     }
 
-    /** {@code /create_railway_engineering pot probe} 的正文（轨道版）。 */
+    /** Body of {@code /create_railway_engineering pot probe} (track version). */
     public static List<Component> probe(Level level, BlockPos pos, BlockState state) {
         if (!(level.getBlockEntity(pos) instanceof RetarderTrackBlockEntity be)) {
             return List.of(Component.translatable(ProbeReport.KEY + "not.track"));
@@ -182,12 +189,12 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
                 be.criticalSpeed(), state.getBlock().getDescriptionId(), stateLine);
     }
 
-    /** 拆掉或替换方块时松掉所有制动覆盖。 */
+    /** Release every brake override when the block is broken or replaced. */
     public void releaseAll(BlockPos controller) {
         drive.releaseAll(controller);
     }
 
-    /** SmartBlockEntity 把 saveAdditional 收成 final 了，只能覆写 write / read。 */
+    /** SmartBlockEntity makes saveAdditional final, so only write / read can be overridden. */
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
@@ -206,7 +213,7 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         load.read(tag);
     }
 
-    /** SmartBlockEntity 的 setRemoved 是 final，移除钩子改在 remove。 */
+    /** SmartBlockEntity's setRemoved is final, so the removal hook goes in remove. */
     @Override
     public void remove() {
         if (level != null && !level.isClientSide) {

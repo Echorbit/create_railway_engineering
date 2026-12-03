@@ -33,40 +33,47 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
- * 带减速顶的列车轨道：<b>一种能像普通轨道一样铺设的轨道</b>，直股上自带一对减速顶。
+ * Train track with retarders: <b>a track that is laid like any other track</b>, carrying a pair of
+ * retarders on straight runs.
  *
- * <p>它继承 {@code TrackBlock}，所以轨道图、连接、信号、车站、联锁全都照旧认它，
- * 列车照常通过；造型与碰撞也完全交回 {@code TrackBlock}（本类不改 {@code getShape}）。
+ * <p>It extends {@code TrackBlock}, so the track graph, connections, signals, stations and
+ * interlocking all recognise it as usual and trains pass over it normally. Shape and collision are
+ * left entirely to {@code TrackBlock} (this class does not override {@code getShape}).
  *
- * <p>铺设走 Create 的 {@code TrackBlockItem} / {@code TrackPlacement}：两点选线、自动接轨
- * 由 Create 原样完成，本类不做任何拦截。铺完之后只有平地直股（含 45° 斜线）保留减速顶；
- * 弯道、坡道、道岔在 {@link #onPlace} 里整格退回 {@code create:track}，
- * 所以一条线可以从直股一路铺到弯道，不会中途卡住。
- * {@link #convertRun} 是旧存档 / 别家工具铺出来的直股的自愈路径。
+ * <p>Laying goes through Create's {@code TrackBlockItem} / {@code TrackPlacement}: two-point
+ * selection and automatic joining are done by Create untouched, and this class intercepts nothing.
+ * Afterwards only level straight runs (including 45-degree diagonals) keep the retarders; curves,
+ * slopes and switches are returned to {@code create:track} whole in {@link #onPlace}, so a line can
+ * be laid from a straight run into a curve without getting stuck halfway.
+ * {@link #convertRun} is the self-healing path for straight runs laid by older saves or other tools.
  *
- * <p>新增的只有两件事：
+ * <p>Only two things are added:
  * <ul>
- *   <li>顶上的一对减速顶与压下动画（纯 blockstate 换模型，照原版按钮）；</li>
- *   <li>方块实体里的检测与制动，见 {@link RetarderTrackBlockEntity}。</li>
+ *   <li>the pair of retarders on top and the pressed animation (pure blockstate model swap, like a
+ *       vanilla button);</li>
+ *   <li>detection and braking in the block entity, see {@link RetarderTrackBlockEntity}.</li>
  * </ul>
  */
 public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
-    /** 顶帽是否被车轮压下去。由方块实体按转向架位置切换。 */
+    /** Whether the caps are pushed down by a wheel. Toggled by the block entity from bogey positions. */
     public static final BooleanProperty PRESSED = BooleanProperty.create("pressed");
 
     /**
-     * 这一对减速顶是"另装上去的"还是"轨道自带的"。
+     * Whether this pair of retarders was "fitted afterwards" or "comes with the track".
      *
-     * <p>true：玩家拿「减速顶」往既有直轨上装的——扳手右键能把顶拆下来，轨道留下；
-     * <br>false：用「带减速顶的列车轨道」铺出来的，顶与轨是一体——扳手拆不掉，
-     * 只能整格拆掉重铺。
+     * <p>true: the player used the Retarder Pot item on an existing straight track — a wrench can
+     * take the pots off and leave the track behind;
+     * <br>false: laid with the Retarder Track item, so pots and track are one piece — a wrench cannot
+     * take them off, the whole block has to be broken and laid again.
      *
-     * <p>两种状态用的是同一个方块，靠这个属性区分，免得维护两套方块与两套模型。
+     * <p>Both states use the same block, distinguished by this property, to avoid maintaining two
+     * blocks and two sets of models.
      */
     public static final BooleanProperty MOUNTED = BooleanProperty.create("mounted");
 
     public RetarderTrackBlock(Properties props) {
-        // 必须挂在自己的 TrackMaterial 上：Create 铺轨按材质取方块，挂 ANDESITE 就永远铺出 create:track
+        // Must be attached to our own TrackMaterial: Create picks the block to lay by material, and
+        // attaching to ANDESITE would always lay create:track instead.
         super(props, ModTrackMaterial.RETARDER);
         registerDefaultState(defaultBlockState()
                 .setValue(PRESSED, Boolean.FALSE)
@@ -85,16 +92,16 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         builder.add(MOUNTED);
     }
 
-    // ------------------------------------------------------------ 放置
+    // ------------------------------------------------------------ Placement
 
-    /** 能替换的轨道：任何继承 Create {@code TrackBlock} 的直股，且不带曲线连接。 */
+    /** A replaceable track: any straight run of a class extending Create's {@code TrackBlock}. */
     public static boolean isPlainTrack(BlockState state) {
         return state.getBlock() instanceof TrackBlock;
     }
 
     /**
-     * 平地直股：ZO（沿 z）、XO（沿 x）、PD / ND（平地 45° 斜线）。
-     * 曲线（AN/AS/AE/AW 等）、坡道、交叉与道岔都不接受。
+     * Level straight run: ZO (along z), XO (along x), PD / ND (level 45-degree diagonals).
+     * Curves (AN/AS/AE/AW and friends), slopes, crossings and switches are not accepted.
      */
     public static boolean isStraightShape(TrackShape shape) {
         return shape == TrackShape.ZO || shape == TrackShape.XO
@@ -102,16 +109,18 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 道岔类轨道：别家模组的道岔方块也继承 {@code TrackBlock}，整格换掉会把尖轨 / 辙叉扯断。
-     * 按类名挡一道，比硬编码某个类稳——换了道岔实现也不用改这里。
+     * Switch-like tracks: other mods' switch blocks also extend {@code TrackBlock}, and replacing
+     * one whole would tear the point blades and frog apart. Screening by class name is steadier than
+     * hardcoding a class — a different switch implementation needs no change here.
      */
     static boolean isSwitchLike(BlockState state) {
         return state.getBlock().getClass().getSimpleName().contains("Switch");
     }
 
     /**
-     * 手里拿着减速顶时，把被点的那一格轨道本身当成落点。
-     * 原版 {@link BlockPlaceContext} 会把落点挪到轨道上方一格，见 {@code SwitchTrackBlock} 的同名方法。
+     * While holding a retarder pot, use the clicked track block itself as the placement target.
+     * Vanilla {@link BlockPlaceContext} moves the target one block above the track, see the
+     * same-named method in {@code SwitchTrackBlock}.
      */
     @Override
     protected boolean canBeReplaced(BlockState state, BlockPlaceContext ctx) {
@@ -123,14 +132,16 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext ctx) {
-        // 对着既有直轨用减速顶物品：整格换成带顶的（沿用那一格的 shape/waterlogged）
+        // Using the retarder item on an existing straight track: swap the whole block for one with
+        // pots, keeping that block's shape/waterlogged.
         BlockState swapped = fromTrack(ctx.getLevel().getBlockState(ctx.getClickedPos()),
                 ctx.getLevel(), ctx.getClickedPos());
         if (swapped != null) {
             return swapped;
         }
-        // 单独铺设：走 TrackBlock 自己的判定，拿不到直线形状时按朝向兜底，
-        // 免得落下 SHAPE=none（那个状态渲染成空气，等于放了个隐形方块）
+        // Placing on its own: use TrackBlock's own resolution, and fall back to the facing when no
+        // straight shape is found, lest SHAPE=none be left behind (that state renders as air, i.e. an
+        // invisible block).
         BlockState base = super.getStateForPlacement(ctx);
         if (base == null) {
             return null;
@@ -139,22 +150,24 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
             Direction.Axis axis = ctx.getHorizontalDirection().getAxis();
             base = base.setValue(TrackBlock.SHAPE, axis == Direction.Axis.X ? TrackShape.XO : TrackShape.ZO);
         }
-        // 自己铺出来的轨道，顶与轨一体，扳手拆不掉；
-        // HAS_BE 置 true：本模组的轨道始终带方块实体（减速顶要 tick）
+        // A track laid by ourselves: pots and track are one piece, a wrench cannot take them off.
+        // HAS_BE is set to true: this mod's track always carries a block entity (the retarders tick).
         return base.setValue(PRESSED, Boolean.FALSE)
                 .setValue(MOUNTED, Boolean.FALSE)
                 .setValue(TrackBlock.HAS_BE, Boolean.TRUE);
     }
 
     /**
-     * 这一格是否<b>真的</b>带着贝塞尔连接（曲线 / 坡道端点）。
+     * Whether this block <b>really</b> carries a bezier connection (a curve / slope endpoint).
      *
-     * <p>不能只看 {@code HAS_BE}：本模组装顶时会强制把它置 true（减速顶要 tick、
-     * 要存档位），拆顶后若没还原成 false，这格就顶着一个"假接头"，
-     * 再装减速顶时被当成曲线/坡道端点拒掉 —— 也就是"拆了装不回去"。
+     * <p>{@code HAS_BE} alone is not enough: fitting pots forces it to true (the retarders tick and
+     * need a save slot), and if removing the pots does not restore it to false, the block keeps a
+     * "fake joint" and a later pot placement is rejected as a curve/slope endpoint — in other words
+     * "once removed it cannot be put back".
      *
-     * <p>以方块实体里有没有连接为准；没有方块实体却挂着 HAS_BE，同样不算接头。
-     * 拿不到上下文时返回 true（保守：宁可不换，也不要把真连接扯断）。
+     * <p>The block entity's connections are authoritative; a block with no block entity but with
+     * HAS_BE set is likewise not a joint. Returns true when the context is unavailable (conservative:
+     * rather refuse the swap than tear a real connection apart).
      */
     public static boolean hasRealConnection(Level level, BlockPos pos) {
         if (level == null || pos == null) {
@@ -165,17 +178,20 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 由被替换的那一格轨道状态推出减速顶轨道状态；不是直股就返回 null。
+     * Derive the retarder-track state from the track state being replaced; null when it is not a
+     * straight run.
      *
-     * <p>物品路径不经过 {@link BlockPlaceContext}（轨道不允许被替换，落点会被挪走），
-     * 所以物品直接拿点击到的方块状态调这个方法，再 {@code setBlock}。
+     * <p>The item path does not go through {@link BlockPlaceContext} (track blocks cannot be
+     * replaced, the target gets moved away), so the item calls this with the clicked block state and
+     * then {@code setBlock}s.
      */
     public BlockState fromTrack(BlockState old) {
         return fromTrack(old, null, null);
     }
 
     /**
-     * 同上，但带上位置信息，用来识别"假接头"（见 {@link #hasRealConnection}）。
+     * Same as above, but with position information, to detect "fake joints" (see
+     * {@link #hasRealConnection}).
      */
     public BlockState fromTrack(BlockState old, Level level, BlockPos pos) {
         if (!isPlainTrack(old) || old.getBlock() instanceof RetarderTrackBlock
@@ -186,12 +202,14 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         if (!isStraightShape(shape)) {
             return null;
         }
-        // 带真实贝塞尔连接的格子（曲线端点、坡道、既有岔尖）不能被拆掉。
-        // 只看 HAS_BE 会把本模组自己置的假标记也算进���，所以查方块实体。
+        // Blocks with a real bezier connection (curve endpoints, slopes, existing switch blades)
+        // must not be taken apart. HAS_BE alone would also count the fake flag this mod sets, so
+        // query the block entity instead.
         if (hasRealConnection(level, pos)) {
             return null;
         }
-        // 由「减速顶」物品装上去的，标记成可拆（mounted=true），扳手能取下顶
+        // Fitted by the Retarder Pot item, so mark it removable (mounted=true) and a wrench can take
+        // the pots off.
         return defaultBlockState()
                 .setValue(TrackBlock.SHAPE, shape)
                 .setValue(TrackBlock.HAS_BE, true)
@@ -200,18 +218,20 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
                 .setValue(MOUNTED, Boolean.TRUE);
     }
 
-    // ------------------------------------------------------------ 铺完之后的兜底换块
+    // ------------------------------------------------------------ Fallback swap after laying
 
     /**
-     * 兜底：把刚铺好的一段里<b>不是本模组</b>的直轨换成带减速顶的轨道。
+     * Fallback: replace the straight tracks in a freshly laid run that are <b>not this mod's</b> with
+     * retarder track.
      *
-     * <p>正常情况下用不着——{@link ModTrackMaterial} 已经让 Create 直接铺出本模组的方块
-     * （它按 {@code TrackMaterial.getBlock()} 取方块，而不是按手里的物品）。
-     * 只有铺轨被别的东西接管、或者材质没生效时，这一段才会是 {@code create:track}；
-     * 那时本方法在第一格就发现没有要换的，<b>什么都不动</b>。
+     * <p>Normally unnecessary — {@link ModTrackMaterial} already makes Create lay this mod's block
+     * (it resolves the block via {@code TrackMaterial.getBlock()}, not via the held item). Only when
+     * laying is taken over by something else, or the material did not take effect, is the run made of
+     * {@code create:track}; in that case this method finds nothing to replace on the first block and
+     * <b>touches nothing</b>.
      *
-     * @param from 起点格（Create 记在物品上的那一格）
-     * @param to   终点格
+     * @param from start block (the one Create stores on the item)
+     * @param to   end block
      */
     public static void convertRun(Level level, BlockPos from, BlockPos to) {
         if (level.isClientSide) {
@@ -219,7 +239,8 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         }
         int stepX = Integer.signum(to.getX() - from.getX());
         int stepZ = Integer.signum(to.getZ() - from.getZ());
-        // 斜线时两轴同时走一格，段长取两轴位移的较大值（不是相加）
+        // On a diagonal both axes move one block at a time, so the run length is the larger of the
+        // two displacements (not their sum).
         int length = Math.max(Math.abs(to.getX() - from.getX()), Math.abs(to.getZ() - from.getZ()));
         if (length <= 0) {
             return;
@@ -231,16 +252,18 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
             cursor.move(stepX, 0, stepZ);
         }
 
-        // 两件事分开做：
-        // 1) 这一段里还有"别家的"直轨 → 整段换成我们的方块（正常情况下用不着，
-        //    ModTrackMaterial 已经让 Create 直接铺出本模组的方块）；
-        // 2) 不管换没换，本模组自己铺出来的直股都要补上 HAS_BE —— Create 在
-        //    placeTracks 里对着"没有贝塞尔连接的直线"写的是 HAS_BE=false，
-        //    而我们的减速顶要 tick、要存档位，必须有方块实体。这一步是功能性的，
-        //    漏了就是"轨道铺出来了、减速顶却是死的"。
+        // Two separate jobs:
+        // 1) If the run still contains "someone else's" straight track, replace the whole run with
+        //    our block (normally unnecessary, ModTrackMaterial already makes Create lay our block);
+        // 2) Whether or not anything was replaced, the straight runs this mod laid need HAS_BE raised
+        //    — Create writes HAS_BE=false in placeTracks for "a straight line without bezier
+        //    connections", while our retarders tick and need a save slot, so a block entity is
+        //    mandatory. This step is functional; skipping it means "the track is laid but the
+        //    retarders are dead".
         if (needsConvert(level, run)) {
-            // TrackBlock.onRemove 会顺手删掉「对面那一格」里指向本格的连接，光搬自己那份不够：
-            // 先把整段、以及每格所有连接的对端都存一份方块实体数据，换完再统一灌回去。
+            // TrackBlock.onRemove also drops the connection pointing at this block from the block on
+            // the other side, so carrying our own copy is not enough: save the block entity data of
+            // the whole run plus both endpoints of every connection, then pour it all back afterwards.
             Map<BlockPos, CompoundTag> saved = new LinkedHashMap<>();
             for (BlockPos pos : run) {
                 remember(level, saved, pos);
@@ -265,8 +288,9 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
 
         for (BlockPos pos : run) {
             ensureBlockEntity(level, pos);
-            // 顺带扫一圈邻居：Create 铺斜线时端点会取整到旁边的格子，只盯这条线
-            // 可能漏掉首尾那一两格。对别家轨道和曲线都没有副作用（见方法注释）。
+            // Also sweep the neighbours: Create rounds diagonal endpoints to the adjacent block, so
+            // watching only this line can miss the first or last block or two. Harmless for other
+            // mods' tracks and for curves (see the method comment).
             for (Direction dir : Direction.Plane.HORIZONTAL) {
                 ensureBlockEntity(level, pos.relative(dir));
             }
@@ -274,12 +298,13 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 给本模组铺出来的直股补上方块实体（把 HAS_BE 从 false 抬成 true）。
+     * Give the straight runs this mod laid a block entity (raise HAS_BE from false to true).
      *
-     * <p>Create 的 {@code TrackPlacement.placeTracks} 只给"有贝塞尔连接"的格子写
-     * HAS_BE=true；平地直线和 45° 斜线都不建连接，于是铺出来是 HAS_BE=false —— 那样
-     * {@link #newBlockEntity} 会返回 null，减速顶不 tick、档位也存不住。
-     * 曲线 / 坡道 / 交叉段不动：那些格子的连接是真的，动 HAS_BE 会扯断轨道图。
+     * <p>Create's {@code TrackPlacement.placeTracks} only writes HAS_BE=true for blocks with bezier
+     * connections; level straight lines and 45-degree diagonals build no connections, so they end up
+     * with HAS_BE=false — and then {@link #newBlockEntity} returns null, the retarders never tick and
+     * the step is not saved. Curves / slopes / crossings are left alone: their connections are real
+     * and touching HAS_BE would tear the track graph apart.
      */
     public static void ensureBlockEntity(Level level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
@@ -295,7 +320,7 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         level.setBlock(pos, state.setValue(TrackBlock.HAS_BE, Boolean.TRUE), Block.UPDATE_ALL);
     }
 
-    /** 这一段里有没有需要换的格子。 */
+    /** Whether this run contains anything that needs replacing. */
     private static boolean needsConvert(Level level, List<BlockPos> run) {
         for (BlockPos pos : run) {
             BlockState state = level.getBlockState(pos);
@@ -318,7 +343,7 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         }
     }
 
-    /** 换一格；曲线、道岔、交叉段不动，免得把连接扯断。 */
+    /** Replace one block; curves, switches and crossings are left alone so connections survive. */
     private static void swapToRetarder(Level level, BlockPos pos) {
         BlockState old = level.getBlockState(pos);
         if (!(old.getBlock() instanceof TrackBlock) || old.getBlock() instanceof RetarderTrackBlock) {
@@ -336,15 +361,16 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
                 .setValue(MOUNTED, Boolean.FALSE), Block.UPDATE_ALL);
     }
 
-    // ------------------------------------------------------------ 方块实体
+    // ------------------------------------------------------------ Block entity
 
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-        // HAS_BE 必须和"有没有方块实体"一致，否则区块加载时会对着空气建 BE，
-        // 报 Invalid block entity ... got Block{minecraft:air} 并把 BE 丢掉。
-        // 原版直线轨道的 HAS_BE 是 false（直线不建贝塞尔连接，见 TrackPlacement），
-        // 但减速顶需要每 tick 检测转向架、要有地方存临界速度档位，
-        // 所以本模组的轨道**始终**带方块实体，放置时就把 HAS_BE 置 true。
+        // HAS_BE must agree with "is there a block entity", otherwise chunk loading builds a BE
+        // against air, reports Invalid block entity ... got Block{minecraft:air} and drops the BE.
+        // Vanilla straight track has HAS_BE=false (straight lines build no bezier connection, see
+        // TrackPlacement), but the retarders need to detect bogeys every tick and need somewhere to
+        // store the critical-speed step, so this mod's track **always** carries a block entity and
+        // sets HAS_BE to true on placement.
         if (!state.getValue(TrackBlock.HAS_BE)) {
             return null;
         }
@@ -363,15 +389,17 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         };
     }
 
-    // ------------------------------------------------------------ 交互
+    // ------------------------------------------------------------ Interaction
 
     /**
-     * 空手右键<b>不显示任何数据</b>：档位与临界速度看工程师护目镜
-     * （{@code RetarderTrackBlockEntity#addToGoggleTooltip}），改档位用 Create 的扳手。
+     * Empty-hand right click <b>shows no data</b>: the step and critical speed are read through the
+     * Engineer's Goggles ({@code RetarderTrackBlockEntity#addToGoggleTooltip}), and the step is
+     * changed with Create's wrench.
      *
-     * <p>这里只留一次方块实体补建：旧版本或别家工具铺出来的格子可能
-     * {@code HAS_BE=false}、根本没有方块实体，右键一下就能自愈，免得"铺出来是死的"
-     * 却看不出原因。补完把交互交回 {@code TrackBlock}，不取消、不拦截。
+     * <p>All that remains here is a one-off block entity repair: blocks laid by older versions or by
+     * other tools may have {@code HAS_BE=false} and no block entity at all, and a right click heals
+     * that, so "laid but dead" does not happen without an obvious cause. Afterwards the interaction
+     * goes back to {@code TrackBlock}: nothing is cancelled or intercepted.
      */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
@@ -384,19 +412,21 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         return super.useWithoutItem(level.getBlockState(pos), level, pos, player, hit);
     }
 
-    // ------------------------------------------------------------ 放下之后
+    // ------------------------------------------------------------ After placing
 
     /**
-     * 每格放下时补方块实体。
+     * Add the block entity as each block is placed.
      *
-     * <p>Create 的 {@code TrackPlacement.placeTracks} 对「不建贝塞尔连接的直线 / 平地斜线」
-     * 写的是 {@code HAS_BE=false}（那种格子只有连接需要 BE），而减速顶要每 tick 检测转向架、
-     * 要存档位，所以必须抬成 true。曲线和坡道<b>不动</b>：它们的 BE 里有真实的连接，
-     * 交给 Create 自己设 true。
+     * <p>Create's {@code TrackPlacement.placeTracks} writes {@code HAS_BE=false} for "a straight line /
+     * level diagonal without bezier connections" (only connections need a BE in those blocks), while
+     * the retarders must detect bogeys every tick and need a save slot, so it has to be raised to
+     * true. Curves and slopes are <b>left alone</b>: their BE holds real connections and Create sets
+     * true itself.
      *
-     * <p>为什么放在方块层而不是铺轨物品里：铺设路径不止一条（Create 的两点铺轨、
-     * 物品单放、结构 / 命令 / 其它模组写方块），挂在 {@code onPlace} 上哪条都能自愈，
-     * 也不用再往 {@code TrackBlockItem.useOn} 里塞东西——那条链路一碰就断。
+     * <p>Why the block layer instead of the track item: there is more than one placement path
+     * (Create's two-point laying, a single item placement, structures / commands / other mods writing
+     * blocks), and hooking {@code onPlace} heals all of them, without stuffing anything into
+     * {@code TrackBlockItem.useOn} — that link breaks as soon as it is touched.
      */
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
@@ -404,10 +434,11 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         if (level.isClientSide) {
             return;
         }
-        // 曲线、道岔、坡道不放减速顶：整格退回 Create 的普通轨道（create:track）。
-        // 这是唯一能同时覆盖「两点铺轨 / 物品单放 / 结构 / 命令」四种写入路径的钩子；
-        // Create 的 placeTracks 是先 setBlock 再 getBlockEntity 写连接，所以在这里
-        // 换掉方块，随后它拿到的是普通轨道的方块实体，连接照旧写进去，轨道图不断。
+        // No retarders on curves, switches or slopes: return the whole block to Create's plain track
+        // (create:track). This is the only hook covering all four write paths (two-point laying /
+        // single item / structures / commands); Create's placeTracks calls setBlock first and writes
+        // connections afterwards, so swapping the block here still hands it a plain track block
+        // entity, the connections are written as usual and the track graph stays intact.
         if (!isStraightShape(state.getValue(TrackBlock.SHAPE))) {
             demoteToVanilla(level, pos, state);
             return;
@@ -418,18 +449,20 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         ensureBlockEntity(level, pos);
     }
 
-    // ------------------------------------------------------------ 退回普通轨道
+    // ------------------------------------------------------------ Fall back to plain track
 
-    /** 缓存 {@code create:track}，避免每格放置都查一次注册表。 */
+    /** Cached {@code create:track}, to avoid a registry lookup on every placement. */
     private static Block vanillaTrack;
 
     /**
-     * 铺到非直股（曲线 / 道岔 / 坡道）时把这一格换成 Create 的普通轨道。
+     * Replace this block with Create's plain track when a non-straight shape (curve / switch / slope)
+     * is laid.
      *
-     * <p>属性逐个搬过去，所以 shape / turn / waterlogged / HAS_BE 与铺设计算出来的
-     * 完全一致，只是不再带减速顶。方块实体不手动搬运：Create 的 {@code placeTracks}
-     * 在 setBlock 之后才取方块实体并写 {@code BezierConnection}，换掉后它拿到的是
-     * 新建的普通轨道方块实体，连接不会丢。
+     * <p>Properties are copied one by one, so shape / turn / waterlogged / HAS_BE match exactly what
+     * the placement computed, only without retarders. The block entity is not carried over by hand:
+     * Create's {@code placeTracks} fetches the block entity and writes the
+     * {@code BezierConnection} after setBlock, so it gets the freshly created plain track block
+     * entity and the connection is not lost.
      */
     public static void demoteToVanilla(Level level, BlockPos pos, BlockState state) {
         Block plain = vanillaTrack();
@@ -440,10 +473,10 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 按注册表拿 {@code create:track}。
+     * Fetch {@code create:track} from the registry.
      *
-     * <p>不用 {@code AllBlocks.TRACK}：那会牵出 registrate 的 {@code BlockEntry}，
-     * 离线编译的 classpath 里没有它，而这里只需要「普通轨道」这一件事。
+     * <p>{@code AllBlocks.TRACK} is not used: it drags in registrate's {@code BlockEntry}, which is
+     * absent from the offline compile classpath, and all that is needed here is the plain track.
      */
     private static Block vanillaTrack() {
         if (vanillaTrack == null) {
@@ -453,7 +486,7 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         return vanillaTrack;
     }
 
-    /** 把同名属性原样搬过去（两边的属性集合都来自 create:track 的 blockstate）。 */
+    /** Copy identically named properties across (both property sets come from create:track's blockstate). */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static BlockState copySharedProperties(BlockState from, BlockState to) {
         for (Property<?> property : from.getProperties()) {
@@ -465,7 +498,7 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
         return to;
     }
 
-    // ------------------------------------------------------------ 拆除
+    // ------------------------------------------------------------ Removal
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
@@ -485,10 +518,11 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 轨道走向：shape 决定轴向，用于扫描转向架。
+     * Track heading: the shape decides the axis, used when scanning for bogeys.
      *
-     * <p>只对单轴形状（ZO / XO）准确；斜线请用 {@link #trackDirection(BlockState)}，
-     * 对角走向 {@link Direction} 表达不了。这里保留是给诊断显示用的。
+     * <p>Accurate only for single-axis shapes (ZO / XO); for diagonals use
+     * {@link #trackDirection(BlockState)}, as a diagonal heading cannot be expressed as a
+     * {@link Direction}. Kept for diagnostic display.
      */
     public static Direction axisOf(BlockState state) {
         return state.getValue(TrackBlock.SHAPE) == TrackShape.XO
@@ -496,10 +530,10 @@ public class RetarderTrackBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * 轨道走向的单位向量（x, z）。
+     * Unit vector of the track heading (x, z).
      *
-     * <p>ZO 沿 z、XO 沿 x、PD 沿 +x+z、ND 沿 +x-z。
-     * 扫描器会自己归一化，所以这里只给整数分量。
+     * <p>ZO along z, XO along x, PD along +x+z, ND along +x-z.
+     * The scanner normalises it itself, so only integer components are given here.
      */
     public static double[] trackDirection(BlockState state) {
         return switch (state.getValue(TrackBlock.SHAPE)) {

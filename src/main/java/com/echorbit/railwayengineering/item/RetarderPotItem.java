@@ -13,14 +13,17 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * 减速顶物品：<b>对着列车轨道使用就装到轨道上</b>，对着别处则放一台地面减速顶。
+ * Retarder pot item: <b>use it on train track to fit it to the track</b>, use it anywhere else to place a
+ * trackside pot.
  *
- * <p>两种轨道都认：Create 原版轨道、汽鸣铁道等等，只要是继承 {@code TrackBlock}
- * 的直股就能整格换成带一对减速顶的轨道；换成之后轨道功能不变，顶也跟着列车一起工作。
+ * <p>Both kinds of track are recognised: vanilla Create track, Steam 'n' Rails and so on — any straight run
+ * extending {@code TrackBlock} can be swapped whole for track carrying a pair of retarders, and afterwards
+ * the track works as before while the pots work with the train.
  *
- * <p>装顶只认<b>平地、直线、不带接头</b>的格子，这一点和铺「带减速顶的列车轨道」不同：
- * 后者遇到弯道、坡道、道岔会安静地铺成普通轨道，而这里是对着既有轨道加装，
- * 装不上就必须明确拒绝——不能把顶挪到旁边冒充，也不能让玩家以为装上去了。
+ * <p>Fitting only accepts <b>level, straight, joint-free</b> blocks, which differs from laying Retarder
+ * Track: the latter quietly lays plain track on curves, slopes and switches, whereas this adds to existing
+ * track, so a refusal must be explicit — the pot must not be moved beside the track to fake it, nor should
+ * the player believe it was fitted.
  */
 public class RetarderPotItem extends DescribedBlockItem implements TrackDeviceItem {
 
@@ -39,7 +42,7 @@ public class RetarderPotItem extends DescribedBlockItem implements TrackDeviceIt
         BlockState target = level.getBlockState(pos);
 
         if (!(target.getBlock() instanceof TrackBlock)) {
-            // 不是轨道：按普通方块放一台地面减速顶
+            // Not track: place a trackside pot as an ordinary block
             return super.useOn(ctx);
         }
         if (target.getBlock() instanceof RetarderTrackBlock) {
@@ -49,9 +52,10 @@ public class RetarderPotItem extends DescribedBlockItem implements TrackDeviceIt
                 || !RetarderTrackBlock.isStraightShape(target.getValue(TrackBlock.SHAPE))) {
             return reject(ctx, MSG_STRAIGHT_ONLY);
         }
-        // 带真实贝塞尔连接的一格是曲线 / 坡道的端点，整格换掉会把连接扯断。
-        // 不能只看 HAS_BE：本模组装顶时会强制置 true，拆顶后若没还原成 false，
-        // 这格就顶着一个"假接头"再也装不回去 —— 以方块实体里真有没有连接为准。
+        // A block with a real bezier connection is a curve / slope endpoint, and swapping the whole block
+        // would tear the connection. HAS_BE alone is not enough: fitting pots forces it to true, and if
+        // removing the pots does not restore it to false, the block keeps a "fake joint" and can never be
+        // fitted again — so trust whether the block entity really has connections.
         if (RetarderTrackBlock.hasRealConnection(level, pos)) {
             return reject(ctx, MSG_JOINT);
         }
@@ -74,19 +78,20 @@ public class RetarderPotItem extends DescribedBlockItem implements TrackDeviceIt
     }
 
     /**
-     * 道岔类轨道：本模组不做道岔，但别的模组的道岔方块也继承 {@code TrackBlock}。
-     * 那些方块整格换掉会把尖轨/辙叉扯断，所以按类名挡一道——比硬编码某个类稳，
-     * 换了道岔实现也不用改这里。
+     * Switch-like tracks: this mod has no switches, but other mods' switch blocks also extend
+     * {@code TrackBlock}. Swapping one of those whole would tear the point blades / frog apart, so screen by
+     * class name — steadier than hardcoding a class, and a different switch implementation needs no change
+     * here.
      */
     private static boolean isSwitchLike(BlockState state) {
         return state.getBlock().getClass().getSimpleName().contains("Switch");
     }
 
     /**
-     * 装不上时把原因送到动作栏。
+     * Send the reason to the action bar when fitting is refused.
      *
-     * <p>两端都发：返回 {@code FAIL} 时客户端根本不会把这次点击发给服务端，
-     * 只写服务端分支玩家就永远看不到原因。
+     * <p>Both sides send it: when {@code FAIL} is returned the client never sends the click to the server, so
+     * writing only the server branch would leave the player without a reason forever.
      */
     private static InteractionResult reject(UseOnContext ctx, String key) {
         if (ctx.getPlayer() != null) {

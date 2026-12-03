@@ -24,27 +24,29 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /**
- * 扳手交互：临界速度档位调整 + 拆顶，全部只认 Create 的扳手。
+ * Wrench interaction: critical-speed step change and pot removal, all with Create's wrench only.
  *
- * <p>分工沿用 Create 自己的习惯 —— 扳手右键是「调」，潜行 + 扳手是「拆」：
+ * <p>The split follows Create's own habit — wrench right-click is "adjust", sneak + wrench is "remove":
  * <ul>
- *   <li>不潜行 + 扳手：切换临界速度档位。地面减速顶和轨道内嵌减速顶通用，
- *       改用扳手是为了不让人空手误触把整条线的档位调乱；</li>
- *   <li>潜行 + 扳手：把「另装上去的」顶拆下来（掉一台减速顶物品），轨道恢复成
- *       Create 普通直轨，shape / HAS_BE / waterlogged 原样带过去，轨道图不断。
- *       一体式（用「带减速顶的列车轨道」铺出来的）不给拆，只提示要拆整格，
- *       否则会把轨道拆断。</li>
+ *   <li>Not sneaking + wrench: advance the critical-speed step. Shared by trackside pots and
+ *       track-mounted pots. A wrench is required so an empty-hand misclick cannot scramble the steps of
+ *       a whole line;</li>
+ *   <li>Sneaking + wrench: take off a pot that was "fitted afterwards" (drops one Retarder Pot item) and
+ *       restore the block to Create's ordinary straight track, carrying shape / HAS_BE / waterlogged over
+ *       unchanged so the track graph stays intact. An integrated one (laid with Retarder Track) cannot be
+ *       removed; the player is told to break the whole block, otherwise the track would be torn apart.</li>
  * </ul>
  *
- * <p>监听 {@code RightClickBlock} 而不是覆写 {@code Block#useItemOn}：扳手是物品行为，
- * 物品的 {@code useOn} 先于方块的 {@code useItemOn}，不在这里拦下来就轮不到我们。
+ * <p>{@code RightClickBlock} is used rather than overriding {@code Block#useItemOn}: a wrench is item
+ * behaviour, and an item's {@code useOn} runs before the block's {@code useItemOn}, so without
+ * intercepting here it never reaches us.
  */
 public final class WrenchInteraction {
     private WrenchInteraction() {
     }
 
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
-        // 只认主手，副手拿着扳手时别重复触发一遍
+        // Main hand only, so a wrench in the off hand does not trigger it twice
         if (event.getHand() != InteractionHand.MAIN_HAND) {
             return;
         }
@@ -56,9 +58,9 @@ public final class WrenchInteraction {
         BlockState state = level.getBlockState(pos);
         Player player = event.getEntity();
 
-        // ---------------------------------------------------------- 地面减速顶
+        // ---------------------------------------------------------- Trackside pot
         if (state.getBlock() instanceof RetarderPotBlock) {
-            // 先拦住扳手自己的逻辑（它会把 FacingBlock 转个方向），两侧表现一致
+            // Intercept the wrench's own logic first (it would rotate the FacingBlock), so both sides behave the same
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             if (!level.isClientSide && level.getBlockEntity(pos) instanceof RetarderPotBlockEntity pot) {
@@ -67,11 +69,11 @@ public final class WrenchInteraction {
             return;
         }
 
-        // ---------------------------------------------------------- 轨道内嵌减速顶
+        // ---------------------------------------------------------- Track-mounted pot
         if (!(state.getBlock() instanceof RetarderTrackBlock)) {
             return;
         }
-        // 旧版本铺出来的格子可能没有方块实体（HAS_BE=false），先补上再调档
+        // Blocks laid by older versions may have no block entity (HAS_BE=false), so repair it before adjusting
         if (!level.isClientSide) {
             RetarderTrackBlock.ensureBlockEntity(level, pos);
             state = level.getBlockState(pos);
@@ -79,7 +81,8 @@ public final class WrenchInteraction {
         boolean mounted = state.getValue(RetarderTrackBlock.MOUNTED);
 
         if (player != null && player.isShiftKeyDown()) {
-            // 潜行 = 拆。一体式的顶和轨道是同一次放置的，拆了轨道会断，只提示
+            // Sneak = remove. An integrated pot and its track were placed together, so removing it would
+            // break the track, hence only a hint is given
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             if (level.isClientSide) {
@@ -96,7 +99,7 @@ public final class WrenchInteraction {
             return;
         }
 
-        // 不潜行 = 调档
+        // Not sneaking = adjust the step
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
         if (!level.isClientSide && level.getBlockEntity(pos) instanceof RetarderTrackBlockEntity track) {
@@ -104,7 +107,7 @@ public final class WrenchInteraction {
         }
     }
 
-    /** 切换成功后的反馈：新档位（km/h）+ 扳手转动音。 */
+    /** Feedback after a successful change: the new step (km/h) plus the wrench-turning sound. */
     private static void announce(Level level, BlockPos pos, Player player, double blocksPerTick) {
         AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
         if (player == null) {
@@ -116,10 +119,11 @@ public final class WrenchInteraction {
                         String.format(Locale.ROOT, "%.1f", kmh)), true);
     }
 
-    /** 拆掉另装上去的顶：整格换回 Create 普通直轨并掉一台减速顶。 */
+    /** Take off a pot that was fitted afterwards: swap the block back to Create's plain straight track and drop one pot. */
     private static void unmount(Level level, BlockPos pos, BlockState state, Player player) {
-        // 这一格真有贝塞尔连接就不能动：拆掉方块实体会把曲线/坡道的连接扯断。
-        // 正常装顶的格子是 HAS_BE=false 的直线，走不到这里，但别家轨道可能有意外组合。
+        // A real bezier connection on this block means hands off: removing the block entity would tear the
+        // curve / slope connection. A block that had pots fitted normally is a HAS_BE=false straight line
+        // and never reaches here, but other mods' tracks could produce an unexpected combination.
         if (level.getBlockEntity(pos) instanceof TrackBlockEntity be && !be.getConnections().isEmpty()) {
             if (player != null) {
                 player.displayClientMessage(
@@ -128,16 +132,17 @@ public final class WrenchInteraction {
             return;
         }
 
-        // 直接查注册表拿 create:track，不走 AllBlocks —— 那会牵出 registrate 的
-        // BlockEntry 类型，离线编译的 classpath 里没有它，且这里只需要"普通轨道"这一件事。
+        // Look create:track up in the registry directly rather than through AllBlocks — that would drag in
+        // registrate's BlockEntry type, absent from the offline compile classpath, and all that is needed
+        // here is the plain track.
         Block track = BuiltInRegistries.BLOCK.get(
                 ResourceLocation.fromNamespaceAndPath("create", "track"));
 
-        // HAS_BE 必须还原成 false。
-        // 装顶时本模组把它强制置了 true（减速顶要 tick、要存档位），但那个 true
-        // 对普通直线轨道是个"假信号"：RetarderPotItem 靠 HAS_BE 判断"这格带着曲线/
-        // 坡道接头"，于是拆完顶就再也装不回去。原版直线轨道的 HAS_BE 本来就是 false
-        // （TrackPlacement 对水平直线不写 BezierConnection），这里必须还原。
+        // HAS_BE must be restored to false. Fitting pots forces it to true (the retarders tick and need a
+        // save slot), but that true is a "false signal" for an ordinary straight track: RetarderPotItem
+        // reads HAS_BE as "this block carries a curve / slope joint", so once the pots are off they could
+        // never be fitted again. Vanilla straight track has HAS_BE=false anyway (TrackPlacement writes no
+        // BezierConnection for a level straight line), so it has to be restored here.
         BlockState plain = track.defaultBlockState()
                 .setValue(TrackBlock.SHAPE, state.getValue(TrackBlock.SHAPE))
                 .setValue(TrackBlock.HAS_BE, Boolean.FALSE)

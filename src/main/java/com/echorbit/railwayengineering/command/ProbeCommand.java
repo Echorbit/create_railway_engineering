@@ -14,13 +14,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 /**
- * {@code /create_railway_engineering pot probe}：把最近的减速顶"看到的车"打出来。
+ * {@code /create_railway_engineering pot probe}: print what the nearest retarder "sees".
  *
- * <p>减速顶不出力时，原因只有三种：附近没有车、速度读错（SimuRail 的单位不是格/刻）、
- * SimuRail 的制动覆盖没接上。这条命令把三者一次列清，省得靠猜。
+ * <p>When a retarder applies no force there are only three reasons: no train nearby, the speed read wrong
+ * (SimuRail's unit is not blocks per tick), or SimuRail's brake override not bound. This command lists all three
+ * at once, so nothing has to be guessed.
  */
 public final class ProbeCommand {
-    /** 探测半径（格）：斜向也算，编组场里一格一台，8 格够找到手边那一台。 */
+    /** Probe radius (blocks), diagonals included: one device per block in a yard, so 8 is enough to reach the one at hand. */
     private static final int RADIUS = 8;
 
     private ProbeCommand() {

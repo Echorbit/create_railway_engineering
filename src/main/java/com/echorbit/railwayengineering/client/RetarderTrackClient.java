@@ -17,29 +17,29 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 
 /**
- * 客户端接线：把减速顶轨道交给 Create 自己的轨道渲染层。
+ * Client wiring: hand retarder track over to Create's own track rendering layers.
  *
- * <p><b>为什么非做不可：</b>Flywheel 是按 {@code BlockEntityType} 找可视化器的
- * （{@code VisualizationHelper.getVisualizer} 里直接 {@code be.getType()} 查表），
- * <b>不看类的继承关系</b>。我们的方块实体虽然 {@code extends TrackBlockEntity}，
- * 但挂在自家注册的 {@code BlockEntityType} 上，所以 Create 给 {@code create:track}
- * 挂的 {@code TrackVisual} / {@code TrackRenderer} 一个都不会落到我们身上：
- * 曲线、坡道的贝塞尔段里那些枕木（{@code tie.obj}）与钢轨片段
- * （{@code segment_left/right.obj}）就没人画，只剩方块模型里那点几何。
+ * <p><b>Why this is mandatory:</b> Flywheel looks visualizers up by {@code BlockEntityType}
+ * ({@code VisualizationHelper.getVisualizer} does a plain {@code be.getType()} table lookup) and
+ * <b>ignores class inheritance</b>. Our block entity does {@code extends TrackBlockEntity}, but it
+ * sits on our own registered {@code BlockEntityType}, so none of the {@code TrackVisual} /
+ * {@code TrackRenderer} Create attaches to {@code create:track} lands on us: nothing draws the ties
+ * ({@code tie.obj}) and rail segments ({@code segment_left/right.obj}) inside the bezier section of a
+ * curve or slope, leaving only the geometry from the block model.
  *
- * <p>这里补回来的全是 Create 原版类，不自己造一套渲染：
+ * <p>Everything restored here is a stock Create class; no bespoke renderer is built:
  * <ul>
- *   <li>{@link TrackVisual} —— Flywheel 可用时的可视化路径，和 {@code create:track} 同一个类；</li>
- *   <li>{@link TrackRenderer} —— 没有可视化时的回退路径，它开头就判断
- *       {@code supportsVisualization} 并让位，所以两条路径不会重复画。</li>
+ *   <li>{@link TrackVisual} — the Flywheel visualization path, the same class {@code create:track} uses;</li>
+ *   <li>{@link TrackRenderer} — the fallback when there is no visualization; it checks
+ *       {@code supportsVisualization} up front and steps aside, so the two paths never double-draw.</li>
  * </ul>
  *
- * <p><b>一个容易误解的点</b>（写在这里免得以后又改错）：这两个类只负责
- * <b>贝塞尔连接</b>（曲线 / 坡道）那一段。直线轨道的道床与钢轨在方块模型
- * {@code create:block/track/z_ortho} 里，枕木则是道床顶面贴图
- * （{@code standard_track_mip} 的 v0.5..8.5）画出来的木纹，<b>方块模型里根本没有
- * 立体枕木元素</b>。所以减速顶轨道的正确形态就是「Create 原模型 + 减速顶」，
- * 任何往道床或钢轨上加面、换 uv 的动作都是改坏它。
+ * <p><b>One easy misunderstanding</b> (recorded here so it is not "fixed" wrongly later): these two
+ * classes only cover the <b>bezier connection</b> (curve / slope) part. On a straight track the
+ * ballast bed and rails live in the block model {@code create:block/track/z_ortho}, while the ties
+ * are wood grain painted by the top-face texture ({@code standard_track_mip}, v0.5..8.5) — <b>the
+ * block model has no solid tie element at all</b>. So the correct shape of retarder track is "Create's
+ * original model plus retarders", and any added face or uv change on the bed or rails breaks it.
  */
 @EventBusSubscriber(modid = CreateRailwayEngineering.MODID, value = Dist.CLIENT)
 public final class RetarderTrackClient {
@@ -48,36 +48,38 @@ public final class RetarderTrackClient {
     }
 
     /**
-     * 把轨道的渲染层设成 {@link RenderType#cutoutMipped()}，这一步决定贴图对不对。
+     * Set the track's render layer to {@link RenderType#cutoutMipped()}; this step decides whether the
+     * textures look right.
      *
-     * <p><b>为什么必须做：</b>道床顶面用的 {@code create:block/standard_track_mip}
-     * 不是一张普通贴图，而是一张 alpha 模板：只有 alpha=255 的行是真道砟，
-     * 其余行是 alpha=1、RGB=(99,99,107) 的"压条"。Create 在 {@code AllBlocks} 里
-     * 注册 {@code track} 时挂的就是 {@code addLayer(() -> RenderType.cutoutMipped())}
-     * （字节码里 BootstrapMethod #10 直接指向 {@code RenderType.cutoutMipped}），
-     * 那些 alpha=1 的行会被整块丢弃，所以原版轨道看起来是一道道横向道砟条、
-     * 条与条之间是透的。
+     * <p><b>Why it is mandatory:</b> the ballast top face uses {@code create:block/standard_track_mip},
+     * which is not an ordinary texture but an alpha stencil: only rows with alpha=255 are real ballast,
+     * the rest are "compression strips" with alpha=1 and RGB=(99,99,107). When Create registers
+     * {@code track} in {@code AllBlocks} it attaches {@code addLayer(() -> RenderType.cutoutMipped())}
+     * (BootstrapMethod #10 in the bytecode points straight at {@code RenderType.cutoutMipped}), so those
+     * alpha=1 rows are discarded entirely and the stock track looks like separate horizontal ballast
+     * strips with gaps in between.
      *
-     * <p>我们之前没设渲染层，走默认的 {@code solid}——solid 忽略 alpha，
-     * 那些 alpha=1 的行就按 RGB 画成深灰蓝实心条，于是道床变成"一整片灰板 +
-     * 几道深色横带"，钢轨侧面也被填实，跟原版完全不是一个样子。
-     * 这是纯渲染状态差异，模型数据逐字段一致也没用。
+     * <p>We previously set no render layer and fell back to the default {@code solid} — solid ignores
+     * alpha, so those alpha=1 rows were painted in their RGB as solid dark grey-blue strips, turning the
+     * bed into "one flat grey slab plus a few dark bands" with the rail sides filled in as well, nothing
+     * like the stock look. This is purely a render-state difference; identical model data does not help.
      */
     @SubscribeEvent
     public static void registerRenderLayers(FMLClientSetupEvent event) {
-        // 必须直接调，不能用 event.enqueueWork 延迟：setRenderLayer 内部会
-        // Preconditions.checkState(ClientModLoader.isLoading())，延迟到加载结束再调会直接抛异常。
+        // Must be called directly, not deferred with event.enqueueWork: setRenderLayer contains
+        // Preconditions.checkState(ClientModLoader.isLoading()) and throws if called after loading ends.
         ItemBlockRenderTypes.setRenderLayer(
                 ModBlocks.RETARDER_TRACK.get(), RenderType.cutoutMipped());
         CreateRailwayEngineering.LOGGER.info(
-                "减速顶轨道渲染层已设为 cutoutMipped（与 Create 轨道一致）");
+                "Retarder track render layer set to cutoutMipped (same as Create track)");
     }
 
     /**
-     * 给本模组的 BE 类型挂上 {@link TrackVisual}。
+     * Attach {@link TrackVisual} to this mod's BE type.
      *
-     * <p>{@code neverSkipVanillaRender()} 是必须的：道床和钢轨都在普通方块模型里，
-     * 一旦这里返回 true 把原版渲染跳过，整条轨道就只剩可视化层那点曲线段。
+     * <p>{@code neverSkipVanillaRender()} is required: the bed and rails are in the ordinary block
+     * model, so returning true here and skipping vanilla rendering would leave only the curve segments
+     * of the visualization layer.
      */
     @SubscribeEvent
     public static void registerVisualizers(FMLClientSetupEvent event) {
@@ -88,23 +90,25 @@ public final class RetarderTrackClient {
                         .neverSkipVanillaRender()
                         .apply();
                 CreateRailwayEngineering.LOGGER.info(
-                        "TrackVisual 已挂到 create_railway_engineering:retarder_track");
+                        "TrackVisual attached to create_railway_engineering:retarder_track");
             } catch (Throwable t) {
-                // 挂不上时不要连累客户端启动：直线轨道仍然正常，只是曲线/坡道段会缺那层
-                // 枕木与钢轨片段（方块模型还在）。日志留一句，方便一眼看出是这里没接上。
+                // Do not take client startup down with it: straight track still renders fine, only the
+                // curve / slope sections miss that layer of ties and rail segments (the block model is
+                // still there). Leave one log line so it is obvious this link failed.
                 CreateRailwayEngineering.LOGGER.error(
-                        "TrackVisual 挂载失败，曲线/坡道段将缺少可视化层", t);
+                        "Failed to attach TrackVisual; curve and slope sections will lack the visualization layer", t);
             }
         });
     }
 
     /**
-     * 回退路径：Flywheel 可视化不可用时由 {@link TrackRenderer} 直接画贝塞尔段。
+     * Fallback path: when Flywheel visualization is unavailable, {@link TrackRenderer} draws the bezier
+     * sections directly.
      *
-     * <p>显式把泛型钉成 {@link TrackBlockEntity}：{@code TrackRenderer} 是
-     * {@code SafeBlockEntityRenderer<TrackBlockEntity>}，若让编译器按
-     * {@code RetarderTrackBlockEntity} 推断，返回值就对不上（渲染器是入参位置，
-     * 逆变），会编译失败。
+     * <p>The generic is pinned to {@link TrackBlockEntity} explicitly: {@code TrackRenderer} is a
+     * {@code SafeBlockEntityRenderer<TrackBlockEntity>}, and letting the compiler infer
+     * {@code RetarderTrackBlockEntity} makes the return type mismatch (the renderer is in an input
+     * position, i.e. contravariant) and fail to compile.
      */
     @SubscribeEvent
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
