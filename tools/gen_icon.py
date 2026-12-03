@@ -1,22 +1,26 @@
-"""用游戏里的真实模型和贴图渲染等轴测图。
+"""Render an isometric image from the real in-game models and textures.
 
-**注意**：模组图标（logoFile / docs/icon.png）已改为在 Photoshop 里从游戏截图抠图，
-由 `tools/install_logo.py` 铺进仓库；本脚本里的 `build_art` / `main` 仍指向旧的
-`retarder_track_base_zo.json`、`retarder_pot_pair.json`，跑不通，只留 `render` /
-`build_faces` 这些函数给 `tools/render_model.py`、`tools/gen_item_icon.py` 复用。
+**Note**: the mod icon (logoFile / docs/icon.png) is now cut out of a screenshot in
+Photoshop and installed by `tools/install_logo.py`. The `build_art` / `main` entry points
+here still point at the old `retarder_track_base_zo.json` and `retarder_pot_pair.json` and no
+longer run; only `render` / `build_faces` remain, reused by `tools/render_model.py` and
+`tools/gen_item_icon.py`.
 
-数据来源：
-  · 本模组的 models/block/*.json
-  · 轨道贴图借用 Create 的 assets/create/textures/block/standard_track.png（MIT）
+Data sources:
+  · this mod's models/block/*.json
+  · the track texture borrowed from Create's assets/create/textures/block/standard_track.png (MIT)
 
-用法：
-  python tools/gen_icon.py [输出.png] [--create <create.jar>] [--raw]
-  python tools/gen_icon.py 图标.png --base <Create 图标底图> --game --ratio 0.72
-    --base    蓝底圆盘底图（官方 Blank Create Addon logo 模板）
-    --game    原版六面光照，不描边、不投影 —— 图标要像游戏里直接摆出来的方块
-    --ratio   模型相对画布宽度。这个底图的白环内径约 0.88 画布，0.72 刚好留一圈蓝边
-说明：
-  模型 uv 与游戏严格一致（uv 0..16 覆盖整张贴图），预览看到的就是游戏里的样子。
+Usage:
+  python tools/gen_icon.py [out.png] [--create <create.jar>] [--raw]
+  python tools/gen_icon.py icon.png --base <Create icon base> --game --ratio 0.72
+    --base    the blue disc base image (the official Blank Create Addon logo template)
+    --game    vanilla six-face shading, no outline, no drop shadow -- the icon should look
+              like a block placed straight in game
+    --ratio   model size relative to the canvas width. The white ring on that base has an
+              inner radius of about 0.88 of the canvas, so 0.72 leaves a clean blue margin
+Notes:
+  model uv matches the game exactly (uv 0..16 across the whole texture), so the preview shows
+  what the game shows.
 """
 import argparse
 import json
@@ -35,13 +39,14 @@ COS30, SIN30 = math.cos(math.radians(30)), math.sin(math.radians(30))
 CY, SY = math.cos(math.radians(225)), math.sin(math.radians(225))
 
 SHADE = {"up": 1.0, "down": 0.52, "north": 0.88, "south": 0.82, "east": 0.70, "west": 0.76}
-# 原版 Minecraft 的六面明暗（Direction 光照系数），要和游戏里一模一样时用这张表
+# Vanilla Minecraft's six-face brightness (the Direction shading factors); use this table to
+# match the game exactly
 SHADE_VANILLA = {"up": 1.0, "down": 0.5, "north": 0.8, "south": 0.8, "east": 0.6, "west": 0.6}
 SHADE_TABLE = SHADE
 
 
 def use_vanilla_shading(on=True):
-    """切换成原版六面光照系数。"""
+    """Switch to the vanilla six-face shading factors."""
     global SHADE_TABLE
     SHADE_TABLE = SHADE_VANILLA if on else SHADE
 NORMAL = {
@@ -65,7 +70,8 @@ UV_AXIS = {
 
 
 def view(p, ox=0.0, oy=0.0, oz=0.0, yaw=225.0, pitch=30.0):
-    """等轴测投影。默认 yaw=225 / pitch=30 就是原版图标那个角度。"""
+    """Isometric projection. The defaults yaw=225 / pitch=30 are exactly the angle vanilla
+    uses for item icons."""
     x, y, z = p[0] - ox, p[1] - oy, p[2] - oz
     cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
@@ -94,7 +100,7 @@ def texel_array(path):
 
 
 def extract_create(create_jar):
-    """取出 Create 的轨道贴图到 build/icon_src，返回路径。"""
+    """Extract Create's track texture into build/icon_src and return its path."""
     out = os.path.join(ROOT, "build", "icon_src")
     os.makedirs(out, exist_ok=True)
     dst = os.path.join(out, "standard_track.png")
@@ -120,10 +126,12 @@ def resolve_textures(model, create_track):
 
 
 def build_faces(model, textures, tex_size=16.0, offset=(0.0, 0.0, 0.0)):
-    """tex_size 恒为 16：游戏里 uv 就是 0..16 覆盖整张贴图，与贴图分辨率无关。
+    """tex_size is always 16: in game uv is 0..16 across the whole texture, regardless of the
+    texture resolution.
 
-    以前这里按模型自带的 texture_size 换算，结果预览比游戏里"正确"，
-    掩盖了 uv 越界和图集溢色的问题。现在强制与游戏一致。
+    This used to scale by the model's own texture_size, which made the preview look more
+    "correct" than the game and hid out-of-range uv and atlas bleeding. It is now forced to
+    match the game.
     """
     faces = []
     for e in model["elements"]:
@@ -156,8 +164,10 @@ def build_faces(model, textures, tex_size=16.0, offset=(0.0, 0.0, 0.0)):
 
 
 def render(faces, size=1000, pad=1.02, yaw=225.0, pitch=30.0, project=None):
-    """project 可传入自定义投影：接收世界坐标，返回 (屏幕x, 屏幕y, 深度)，
-    深度越大越近。传入时跳过自动归一化（透视投影自己算屏幕坐标）。"""
+    """project may supply a custom projection: it takes world coordinates and returns
+    (screen x, screen y, depth), where a larger depth is nearer. When supplied, the automatic
+    normalisation is skipped because a perspective projection computes screen coordinates
+    itself."""
     flat = []
     for f in faces:
         if project is not None:
@@ -225,7 +235,7 @@ def render(faces, size=1000, pad=1.02, yaw=225.0, pitch=30.0, project=None):
     return Image.fromarray(out.astype(np.uint8), "RGBA")
 
 
-# ── 徽章底版 ────────────────────────────────────────────────────────
+# -- Badge base plate ---------------------------------------------------
 def sticker(model, size, pad=0.009):
     art = model.resize((size, size), Image.LANCZOS)
     grown = art.getchannel("A").filter(ImageFilter.MaxFilter(2 * max(1, int(round(size * pad))) + 1))
@@ -283,9 +293,10 @@ def badge(model, size=1024, ratio=0.86):
 
 
 def on_base(model, base_path, size=1024, ratio=0.72, dy=0.0, game_style=False):
-    """把等轴测模型合到官方 Blank Create Addon logo 底图上。
+    """Composite the isometric model onto the official Blank Create Addon logo base.
 
-    game_style=True 时不吃描边、不做投影，按原版渲染那样直接贴上去。
+    With game_style=True it gets no outline and no drop shadow, pasted flat the way the game
+    would render it.
     """
     canvas = Image.open(base_path).convert("RGBA").resize((size, size), Image.LANCZOS)
     out = canvas.copy()
@@ -301,7 +312,7 @@ def on_base(model, base_path, size=1024, ratio=0.72, dy=0.0, game_style=False):
 
 
 def build_art(create_jar, pressed=False):
-    """轨道基座 + 两台减速顶，拼成一张等轴测图。"""
+    """Track base plus two retarders, rendered into one isometric image."""
     track_tex = extract_create(create_jar)
     base = load_model("retarder_track_base_zo.json")
     pot = load_model("retarder_pot_pair_pressed.json" if pressed else "retarder_pot_pair.json")
@@ -316,10 +327,10 @@ def main():
     ap.add_argument("out", nargs="?", default=os.path.join(ROOT, "docs", "icon.png"))
     ap.add_argument("--create", default=DEFAULT_CREATE)
     ap.add_argument("--raw", action="store_true")
-    ap.add_argument("--base", help="用真实 Blank Create Addon logo 作底图")
+    ap.add_argument("--base", help="use the real Blank Create Addon logo as the base image")
     ap.add_argument("--ratio", type=float, default=0.72)
     ap.add_argument("--dy", type=float, default=0.0)
-    ap.add_argument("--game", action="store_true", help="原版光照 + 不描边不投影")
+    ap.add_argument("--game", action="store_true", help="vanilla shading, no outline, no shadow")
     args = ap.parse_args()
 
     if args.game:

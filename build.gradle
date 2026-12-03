@@ -46,8 +46,9 @@ repositories {
     mavenCentral()
 }
 
-// 可选依赖（Create / SimuRail）不在编译期引用：代码里全部走反射，
-// 这样没装它们的整合包也能加载本模组，不会因为缺类直接崩在类加载阶段。
+// Optional dependencies (Create / SimuRail) are never referenced at compile time: all access goes
+// through reflection, so a pack without them still loads this mod instead of dying in class
+// initialisation on a missing class.
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'

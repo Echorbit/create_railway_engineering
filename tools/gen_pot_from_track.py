@@ -1,14 +1,15 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""从 Create 的轨道模型反推钢轨几何，生成减速顶模型。
+"""Derive the rail geometry from Create's track model and generate the retarder models.
 
-不做任何"按 x,y 猜位置"的事：钢轨在哪里、轨底多高、轨顶多高，全部从
-Create jar 里的 z_ortho.json / x_ortho.json 读出来，减速顶以钢轨为基准
-建模——轨卡抱住轨底、钳臂夹住轨腰、油缸骑在轨顶之上。
+Nothing here guesses a position from x,y: where the rails are, how high the rail foot sits and
+how high the rail head sits all come out of z_ortho.json / x_ortho.json inside the Create jar,
+and the retarders are modelled against those rails -- the clamp grips the foot, the arms pinch
+the web, the cylinder rides above the head.
 
-用法:
+Usage:
     python tools/gen_pot_from_track.py
-    python tools/gen_pot_from_track.py --create-jar "路径/create-1.21.1-6.0.10.jar"
+    python tools/gen_pot_from_track.py --create-jar "path/create-1.21.1-6.0.10.jar"
 """
 from __future__ import annotations
 
@@ -31,36 +32,38 @@ DEFAULT_JARS = [
     r"~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test/mods/[机械动力] create-1.21.1-6.0.10.jar",
 ]
 
-# ── 减速顶尺寸：全部相对钢轨，不出现任何绝对坐标 ─────────────────────
-CLAMP_OVER = 1.0      # 轨卡每侧比轨底宽出多少
-CLAMP_H = 1.05        # 轨卡高（从轨底下方 0.1 起算）
-ARM_W = 0.65          # 钳臂厚
-CYL_W = 2.3           # 油缸宽：从钢轨内侧边缘向股道中心量
-CYL_RISE = 1.05       # 油缸顶高出轨面多少
-CAP_OVER = 0.4        # 帽檐比油缸每侧宽出多少（内边缘压到轨顶一点点）
-CAP_H = 0.28          # 帽檐高
-TOP_H = 0.2           # 帽面高
-ALONG = 3.0           # 沿轨道方向的长度
-PRESS_DROP = 0.55     # 压下行程（真实减速顶 30~50mm，这里略夸张便于观察）
+# -- Retarder dimensions: all relative to the rail, no absolute coordinates anywhere -------
+CLAMP_OVER = 1.0      # How much wider than the rail foot the clamp is on each side
+CLAMP_H = 1.05        # Clamp height (measured from 0.1 below the foot)
+ARM_W = 0.65          # Arm thickness
+CYL_W = 2.3           # Cylinder width, measured from the rail's inner edge toward the track centre
+CYL_RISE = 1.05       # How far the cylinder top rises above the running surface
+CAP_OVER = 0.4        # How much wider than the cylinder the rim is per side (inner edge just over the head)
+CAP_H = 0.28          # Rim height
+TOP_H = 0.2           # Cap face height
+ALONG = 3.0           # Length along the track
+PRESS_DROP = 0.55     # Press travel (a real retarder moves 30..50 mm; exaggerated a little here so it shows)
 
-# uv 采样窗口。注意：元素模型里 face.uv 永远是「0..16 = 整张贴图」，
-# `texture_size` 只是 Blockbench 的导出元数据，原版/NeoForge 都不读它
-# （21.1.266 的客户端 jar 里搜不到 "texture_size"）。
-# Create 的 z_ortho 是按 32×32 贴图的像素坐标（0..32）写的，它自己靠 OBJ 渲染，
-# 一旦被当成普通元素模型，uv 就会按 0..16 解释 → 采样到图集别的区域。
-# 所以本脚本内部继续用 32 空间计算，最后统一 to_uv16() 折半。
+# uv sampling window. Note: in an element model face.uv is always "0..16 = the whole texture";
+# `texture_size` is only Blockbench export metadata, neither vanilla nor NeoForge reads it
+# (searching the 21.1.266 client jar for "texture_size" finds nothing).
+# Create's z_ortho is written in pixel coordinates of a 32x32 texture (0..32) and relies on its
+# own OBJ rendering; treated as an ordinary element model, its uv would be read as 0..16 and
+# sample a different part of the atlas. So this script keeps computing in 32 space internally
+# and halves everything at the end via to_uv16().
 UV_START = (2.0, 2.0)
 UV_K = 1.5
 UV_MAX = 9.0
 
 
 def load_track_model(jar_path: str, name: str) -> dict:
-    """读 Create 的轨道模型。
+    """Read one of Create's track models.
 
-    直线（z_ortho / x_ortho）是普通元素模型；斜线（diag / diag_2）在游戏里是
-    `neoforge:obj` 模型，只有 `model` 指向 obj、没有 elements —— 几何实际藏在
-    Blockbench 导出的 `*.json.donotload` 里（与直线同一套 element 结构）。
-    优先取带 elements 的那份，避免拿到 obj loader 的空壳。
+    The straight runs (z_ortho / x_ortho) are ordinary element models; the diagonals
+    (diag / diag_2) are `neoforge:obj` models in game, with only a `model` pointing at the obj
+    and no elements -- the geometry actually lives in the Blockbench export under
+    `*.json.donotload` (same element structure as the straight runs). Prefer the copy that has
+    elements, so we never pick up the empty obj-loader shell.
     """
     base = "assets/create/models/block/track/"
     with zipfile.ZipFile(jar_path) as z:
@@ -73,17 +76,20 @@ def load_track_model(jar_path: str, name: str) -> dict:
                 continue
             if data.get("elements"):
                 return data
-    raise RuntimeError(f"{name} 里没有 elements（是不是只拿到了 obj loader 的壳？）")
+    raise RuntimeError(f"{name} has no elements (did we only get the obj loader shell?)")
 
 
 def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
-    """在轨道模型里找出钢轨元素，按横向位置分成两组（两根钢轨）。
+    """Locate the rail elements in the track model and split them into two groups by lateral
+    position (the two rails).
 
-    钢轨的识别条件（不依赖元素下标，Create 改模型也能跟上）：
-      - 只用了 #1 贴图（= standard_track，钢轨图集）
-      - 横向宽 2~6 单位（钢轨宽约 4）
-      - 沿轨方向明显更长（> 8）——直线是 0..16 贯穿整格，斜线是 4.5..27.5，
-        都满足；这一条同时把吊在模型里的道床块（横向 20 多单位）挡在外面。
+    How a rail is recognised (by shape, not by element index, so it survives Create changing
+    its model):
+      - it uses only the #1 texture (= standard_track, the rail atlas)
+      - it is 2..6 units wide laterally (a rail is about 4 wide)
+      - it is clearly longer along the track (> 8) -- the straight run spans the whole block
+        0..16 and the diagonal spans 4.5..27.5, both pass; this also keeps the ballast blocks
+        (20-odd units wide) out.
     """
     a = 0 if along_axis == "x" else 2
     c = 0 if across_axis == "x" else 2
@@ -100,9 +106,9 @@ def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
             continue
         cands.append(e)
     if not cands:
-        raise RuntimeError("没在轨道模型里找到钢轨元素")
+        raise RuntimeError("No rail elements found in the track model")
 
-    # 按横向中心排序后两两分组
+    # Sort by lateral centre, then split in half
     cands.sort(key=lambda e: (e["from"][c] + e["to"][c]) / 2)
     groups: list[list[dict]] = [[], []]
     mid = len(cands) // 2
@@ -111,7 +117,8 @@ def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
 
     rails = []
     for g in groups:
-        # 轨底/轨顶的 to[1] 可能和腹板相同，再按横向跨度区分（轨顶 4.0 > 腹板 3.1）
+        # The foot and head may share to[1] with the web, so break the tie by lateral span
+        # (head 4.0 > web 3.1)
         span = lambda e: e["to"][c] - e["from"][c]
         base = min(g, key=lambda e: (e["from"][1], -span(e)))
         top = max(g, key=lambda e: (e["to"][1], span(e)))
@@ -123,7 +130,8 @@ def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
             "top1": top["to"][c],
             "y_base": base["from"][1],
             "y_top": top["to"][1],
-            # 沿轨方向的范围：直线是 0..16，斜线是 4.5..27.5（旋转前覆盖对角线）
+            # Extent along the track: 0..16 for a straight run, 4.5..27.5 for a diagonal
+            # (covering the diagonal before rotation)
             "v0": base["from"][a],
             "v1": base["to"][a],
         })
@@ -131,7 +139,8 @@ def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
 
 
 def _faces(mat: str, dx: float, dy: float, dz: float, top: str | None = None) -> dict:
-    """每个面按自身 (宽, 高) 取 uv 窗口——统一窗口会把矮面压扁，纹理糊成一条。"""
+    """Give each face its own uv window based on its (width, height) -- one shared window
+    squashes short faces and smears the texture into a single stripe."""
     u0, v0 = UV_START
 
     def win(w, h):
@@ -149,10 +158,10 @@ def _faces(mat: str, dx: float, dy: float, dz: float, top: str | None = None) ->
 
 
 def _box(u0, u1, y0, y1, v0, v1, mat, axis, top=None):
-    """u = 横向偏移（世界坐标），v = 沿轨方向偏移。按 axis 映射到 x/z。"""
-    if axis == "z":          # 轨道沿 z 走 → 横向是 x
+    """u = lateral offset (world), v = offset along the track. Mapped to x/z per axis."""
+    if axis == "z":          # track runs along z, so lateral is x
         x0, x1, z0, z1 = u0, u1, v0, v1
-    else:                    # 轨道沿 x 走 → 横向是 z
+    else:                    # track runs along x, so lateral is z
         x0, x1, z0, z1 = v0, v1, u0, u1
     el = {"from": [round(x0, 3), round(y0, 3), round(z0, 3)],
           "to": [round(x1, 3), round(y1, 3), round(z1, 3)]}
@@ -162,34 +171,35 @@ def _box(u0, u1, y0, y1, v0, v1, mat, axis, top=None):
 
 def pot_elements(rail: dict, axis: str, center: float, pressed: bool,
                  inner: int) -> list[dict]:
-    """以一根钢轨为基准生成一台减速顶。
+    """Build one retarder against a single rail.
 
-    inner = +1 / -1 表示股道中心在这根钢轨的哪一侧。
-    真实减速顶（TDW 型）是：轨卡抱住轨底 → 油缸立在钢轨内侧的轨腰旁 →
-    滑动体帽从油缸顶伸出、只压到轨顶内边缘。它不是骑在轨顶上的，
-    否则车轮踏面会被整台机器挡住。
+    inner = +1 / -1 says which side of this rail the track centre lies on.
+    A real retarder (the TDW type) works like this: the clamp grips the rail foot, the
+    cylinder stands beside the web on the inner side, and the sliding cap reaches out from the
+    cylinder top to press only the inner edge of the rail head. It does not sit on top of the
+    rail, otherwise the whole machine would block the wheel tread.
     """
     cx = rail["cx"]
     yb, yt = rail["y_base"], rail["y_top"]
     drop = PRESS_DROP if pressed else 0.0
 
     h = ALONG / 2.0
-    v = lambda a, b: (center - h + a, center - h + b)   # 沿轨方向区间
+    v = lambda a, b: (center - h + a, center - h + b)   # interval along the track
 
-    # 钢轨内侧边缘（朝股道中心那一侧）
+    # Inner edge of the rail head (the side facing the track centre)
     edge = rail["top1"] if inner > 0 else rail["top0"]
-    cyl_a = edge                      # 柱身靠轨一侧
-    cyl_b = edge + inner * CYL_W      # 柱身靠道心一侧
+    cyl_a = edge                      # side of the column next to the rail
+    cyl_b = edge + inner * CYL_W      # side of the column facing the centre
 
     body_v0, body_v1 = v(0.18 * ALONG, 0.82 * ALONG)
     els = []
 
-    # 1) 轨卡：抱住轨底，两侧各宽出 CLAMP_OVER
+    # 1) Clamp: grips the foot, CLAMP_OVER wider on each side
     els.append(_box(rail["base0"] - CLAMP_OVER, rail["base1"] + CLAMP_OVER,
                     yb - 0.1, yb + CLAMP_H - 0.1,
                     v(0.0, ALONG)[0], v(0.0, ALONG)[1], "#pot_rust", axis))
 
-    # 2) 两条钳臂：夹住轨腰两侧
+    # 2) Two arms: pinch the web from both sides
     arm_y0 = yb + CLAMP_H - 0.1
     arm_y1 = yt - 0.03
     els.append(_box(rail["base0"] - ARM_W, rail["base0"] + 0.15,
@@ -201,7 +211,7 @@ def pot_elements(rail: dict, axis: str, center: float, pressed: bool,
                     v(0.22 * ALONG, 0.78 * ALONG)[0], v(0.22 * ALONG, 0.78 * ALONG)[1],
                     "#pot_iron", axis))
 
-    # 3) 机座：落在钢轨内侧，比柱身宽一圈
+    # 3) Seat: sits inboard of the rail, a ring wider than the column
     seat_y = yb + CLAMP_H - 0.1
     base_a, base_b = (cyl_a - inner * 0.35, cyl_b + inner * 0.35)
     els.append(_box(min(base_a, base_b), max(base_a, base_b),
@@ -209,12 +219,14 @@ def pot_elements(rail: dict, axis: str, center: float, pressed: bool,
                     v(0.05 * ALONG, 0.95 * ALONG)[0], v(0.05 * ALONG, 0.95 * ALONG)[1],
                     "#pot_rust", axis))
 
-    # 4) 油缸：立在机座上，贴着轨腰，从机座顶一直到轨面之上
+    # 4) Cylinder: stands on the seat, against the web, from the seat top to above the running
+    # surface
     cyl_top = yt + CYL_RISE - drop
     els.append(_box(min(cyl_a, cyl_b), max(cyl_a, cyl_b),
                     seat_y, cyl_top, body_v0, body_v1, "#pot_iron", axis))
 
-    # 5) 帽檐：从油缸顶伸出，内边缘略微压到轨顶内边缘
+    # 5) Rim: reaches out from the cylinder top, its inner edge slightly over the inner edge of
+    # the rail head
     cap_a = cyl_a - inner * CAP_OVER
     cap_b = cyl_b + inner * CAP_OVER
     els.append(_box(min(cap_a, cap_b), max(cap_a, cap_b),
@@ -222,7 +234,7 @@ def pot_elements(rail: dict, axis: str, center: float, pressed: bool,
                     v(0.02 * ALONG, 0.98 * ALONG)[0], v(0.02 * ALONG, 0.98 * ALONG)[1],
                     "#cap", axis, top="#cap_top"))
 
-    # 6) 帽面（滑动体顶面，车轮踏面压这里）
+    # 6) Cap face (the sliding body's top, where the wheel tread presses)
     top_a = cap_a + inner * 0.15
     top_b = cap_b - inner * 0.15
     els.append(_box(min(top_a, top_b), max(top_a, top_b),
@@ -232,33 +244,36 @@ def pot_elements(rail: dict, axis: str, center: float, pressed: bool,
     return els
 
 
-# ── 45° 斜线 ────────────────────────────────────────────────────────
-# Create 自己把斜线做成 `neoforge:obj`（diag.obj / diag_2.obj），因为那份几何的
-# 原始坐标要跨 ±1.5 格；而普通元素模型的 from/to 被**硬性限制在 −16..32**
-# （BlockElement$Deserializer 里 check，超了直接抛异常 → 整块模型加载失败，
-# 游戏里就是洋红黑格的 missing model）。
+# -- 45 degree diagonals ------------------------------------------------
+# Create makes its diagonals `neoforge:obj` (diag.obj / diag_2.obj) because that geometry spans
+# roughly +-1.5 blocks in its raw coordinates; an ordinary element model has from/to **hard
+# limited to -16..32** (checked in BlockElement$Deserializer, an overflow throws and the whole
+# model fails to load, i.e. the magenta-black missing model in game).
 #
-# 所以不能照抄 `diag_template.json.donotload`：它绕 (16,8,16) 转、还把几何整体
-# 平移了 +8，旋转前 x 最大到 37.95，必炸。真正要的效果只有一句话——
-# **整条直轨绕方块中心转 45°**。绕 (8,8,8) 转，旋转前的坐标就是直线模型自己的
-# 坐标（−13.95..29.95 / 0..16），完全在允许范围内。
+# So `diag_template.json.donotload` cannot be copied: it rotates about (16,8,16) and shifts the
+# geometry by +8, taking x up to 37.95 before rotation, which must blow up. What is actually
+# wanted is one sentence -- **turn the whole straight run 45 degrees about the block centre**.
+# Rotating about (8,8,8) keeps the pre-rotation coordinates identical to the straight model
+# (-13.95..29.95 / 0..16), well inside the limit.
 #
-# 沿轨方向还要乘 1.4375：轨道模型本身只有 16 长，而方块对角线是 16√2≈22.6，
-# 不拉长的话相邻两个斜线方块之间会露出三角缝。Create 自己的斜线模型也是这么做的
-# （模板 z 4.5..27.5 = 0..16 拉伸后平移），所以道砟与钢轨的观感和原版一致。
+# Along the track it also needs a 1.4375 stretch: the model is only 16 long while the block
+# diagonal is 16*sqrt(2) ~ 22.6, and without stretching neighbouring diagonal blocks leave
+# triangular gaps. Create's own diagonal models do the same (the template spans z 4.5..27.5,
+# i.e. 0..16 stretched and shifted), so the ballast and rails read the same as vanilla.
 DIAG_STRETCH = 22.6274 / 16.0
-DIAG_ORIGIN = [8.0, 0.0, 8.0]      # axis=y 时只用 x/z，y 取 0 与原版元素一致
-DIAG_ANGLE_PD = 45.0               # z_ortho 绕 +45° → 走向 (+,+)，同 diag.obj
-DIAG_ANGLE_ND = 45.0               # x_ortho 绕 +45° → 走向 (+,-)，同 diag_2.obj
+DIAG_ORIGIN = [8.0, 0.0, 8.0]      # with axis=y only x/z matter; y=0 matches vanilla elements
+DIAG_ANGLE_PD = 45.0               # z_ortho turned +45 gives heading (+,+), same as diag.obj
+DIAG_ANGLE_ND = 45.0               # x_ortho turned +45 gives heading (+,-), same as diag_2.obj
 
 BOUND_LO, BOUND_HI = -16.0, 32.0
 
 
 def check_bounds(model: dict) -> None:
-    """原版元素模型的硬限制：from/to 每个分量都必须落在 −16..32。
+    """The hard limit of vanilla element models: every from/to component must lie in -16..32.
 
-    越界不会"画不出来"，而是整块模型加载失败 → 洋红黑格。这条检查放在生成器里，
-    免得又要在游戏里靠肉眼发现。
+    Going out of range does not "draw wrong", it fails the whole model load, which shows up as
+    a magenta-black block. The check lives in the generator so it never has to be spotted by eye
+    in game again.
     """
     bad = []
     for i, e in enumerate(model["elements"]):
@@ -267,14 +282,16 @@ def check_bounds(model: dict) -> None:
                 if v < BOUND_LO or v > BOUND_HI:
                     bad.append((i, e.get("name", "pot"), key, round(v, 3)))
     if bad:
-        raise SystemExit("模型元素越界（原版只允许 −16..32）: %s" % bad[:8])
-    print("    坐标边界 −16..32 检查通过")
+        raise SystemExit("Model element out of bounds (vanilla allows -16..32): %s" % bad[:8])
+    print("    coordinate bounds -16..32 check passed")
 
 
 def to_diagonal(model: dict, n_base: int, axis: str) -> dict:
-    """把一份直线模型整体转成 45° 斜线：沿轨拉长 + 绕方块中心转 45°。
+    """Turn a straight model into a 45 degree diagonal: stretch along the track, then rotate 45
+    degrees about the block centre.
 
-    n_base = 前多少个元素是轨道本体（要拉长）；减速顶不拉长，只跟着转。
+    n_base = how many leading elements make up the track itself (those get stretched); the
+    retarders are not stretched, they only rotate along.
     """
     a = 0 if axis == "x" else 2
     rot = {"angle": DIAG_ANGLE_PD if axis == "z" else DIAG_ANGLE_ND,
@@ -284,7 +301,7 @@ def to_diagonal(model: dict, n_base: int, axis: str) -> dict:
             for key in ("from", "to"):
                 p = e[key]
                 p[a] = round(8.0 + (p[a] - 8.0) * DIAG_STRETCH, 5)
-        # 直线模型的元素本来就带 angle=0 的 rotation，这里直接覆盖成 45°
+        # Straight-model elements already carry an angle=0 rotation; overwrite it with 45
         e["rotation"] = dict(rot)
     return model
 
@@ -295,15 +312,17 @@ def build(jar: str, track: str, axis: str, pressed: bool, diag: bool = False) ->
                        "x" if axis == "z" else "z")
     els = []
     for i, r in enumerate(rails):
-        # rails 已按横向排序：第一根的外侧是负方向，股道中心在它 +侧
+        # rails are sorted laterally: the first one's outer side is the negative direction, so
+        # the track centre is on its + side
         inner = 1 if i == 0 else -1
-        # 沿轨方向的中心取自钢轨本身；直线是 0..16 → 8
+        # The centre along the track comes from the rail itself; 0..16 for a straight run -> 8
         center = (r["v0"] + r["v1"]) / 2.0
         els += pot_elements(r, axis, center, pressed, inner)
     data = merged(model, els)
     if diag:
-        # 减速顶在"未旋转坐标系"里按直线轨道建模，再和轨道一起转过去，
-        # 位置、朝向自动与斜线对齐，不需要任何手填角度。
+        # The retarders are modelled against a straight track in the unrotated frame and then
+        # turned together with it, so position and orientation line up with the diagonal with no
+        # hand-tuned angles.
         data = to_diagonal(data, len(model["elements"]), axis)
     check_bounds(data)
     return data
@@ -318,13 +337,16 @@ POT_TEX = {
 
 
 def verify_base(model: dict, track_json: dict) -> bool:
-    """校验前 N 个元素与 Create 原模型逐字段相同 —— 打包前的硬门槛。
+    """Verify the leading N elements match Create's model field by field -- the hard gate before
+    packaging.
 
-    z_ortho 的 12 个元素实际是：cube1..4 道床体（只有 down/north/south）、
-    cube5/6 道床顶面（up 面，用 standard_track_mip）、tie1..6 两根工字形钢轨
-    （轨底 4.2 / 轨腹 3.1 / 轨顶 4.0 宽）。**里面没有枕木**：枕木是道床顶面
-    贴图 v0.5..8.5 那段画出来的木纹。所以任何"给枕木补面/换 uv/抬高度"的
-    改动都是在改道床和钢轨，越改越错。这里逐字段比对，校验失败就不出模型。
+    z_ortho's 12 elements are really: cube1..4 the ballast body (down/north/south only), cube5/6
+    the ballast top (up face, using standard_track_mip), tie1..6 the two I-section rails (foot
+    4.2 / web 3.1 / head 4.0 wide). **There are no sleeper boxes in there**: the sleepers are the
+    wood grain painted into the ballast top texture between v0.5..8.5. So any change that "adds
+    faces to the sleepers / swaps their uv / lifts them" is actually editing the ballast and the
+    rails, and only makes it worse. This compares field by field and refuses to emit a model when
+    it fails.
     """
     n = len(track_json["elements"])
     bad = []
@@ -333,41 +355,44 @@ def verify_base(model: dict, track_json: dict) -> bool:
         b = json.dumps(track_json["elements"][i], sort_keys=True)
         if a != b:
             bad.append(track_json["elements"][i].get("name", str(i)))
-    # 元数据同样要一致：少一个 texture_size 就足以让整条轨道贴图错位
+    # The metadata has to match too: one missing texture_size is enough to shift the whole track
+    # texture
     meta_bad = [k for k in track_json
                 if k not in ("elements", "textures")
                 and json.dumps(model.get(k), sort_keys=True) != json.dumps(track_json.get(k), sort_keys=True)]
-    print(f"    基准元素 {n} 个逐字段一致: {not bad}"
-          + (f"  不一致: {bad}" if bad else ""))
-    print(f"    元数据键 {sorted(set(track_json) - {'elements', 'textures'})} 一致: {not meta_bad}"
-          + (f"  不一致: {meta_bad}" if meta_bad else ""))
+    print(f"    {n} base elements identical field by field: {not bad}"
+          + (f"  mismatched: {bad}" if bad else ""))
+    print(f"    metadata keys {sorted(set(track_json) - {'elements', 'textures'})} identical: {not meta_bad}"
+          + (f"  mismatched: {meta_bad}" if meta_bad else ""))
     return not bad and not meta_bad
 
 
 def to_uv16(elements: list) -> list:
-    """uv 已经是 0..16 覆盖整张贴图，这里只做深拷贝。
+    """uv is already 0..16 across the whole texture, so this only deep copies.
 
-    证据（不是猜的）：create:block/track/ascending 的 Blockbench 源
-    ascending_template.json.donotload 里某面 uv = [0,2,11,4]，
-    导出的 ascending.obj 对应 vt = 0.6875 / 0.75..0.875，
-      u: 11/16 = 0.6875 ✓     v: (16-4)/16=0.75, (16-2)/16=0.875 ✓（flip_v）
-    也就是说 json 的 uv 数值本就按 16 单位=整张贴图算，不是 32。
-    几何同理：obj 顶点 = json 坐标/16 - 0.5，比例 1:1。
-    `texture_size` 只是 Blockbench 的导出元数据，21.1.266 的客户端 jar 里
-    根本搜不到这个 key，原版/NeoForge 都不读——所以这里也不输出它。
+    The evidence (not a guess): in create:block/track/ascending's Blockbench source
+    ascending_template.json.donotload one face has uv = [0,2,11,4], and the exported
+    ascending.obj has vt = 0.6875 / 0.75..0.875,
+      u: 11/16 = 0.6875 ok    v: (16-4)/16=0.75, (16-2)/16=0.875 ok (flip_v)
+    In other words the json uv values already assume 16 units = the whole texture, not 32.
+    The geometry works the same way: obj vertex = json coordinate/16 - 0.5, a 1:1 ratio.
+    `texture_size` is only Blockbench export metadata; the 21.1.266 client jar contains no such
+    key at all and neither vanilla nor NeoForge reads it -- so it is not emitted here either.
     """
     return [copy.deepcopy(e) for e in elements]
 
 
 def scale_uv(elements: list, k: float = 2.0) -> list:
-    """把减速顶的 uv 换算到 Create 模型的参考系。
+    """Convert the retarder uv into Create's model reference frame.
 
-    `create:block/track/z_ortho` 带 `texture_size: [32, 32]`，它规定 uv 的参考
-    尺寸是 32（默认是 16），所以同一个 uv 数值在带与不带这个键的模型里，
-    采样到的贴图位置差一倍 —— 少写这个键就是钢轨从灰变棕、道床变灰板的原因。
+    `create:block/track/z_ortho` carries `texture_size: [32, 32]`, which declares that uv is
+    measured against 32 (the default is 16), so the same uv number samples a different spot in a
+    model with the key versus one without -- omitting the key is what once turned the rails from
+    grey to brown and the ballast into a grey slab.
 
-    减速顶的 uv 是按 16 参考画的（0..9 覆盖贴图 56%），放进 32 参考的模型里
-    只覆盖 28%，所以这里整体乘 2。坐标不动：texture_size 只影响 uv。
+    The retarder uv is drawn against a reference of 16 (0..9 covers 56% of the texture), which
+    inside a 32-reference model covers only 28%, hence the x2 here. Coordinates are untouched:
+    texture_size only affects uv.
     """
     out = []
     for e in elements:
@@ -380,15 +405,16 @@ def scale_uv(elements: list, k: float = 2.0) -> list:
 
 
 def merged(track_json: dict, pot_els: list) -> dict:
-    """把 Create 的轨道模型整份复制，只在 elements 末尾追加减速顶。
+    """Copy Create's track model whole and append the retarders to the end of elements.
 
-    这里刻意<b>连元数据一起复制</b>，包括 `texture_size` 和 `groups`。
-    虽然 `texture_size` 在 1.21.1 里只是 Blockbench 的导出元数据
-    （vanilla 与 NeoForge 的 BlockModel 都不读它，已用 javap 在
-    client-1.21.1-official.jar / neoforge-21.1.266-client.jar 的常量池里确认），
-    但保留它可以让我们的模型头和原版**逐键相同**，少一个变量就少一次猜错。
+    The metadata is copied on purpose, `texture_size` and `groups` included. `texture_size` is
+    only Blockbench export metadata in 1.21.1 (neither vanilla's nor NeoForge's BlockModel reads
+    it, confirmed with javap against the constant pool of client-1.21.1-official.jar and
+    neoforge-21.1.266-client.jar), but keeping it makes our model head **key-for-key identical**
+    to vanilla's, and one less variable is one less guess.
 
-    基准元素用 verify_base() 逐字段校验，不通过就不出模型。
+    The base elements are verified field by field with verify_base(); no model is emitted if that
+    fails.
     """
     out = copy.deepcopy(track_json)
     out["textures"] = {**track_json.get("textures", {}), **POT_TEX}
@@ -408,11 +434,14 @@ BLOCKSTATE = os.path.join(ASSETS, "blockstates", "retarder_track.json")
 
 
 def sync_blockstate() -> None:
-    """把 blockstate 里 pd / nd 的模型指向本模组（含 pressed 变体）。
+    """Point the pd / nd models in the blockstate at this mod's models (pressed variants
+    included).
 
-    Create 原版这两个形状用 `create:block/track/diag` / `diag_2`（obj loader），
-    上面没有减速顶；本模组有对应的元素模型，必须换过来，否则斜线上看得见轨道、
-    看不见顶。放在生成器里做，重跑一条命令就能重生模型 + 修好映射，不会漏。
+    Vanilla-ish Create uses `create:block/track/diag` / `diag_2` (the obj loader) for these two
+    shapes, and those carry no retarders; this mod has matching element models, so the mapping
+    must be swapped or the diagonal shows track with no retarders on it. Doing it inside the
+    generator means one command regenerates the models and fixes the mapping together, nothing
+    gets forgotten.
     """
     if not os.path.exists(BLOCKSTATE):
         return
@@ -428,12 +457,12 @@ def sync_blockstate() -> None:
         pressed = "pressed=true" in key
         val["model"] = ("create_railway_engineering:block/retarder_track_"
                         + shape + ("_pressed" if pressed else ""))
-        # 斜线本来就是 45°，不需要 blockstate 的 y 旋转
+        # The diagonal is already at 45 degrees and needs no blockstate y rotation
         val.pop("y", None)
         n += 1
     with open(BLOCKSTATE, "w", encoding="utf-8") as f:
         json.dump(bs, f, ensure_ascii=False, indent=2)
-    print(f"  blockstate pd/nd -> 本模组模型 {n} 个变体")
+    print(f"  blockstate pd/nd -> this mod's models, {n} variants")
 
 
 def find_jar(hint: str | None) -> str:
@@ -445,22 +474,22 @@ def find_jar(hint: str | None) -> str:
     for p in glob.glob(r"~/.minecraft/**/create-1.21*.jar", recursive=True):
         if "sources" not in os.path.basename(p):
             return p
-    sys.exit("找不到 Create 的 jar，请用 --create-jar 指定")
+    sys.exit("Cannot find Create's jar, pass --create-jar")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--create-jar", default=None)
     ap.add_argument("--print-geometry", action="store_true",
-                    help="只打印从轨道模型读到的钢轨几何")
+                    help="only print the rail geometry read from the track model")
     args = ap.parse_args()
     jar = find_jar(args.create_jar)
     print("Create jar:", jar)
 
-    # (Create 模型名, 轨道轴向, 是否压下, 输出名, 是否斜线)
-    # 斜线：pd 由 z_ortho 绕方块中心 +45° 得到（走向 +x+z，与 create 的 diag.obj 一致），
-    # nd 由 x_ortho 绕 +45° 得到（走向 +x-z，与 diag_2.obj 一致）。
-    # 两者都是平地 45° 直股，外观全由方块模型决定。
+    # (Create model name, track axis, pressed, output name, diagonal)
+    # Diagonals: pd comes from z_ortho turned +45 about the block centre (heading +x+z, matching
+    # create's diag.obj), nd from x_ortho turned +45 (heading +x-z, matching diag_2.obj). Both are
+    # level 45 degree straight runs whose looks are decided entirely by the block model.
     variants = [
         ("z_ortho", "z", False, "retarder_track_zo", False),
         ("z_ortho", "z", True, "retarder_track_zo_pressed", False),
@@ -477,22 +506,22 @@ def main() -> None:
         rails = find_rails(model, "z" if axis == "z" else "x",
                            "x" if axis == "z" else "z")
         if args.print_geometry:
-            print(f"[{track}] 钢轨 {len(rails)} 根:")
+            print(f"[{track}] rails {len(rails)} in total:")
             for r in rails:
-                print("   横向中心 %.2f  轨底 %.2f..%.2f (y %.2f)  轨顶 %.2f..%.2f (y %.2f)  沿轨 %.2f..%.2f"
+                print("   centre %.2f  foot %.2f..%.2f (y %.2f)  head %.2f..%.2f (y %.2f)  along %.2f..%.2f"
                       % (r["cx"], r["base0"], r["base1"], r["y_base"],
                          r["top0"], r["top1"], r["y_top"], r["v0"], r["v1"]))
-        print(f"[{name}]" + ("（45° 斜线：直线模型绕方块中心旋转 + 沿轨拉长）" if diag else ""))
+        print(f"[{name}]" + (" (45 deg diagonal: straight model rotated about the block centre and stretched along the track)" if diag else ""))
         data = build(jar, track, axis, pressed, diag)
         dump(os.path.join(MODELS, name + ".json"), data)
 
-    # 旧的 composite 子模型不再使用，删掉避免有人误引用
+    # The old composite child models are unused; delete them so nobody references them by mistake
     for stale in ("retarder_pot_pair", "retarder_pot_pair_pressed",
                   "retarder_pot_pair_xo", "retarder_pot_pair_xo_pressed"):
         p = os.path.join(MODELS, stale + ".json")
         if os.path.exists(p):
             os.remove(p)
-            print("  删除", os.path.relpath(p, ROOT))
+            print("  removed", os.path.relpath(p, ROOT))
 
     sync_blockstate()
 

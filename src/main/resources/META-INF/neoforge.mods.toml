@@ -27,8 +27,8 @@ side = "BOTH"
 [[dependencies.create_railway_engineering]]
 modId = "create"
 type = "required"
-# 本模组直接继承 create:track 的方块与方块实体、调用 TrackPlacement / TrackBlockEntity，
-# 这些都是 6.0.x 的 API；6.1 起不保证兼容，所以上限卡在 6.1。
+# This mod subclasses create:track's block and block entity and calls TrackPlacement /
+# TrackBlockEntity. Those are 6.0.x APIs; 6.1 does not guarantee compatibility, hence the cap.
 versionRange = "[6.0.0,6.1.0)"
 ordering = "NONE"
 side = "BOTH"

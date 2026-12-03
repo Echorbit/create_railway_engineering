@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""离线构建：javac 编译 + package_jar 打包，一条命令出 jar。
+"""Offline build: javac then package_jar, one command for a finished jar.
 
-为什么需要这个脚本：这台机器上原本没有 JDK，之前的 jar 是把旧 jar 里的 class
-抽出来重新拼的 —— 于是"改了 Java 源码，包里却没变"，排查模型问题时会以为是
-渲染出错，其实是代码根本没编进去。现在 JDK 解压在 ``~/jdk``，
-Minecraft / NeoForge 的类由 ``build/javac-args.txt`` 提供（Gradle 跑过一次后
-留下的完整 classpath），Create 的三包 jarjar 依赖在首次运行时自动解包，
-全程不需要联网。
+Why this script exists: this machine originally had no JDK, so jars were rebuilt by
+extracting classes from an older jar and zipping them again -- which meant "source edited,
+jar unchanged", and when a model looked wrong you blamed rendering while the code had never
+been compiled in. The JDK now lives in ``~/jdk``, the Minecraft / NeoForge
+classes come from ``build/javac-args.txt`` (the full classpath left behind by one Gradle
+run), and Create's three nested jarjar dependencies are unpacked on first run. No network
+access is needed at any point.
 
-用法::
+Usage::
 
-    python tools/build_offline.py            # 编译 + 打包
-    python tools/build_offline.py --install  # 顺便装进测试实例的 mods
+    python tools/build_offline.py            # compile + package
+    python tools/build_offline.py --install  # also install into the test instance's mods
 
-产物：``~/Downloads/create_railway_engineering-<version>.jar``
+Output: ``~/Downloads/create_railway_engineering-<version>.jar``
 """
 import argparse
 import glob
@@ -34,12 +35,13 @@ DEFAULT_CREATE = ("~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test"
                   "/mods/[机械动力] create-1.21.1-6.0.10.jar")
 DEFAULT_MODS = "~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test/mods"
 
-# jarjar 里需要单独解包的：javac 不能读嵌套 jar
+# The jarjar entries that must be unpacked separately: javac cannot read nested jars
 NESTED = ("flywheel", "Registrate", "ponder")
 
 
 def find_javac() -> str:
-    """按 javac 可执行文件定位 JDK：JAVA_HOME -> 本地解压目录 -> PATH。"""
+    """Locate the JDK by its javac executable: JAVA_HOME, then the local unpack directory,
+    then PATH."""
     home = os.environ.get("JAVA_HOME")
     if home:
         exe = os.path.join(home, "bin", "javac.exe")
@@ -52,11 +54,11 @@ def find_javac() -> str:
     exe = which("javac")
     if exe:
         return exe
-    raise SystemExit("找不到 javac：设置 JAVA_HOME，或把 JDK 解压到 ~/jdk/jdk-*")
+    raise SystemExit("Cannot find javac: set JAVA_HOME, or unpack a JDK into ~/jdk/jdk-*")
 
 
 def unpack_nested(create_jar: str) -> list[str]:
-    """把 Create 里的 flywheel / registrate / ponder 解到 build/deps（只做一次）。"""
+    """Unpack flywheel / registrate / ponder out of Create into build/deps (once only)."""
     os.makedirs(DEPS, exist_ok=True)
     made = []
     with zipfile.ZipFile(create_jar) as z:
@@ -76,7 +78,7 @@ def unpack_nested(create_jar: str) -> list[str]:
             with zipfile.ZipFile(io.BytesIO(z.read(entry))) as inner:
                 inner.extractall(out)
             open(stamp, "w").close()
-            print(f"    解包 {base} -> build/deps/{tag}")
+            print(f"    unpacked {base} -> build/deps/{tag}")
             made.append(out)
     return made
 
@@ -84,20 +86,20 @@ def unpack_nested(create_jar: str) -> list[str]:
 def base_classpath() -> str:
     if not os.path.isfile(ARGS):
         raise SystemExit(
-            "缺 build/javac-args.txt（Minecraft/NeoForge 的 classpath）。\n"
-            "先跑一次 ./gradlew compileJava，或手动按 .minecraft/libraries 生成一份。")
+            "Missing build/javac-args.txt (the Minecraft/NeoForge classpath).\n"
+            "Run ./gradlew compileJava once, or generate one from .minecraft/libraries.")
     text = open(ARGS, encoding="utf-8", errors="replace").read()
     return prioritize_neoforge(re.search(r"-cp\s+(\S+)", text).group(1))
 
 
 def prioritize_neoforge(cp: str) -> str:
-    """把目标版本的 NeoForge 放到 classpath 最前面。
+    """Move the matching NeoForge jars to the front of the classpath.
 
-    NeoForge 的 client jar 会**覆盖**原版同名类（比如
-    ``ItemBlockRenderTypes`` 多出 ``setRenderLayer(Block, RenderType)``）。
-    而 ``javac`` 是按 classpath 顺序取第一个同名类：原版 client jar 排在前面时，
-    拿到的是没被 patch 的版本，于是编译报 "cannot find symbol: setRenderLayer"。
-    这里把 neoforge-<目标版本>-client/universal 提到最前，其余顺序不动。
+    NeoForge's client jar *overrides* same-named vanilla classes (``ItemBlockRenderTypes``
+    gains ``setRenderLayer(Block, RenderType)``, for instance). javac takes the first class
+    of a given name along the classpath, so with the vanilla client jar first it sees the
+    unpatched version and fails with "cannot find symbol: setRenderLayer". This hoists
+    neoforge-<target>-client/universal to the front and leaves the rest in order.
     """
     target = os.environ.get("NEOFORGE_VERSION", "21.1.266")
     parts = cp.split(";")
@@ -110,7 +112,7 @@ def prioritize_neoforge(cp: str) -> str:
 
 
 def gradle_property(key: str, fallback: str = "") -> str:
-    """读 gradle.properties 里的单项（构建名 / 版本号都以那里为准）。"""
+    """Read one entry from gradle.properties (the artifact name and version live there)."""
     path = os.path.join(ROOT, "gradle.properties")
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
@@ -123,8 +125,9 @@ def gradle_property(key: str, fallback: str = "") -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--create", default=DEFAULT_CREATE, help="Create 的 jar 路径")
-    ap.add_argument("--install", action="store_true", help="打包后装进测试实例 mods")
+    ap.add_argument("--create", default=DEFAULT_CREATE, help="path to Create's jar")
+    ap.add_argument("--install", action="store_true",
+                    help="install into the test instance's mods after packaging")
     args = ap.parse_args()
 
     javac = find_javac()
@@ -136,7 +139,7 @@ def main() -> int:
     for f in glob.glob(os.path.join(CLASSES, "**", "*.class"), recursive=True):
         os.remove(f)
 
-    # 有空格的本机路径会让 @argfile 解析错位，统一拷到无空格的 build/deps
+    # Local paths with spaces break @argfile parsing, so copy to the space-free build/deps
     local_create = os.path.join(DEPS, "create.jar")
     if not os.path.isfile(local_create) or os.path.getsize(local_create) != os.path.getsize(args.create):
         import shutil
@@ -148,21 +151,22 @@ def main() -> int:
     with open(argfile, "w", encoding="utf-8") as f:
         f.write("\n".join(["-cp", cp, "-d", CLASSES, "-encoding", "UTF-8", "-proc:none"] + srcs))
 
-    print(f"[2/3] 编译 {len(srcs)} 个源文件")
+    print(f"[2/3] compiling {len(srcs)} source files")
     proc = subprocess.run([javac, "-J-Duser.language=en", "@" + argfile],
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         print(proc.stdout or "", proc.stderr or "")
         return 1
     n = len(glob.glob(os.path.join(CLASSES, "**", "*.class"), recursive=True))
-    print(f"      成功，{n} 个 class")
+    print(f"      ok, {n} classes")
 
-    print("[3/3] 打包")
+    print("[3/3] packaging")
     cmd = [sys.executable, os.path.join(HERE, "package_jar.py")]
     rc = subprocess.run(cmd).returncode
     if rc == 0 and args.install:
-        # 装进实例：先把 mods 里所有本模组的旧包删掉，再拷当前版本。
-        # 两个同名 jar（旧版本号、旧命名）同时存在会因 modId 冲突直接崩在加载阶段。
+        # Install into the instance: drop every older build of this mod from mods first,
+        # then copy the current one. Two jars of the same mod (old version, old naming)
+        # crash during loading on a duplicate modId.
         import shutil
         name = gradle_property("mod_archive_name") or gradle_property("mod_id")
         version = gradle_property("mod_version")
@@ -170,10 +174,10 @@ def main() -> int:
         os.makedirs(DEFAULT_MODS, exist_ok=True)
         for stale in glob.glob(os.path.join(DEFAULT_MODS, f"{name}-*.jar")):
             os.remove(stale)
-            print(f"      移除旧包 {os.path.basename(stale)}")
+            print(f"      removed old {os.path.basename(stale)}")
         dst = os.path.join(DEFAULT_MODS, f"{name}-{version}.jar")
         shutil.copy2(src, dst)
-        print(f"      已安装 {dst}")
+        print(f"      installed {dst}")
     return rc
 
 

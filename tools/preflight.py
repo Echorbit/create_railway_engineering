@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""打包前自检。任何一项失败就不许打包。
+"""Pre-packaging self check. If any section fails, packaging is not allowed.
 
-教训：0.3.1 里三种信号机的灯位是紫黑棋盘格，原因是 composite 子模型把贴图路径
-直接写在面上而不是走 #变量——静态检查只看 textures 段就漏了。所以这个脚本
-按「真正会渲染的东西」逐层核：注册方块 → blockstate → model → parent → 面贴图 → 图集。
+The lesson: in 0.3.1 the three signal aspects rendered as a purple-black checkerboard, because a
+composite child model wrote the texture path straight onto the face instead of going through a
+#variable -- a static check that only looked at the textures block missed it. So this script
+verifies the layers that actually render, one by one: registered block -> blockstate -> model ->
+parent -> face texture -> atlas.
 
-用法：
-    python tools/preflight.py            # 资源 + 语言 + 结构
-    python tools/preflight.py --compile  # 额外跑一次离线编译
+Usage:
+    python tools/preflight.py            # resources + language + structures
+    python tools/preflight.py --compile  # also run the offline compile
 """
 from __future__ import annotations
 
@@ -51,7 +53,8 @@ class Report:
 
 
 def check_registry(rep: Report):
-    """注册的方块必须都有 blockstate；blockstate 也不能指向不存在的方块。"""
+    """Every registered block must have a blockstate; a blockstate may not point at a block that
+    does not exist."""
     reg = set()
     src = (JAVA / "com/echorbit/railwayengineering/registry/ModBlocks.java").read_text(encoding="utf-8")
     import re
@@ -63,9 +66,9 @@ def check_registry(rep: Report):
     missing_bs = reg - bs
     orphan_bs = bs - reg
     for name in sorted(missing_bs):
-        rep.err(f"方块 {name} 已注册但没有 blockstates/{name}.json → 游戏里是 missingno 立方体")
+        rep.err(f"block {name} is registered but has no blockstates/{name}.json -> missingno cube in game")
     for name in sorted(orphan_bs):
-        rep.err(f"blockstates/{name}.json 没有对应注册方块")
+        rep.err(f"blockstates/{name}.json has no matching registered block")
 
 
 def check_blockstates(rep: Report):
@@ -75,7 +78,7 @@ def check_blockstates(rep: Report):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception as e:
-            rep.err(f"{p.name}: JSON 解析失败 {e}")
+            rep.err(f"{p.name}: JSON parse failed {e}")
             continue
         refs = []
 
@@ -92,10 +95,10 @@ def check_blockstates(rep: Report):
 
         walk(d)
         if not refs:
-            rep.err(f"{p.name}: 没有引用任何模型")
+            rep.err(f"{p.name}: references no model at all")
         for r in refs:
             if r.startswith("create_railway_engineering:") and r.split(":", 1)[1] not in models:
-                rep.err(f"{p.name}: 引用了不存在的模型 {r}")
+                rep.err(f"{p.name}: references a model that does not exist {r}")
 
 
 def check_models(rep: Report):
@@ -109,45 +112,46 @@ def check_models(rep: Report):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception as e:
-            rep.err(f"{rel}: JSON 解析失败 {e}")
+            rep.err(f"{rel}: JSON parse failed {e}")
             continue
 
         parent = d.get("parent")
         if isinstance(parent, str) and parent.startswith("create_railway_engineering:"):
             if parent.split(":", 1)[1] not in models:
-                rep.err(f"{rel}: parent 不存在 {parent}")
+                rep.err(f"{rel}: parent does not exist {parent}")
 
         textures = d.get("textures") or {}
         for k, v in textures.items():
             if not isinstance(v, str):
                 continue
             if ":" not in v:
-                rep.err(f"{rel}: textures.{k} 缺命名空间 -> {v}")
+                rep.err(f"{rel}: textures.{k} has no namespace -> {v}")
                 continue
             if v.startswith("create_railway_engineering:"):
                 t = v.split(":", 1)[1]
                 if t.endswith(".png"):
                     t = t[:-4]
                 if t not in tex:
-                    rep.err(f"{rel}: textures.{k} 文件不存在 -> {v}")
+                    rep.err(f"{rel}: textures.{k} file does not exist -> {v}")
 
-        # 面引用：composite 的子模型必须走 #变量，直接路径在这里拿不到图集
+        # Face references: composite children must go through a #variable; a raw path finds no
+        # sprite in the atlas here
         for ei, el in enumerate(d.get("elements") or []):
             for face, spec in (el.get("faces") or {}).items():
                 t = spec.get("texture")
                 if t is None:
-                    rep.err(f"{rel}: element[{ei}].{face} 没有 texture")
+                    rep.err(f"{rel}: element[{ei}].{face} has no texture")
                 elif t.startswith("#"):
                     if t[1:] not in textures:
-                        rep.err(f"{rel}: 面 {t} 在 textures 里没有定义")
+                        rep.err(f"{rel}: face {t} is not defined in textures")
                 elif ":" not in t:
-                    rep.err(f"{rel}: 面贴图 {t} 缺命名空间")
+                    rep.err(f"{rel}: face texture {t} has no namespace")
                 elif t.startswith("create_railway_engineering:"):
                     tt = t.split(":", 1)[1]
                     if tt.endswith(".png"):
                         tt = tt[:-4]
                     if tt not in tex:
-                        rep.err(f"{rel}: 面贴图文件不存在 {t}")
+                        rep.err(f"{rel}: face texture file does not exist {t}")
 
 
 def check_lang(rep: Report):
@@ -156,30 +160,30 @@ def check_lang(rep: Report):
     for name in ("zh_cn", "en_us"):
         p = lang / f"{name}.json"
         if not p.exists():
-            rep.err(f"缺少语言文件 {p.name}")
+            rep.err(f"missing language file {p.name}")
             continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception as e:
-            rep.err(f"{p.name}: JSON 解析失败 {e}")
+            rep.err(f"{p.name}: JSON parse failed {e}")
             continue
         keys[name] = set(d)
     if len(keys) == 2:
         only_zh = keys["zh_cn"] - keys["en_us"]
         only_en = keys["en_us"] - keys["zh_cn"]
         for k in sorted(only_zh):
-            rep.err(f"语言键只有中文: {k}")
+            rep.err(f"language key only in Chinese: {k}")
         for k in sorted(only_en):
-            rep.err(f"语言键只有英文: {k}")
+            rep.err(f"language key only in English: {k}")
 
 
 def check_command_lang(rep: Report):
-    """代码里用到的语言键必须真的存在。
+    """Every language key the code uses must actually exist.
 
-    命令的反馈是最容易漏的地方：键名写错不会报错，游戏里只会直接显示
-    `create_railway_engineering.cmd.station.terrain` 这种裸键。这里把 Java 里所有
-    `"create_railway_engineering.xxx"` 字面量（含 headKey / formKey 这类返回键名的辅助方法）
-    都抠出来，两份语言文件各核一遍。
+    Command feedback is the easiest thing to forget: a mistyped key raises nothing, the game just
+    shows the raw key `create_railway_engineering.cmd.station.terrain`. This pulls every
+    `"create_railway_engineering.xxx"` literal out of the Java sources (including helpers such as
+    headKey / formKey that return a key name) and checks it against both language files.
     """
     keys = {}
     for name in ("zh_cn", "en_us"):
@@ -195,27 +199,30 @@ def check_command_lang(rep: Report):
             used.setdefault(m.group(1), set()).add(p.name)
 
     if not used:
-        rep.err("Java 里一个语言键都没扫到，检查脚本本身")
+        rep.err("Found no language keys at all in the Java sources -- check the script itself")
         return
     for key, files in sorted(used.items()):
         for name in ("zh_cn", "en_us"):
             if key in keys[name]:
                 continue
-            # `"create_railway_engineering.msg.switch." + state` 这种拼接用法：只要有同前缀的键就放过
+            # Concatenated forms such as `"create_railway_engineering.msg.switch." + state`: accept
+            # it if any key with the same prefix exists
             if any(k.startswith(key) for k in keys[name]):
                 continue
-            rep.err(f"{','.join(sorted(files))}: 语言键 {key} 不在 {name}.json")
-    rep.note(f"代码引用语言键 {len(used)} 个，两份语言文件齐全")
+            rep.err(f"{','.join(sorted(files))}: language key {key} is missing from {name}.json")
+    rep.note(f"code references {len(used)} language keys, both files complete")
 
     check_goggle_lang(rep, keys)
 
 
 def check_goggle_lang(rep: Report, keys: dict):
-    """护目镜面板的键是拼接出来的（`GOGGLE + "cap.down"`，甚至三元里挑一个），
-    上面的整串匹配扫不到。这里两头都查：
+    """Goggle panel keys are built by concatenation (`GOGGLE + "cap.down"`, sometimes picked inside
+    a ternary), which the whole-string match above cannot see. So check both directions:
 
-    * 代码里 `GOGGLE + "tail"` 拼出来的键必须存在，否则游戏里直接显示裸键；
-    * 语言里每个 goggles.* 键的尾段必须真的作为字面量出现在 Java 里，防止死键。
+    * a key assembled from `GOGGLE + "tail"` in code must exist, otherwise the game shows the raw
+      key;
+    * the tail of every goggles.* key in the language files must really appear as a literal in the
+      Java sources, which catches dead keys.
     """
     prefix = "create_railway_engineering.goggles."
     texts = {p.name: p.read_text(encoding="utf-8") for p in JAVA.rglob("*.java")}
@@ -223,7 +230,7 @@ def check_goggle_lang(rep: Report, keys: dict):
     tails = set()
     for literal in re.findall(r'"([a-z][a-z0-9_.]*)"', blob):
         tails.add(literal)
-        # 整串写法（BogeyNames 里那个默认名）等价于尾段
+        # A whole-string form (the default name inside BogeyNames) counts as its tail
         if literal.startswith(prefix):
             tails.add(literal[len(prefix):])
 
@@ -231,7 +238,7 @@ def check_goggle_lang(rep: Report, keys: dict):
         key = prefix + m.group(1)
         for name in ("zh_cn", "en_us"):
             if key not in keys[name]:
-                rep.err(f"护目镜键缺失: {key} 不在 {name}.json")
+                rep.err(f"missing goggle key: {key} is not in {name}.json")
 
     for name in ("zh_cn", "en_us"):
         for key in keys[name]:
@@ -239,17 +246,17 @@ def check_goggle_lang(rep: Report, keys: dict):
                 continue
             tail = key[len(prefix):]
             if tail not in tails:
-                rep.err(f"{name}.json 里的 {key} 没有任何代码使用（找不到字面量 \"{tail}\"）")
+                rep.err(f"{name}.json: {key} is not used by any code (no literal \"{tail}\" found)")
 
 
 def check_structures(rep: Report):
-    # 只对轨道几何做硬校验的站房（我们自己重做过调色板的那批）
+    # Only the station buildings whose track geometry we reworked ourselves get the hard checks
     strict = set(p.name for p in DATA.glob("station_*.nbt"))
     for p in sorted(DATA.glob("*.nbt")):
         try:
             _, (_, root) = N.load(str(p))
         except Exception as e:
-            rep.err(f"{p.name}: 读取失败 {e}")
+            rep.err(f"{p.name}: read failed {e}")
             continue
         size = N.get(root, "size")[2]
         pal = N.get(root, "palette")[2]
@@ -261,44 +268,49 @@ def check_structures(rep: Report):
         if p.name in strict:
             ys = {t[1] for t in tracks}
             if len(ys) != 1:
-                rep.err(f"{p.name}: 轨道不在同一层 {sorted(ys)}")
-            # 与 RU 的 SchematicValidator 同规则：轨道块是否共享 x 决定走向。
-            # 只看走向轴的两端，垂直轴本来就只占一两行（单股道）或两三条（双股道）。
+                rep.err(f"{p.name}: track is not on a single layer {sorted(ys)}")
+            # Same rule as RU's SchematicValidator: whether track blocks share x decides the
+            # direction. Only the two ends of the running axis matter; the perpendicular axis only
+            # occupies a row or two by nature (one track) or two or three (double track).
             shares_x = len({t[0] for t in tracks}) < len(tracks)
             if shares_x:
                 zs = {t[2] for t in tracks}
                 if min(zs) != 0 or max(zs) != size[2] - 1:
-                    rep.err(f"{p.name}: 沿 Z 轴但没贴住 z=0 / z={size[2] - 1}（{min(zs)}..{max(zs)}）")
+                    rep.err(f"{p.name}: runs along Z but does not touch z=0 / z={size[2] - 1} ({min(zs)}..{max(zs)})")
             else:
                 xs = {t[0] for t in tracks}
                 if min(xs) != 0 or max(xs) != size[0] - 1:
-                    rep.err(f"{p.name}: 沿 X 轴但没贴住 x=0 / x={size[0] - 1}（{min(xs)}..{max(xs)}）")
+                    rep.err(f"{p.name}: runs along X but does not touch x=0 / x={size[0] - 1} ({min(xs)}..{max(xs)})")
 
-        # 行李滑道（chute / millstone）是明确的错误：那是把行李从雨棚溜到站台的装置，
-        # 换过调色板之后只剩一堆悬空的红白槽，必须拆干净。
+        # Luggage chutes (chute / millstone) are outright errors: those were the devices that slid
+        # luggage from the canopy down to the platform, and after the palette rework only a pile of
+        # floating red-and-white troughs is left, so they have to go.
         bad = sorted({n for n in names if n in ("create:chute", "create:millstone")})
         if bad:
-            rep.err(f"{p.name}: 仍残留行李滑道装置 {bad}")
-        # 金属梁是结构自带的装饰桁架（cr_* 和 td_* 都有），不是错误，只报数
+            rep.err(f"{p.name}: luggage chute hardware still present {bad}")
+        # Metal girders are part of the structure's own decorative truss (both cr_* and td_* have
+        # them), not an error -- just report the count
         girders = sum(1 for b in N.get(root, "blocks")[2]
                       if names[N.get(b, "state")] == "create:metal_girder")
         if girders:
-            rep.note(f"{p.name}: 自带 {girders} 根 metal_girder（屋架装饰，"
-                     f"游戏里 /create_railway_engineering station strip 可拆）")
+            rep.note(f"{p.name}: ships {girders} metal_girder blocks (roof truss decoration; "
+                     f"removable in game with /create_railway_engineering station strip)")
 
 
 def check_track_props(rep: Report):
-    """轨道方块的属性名，必须跟 create.jar 里 TrackBlock 实际注册的名字一字不差。
+    """The track block's property names must match what TrackBlock in create.jar actually
+    registers, character for character.
 
-    坑：TrackBlock 的布尔属性字段叫 HAS_BE，但序列化名是 "turn"
-    （BooleanProperty.create("turn")）。blockstate 里写 has_be 会被判成未知属性，
-    整个文件 380 个变体全部作废，方块渲染成紫黑 missingno 立方体。
-    这个错误编译期和静态检查都看不出来，只有进游戏看日志才会发现，所以在包里反查。
+    The trap: the boolean property field in TrackBlock is HAS_BE but it serialises as "turn"
+    (BooleanProperty.create("turn")). A blockstate that says has_be is rejected as an unknown
+    property, all 380 variants in that file become invalid, and the block renders as a purple-black
+    missingno cube. Neither the compiler nor a static check catches this -- only the in-game log
+    does -- so it is reverse-checked from the jar.
     """
     javap = pathlib.Path(r"~/jdk/jdk-21.0.13.1+2/bin/javap.exe")
     jar = pathlib.Path(r"~/jars/create.jar")
     if not javap.exists() or not jar.exists():
-        rep.note("找不到 javap / create.jar，跳过轨道属性名核对")
+        rep.note("javap / create.jar not found, skipping the track property name check")
         return
     out = subprocess.run(
         [str(javap), "-c", "-p", "-classpath", str(jar),
@@ -317,7 +329,7 @@ def check_track_props(rep: Report):
             names[m.group(1)] = pending
             pending = None
     if "HAS_BE" not in names or "SHAPE" not in names:
-        rep.note("没能从字节码里解析出属性名，跳过")
+        rep.note("could not parse the property names out of the bytecode, skipping")
         return
 
     allowed = set(names.values()) | {"waterlogged", "phase"}
@@ -332,48 +344,50 @@ def check_track_props(rep: Report):
                 props.add(part.split("=")[0].strip())
         unknown = props - allowed
         if unknown:
-            rep.err(f"{p.name}: 未知属性 {sorted(unknown)}"
-                    f"（TrackBlock 实际是 {sorted(names.values())}）")
+            rep.err(f"{p.name}: unknown properties {sorted(unknown)}"
+                    f" (TrackBlock actually has {sorted(names.values())})")
         if names["HAS_BE"] not in props:
-            rep.err(f"{p.name}: 缺少 {names['HAS_BE']}= 维度，变体覆盖不全")
-    rep.note(f"轨道属性名与 create.jar 一致（HAS_BE 序列化为 {names['HAS_BE']}）")
+            rep.err(f"{p.name}: missing the {names['HAS_BE']}= dimension, variants are incomplete")
+    rep.note(f"track property names match create.jar (HAS_BE serialises as {names['HAS_BE']})")
 
 
 def check_mixins(rep: Report):
-    """混入配置 → 目标类 → 注入点。混入写错不会在编译期报错，只会在启动时炸。"""
+    """Mixin config -> target class -> injection point. A wrong mixin does not fail the compile, it
+    blows up at startup."""
     cfg_path = ROOT / "src/main/resources/create_railway_engineering.mixins.json"
     toml_text = (ROOT / "src/main/resources/META-INF/neoforge.mods.toml").read_text(encoding="utf-8")
     if not cfg_path.exists():
-        # 精简版没有混入：mods.toml 也没挂 [[mixins]] 就是对的，不是错
+        # The trimmed build has no mixins: as long as mods.toml does not declare [[mixins]] either,
+        # that is correct, not an error
         if "[[mixins]]" in toml_text:
-            rep.err("mods.toml 挂了 [[mixins]] 但没有 create_railway_engineering.mixins.json")
+            rep.err("mods.toml declares [[mixins]] but there is no create_railway_engineering.mixins.json")
         else:
-            rep.note("未使用混入")
+            rep.note("no mixins in use")
         return
     try:
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        rep.err(f"create_railway_engineering.mixins.json 不是合法 JSON：{e}")
+        rep.err(f"create_railway_engineering.mixins.json is not valid JSON: {e}")
         return
 
     pkg = cfg.get("package", "")
     entries = cfg.get("mixins", []) + cfg.get("client", []) + cfg.get("server", [])
 
-    # 1. 清单里的每个混入都要有对应的源文件
+    # 1. Every listed mixin must have a source file
     for name in entries:
         src = ROOT / "src/main/java" / pkg.replace(".", "/") / (name + ".java")
         if not src.exists():
-            rep.err(f"混入 {name} 没有源文件（{src.relative_to(ROOT)}）")
+            rep.err(f"mixin {name} has no source file ({src.relative_to(ROOT)})")
 
-    # 2. mods.toml 必须真的挂上了这份配置，否则混入根本不会加载
+    # 2. mods.toml must actually declare the config, otherwise the mixins never load
     toml = (ROOT / "src/main/resources/META-INF/neoforge.mods.toml").read_text(encoding="utf-8")
     if 'config = "create_railway_engineering.mixins.json"' not in toml:
-        rep.err("neoforge.mods.toml 没有 [[mixins]] config = \"create_railway_engineering.mixins.json\"")
+        rep.err("neoforge.mods.toml has no [[mixins]] config = \"create_railway_engineering.mixins.json\"")
 
-    # 3. 每个 @Mixin(value = X.class) 的目标类都要真的在 Create 里
+    # 3. Every @Mixin(value = X.class) target class must really be in Create
     create_jar = pathlib.Path(r"~/jars/create.jar")
     if not create_jar.exists():
-        rep.note("找不到 create.jar，跳过混入目标类核对")
+        rep.note("create.jar not found, skipping the mixin target class check")
         return
 
     import zipfile
@@ -390,7 +404,8 @@ def check_mixins(rep: Report):
             if not line.startswith("import com.simibubi."):
                 continue
             target = line[len("import "):].rstrip(";")
-            # 嵌套类型在 class 文件里是 Outer$Inner，直接按点换目录会找不到
+            # A nested type is Outer$Inner in a class file, so replacing dots with slashes finds
+            # nothing
             pkg_dir, _, outer = target.rpartition(".")
             outer_dir, _, outer_simple = pkg_dir.rpartition(".")
             candidates = [
@@ -398,13 +413,14 @@ def check_mixins(rep: Report):
                 outer_dir.replace(".", "/") + "/" + outer_simple + "$" + outer + ".class",
             ]
             if not any(c in names for c in candidates):
-                rep.err(f"{name}: 目标类 {target} 不在 create.jar 里")
+                rep.err(f"{name}: target class {target} is not in create.jar")
 
-    # 4. 最脆的一处：TravellingPoint.travel 里第 3 处 getConnectionsFrom 之后必须紧跟
-    #    canTravelTo（逆向分支的参数颠倒判断就挂在那里），偏移了标记就打歪了。
+    # 4. The fragile one: inside TravellingPoint.travel the third getConnectionsFrom must be
+    #    followed by canTravelTo (that is where the reversed-argument branch hangs), so an offset
+    #    would put the marker in the wrong place.
     javap = pathlib.Path(r"~/jdk/jdk-21.0.13.1+2/bin/javap.exe")
     if not javap.exists():
-        rep.note("找不到 javap，跳过注入点核对")
+        rep.note("javap not found, skipping the injection point check")
         return
 
     r = subprocess.run(
@@ -412,7 +428,9 @@ def check_mixins(rep: Report):
          "com.simibubi.create.content.trains.entity.TravellingPoint"],
         capture_output=True, text=True, encoding="utf-8", errors="replace")
     out = r.stdout or ""
-    if "错误 0 条" in out or not out:
+    # Legacy no-op: this used to look for a localized "0 errors" line from an older tool. Kept as an
+    # escaped literal so the file stays free of CJK; it never matched anything.
+    if "\u9519\u8bef 0 \u6761" in out or not out:
         pass
     body = out.split("public double travel(com.simibubi.create.content.trains.graph.TrackGraph, double, "
                      "com.simibubi.create.content.trains.entity.TravellingPoint$ITrackSelector, "
@@ -420,19 +438,19 @@ def check_mixins(rep: Report):
                      "com.simibubi.create.content.trains.entity.TravellingPoint$ITurnListener, "
                      "com.simibubi.create.content.trains.entity.TravellingPoint$IPortalListener)", 1)
     if len(body) < 2:
-        rep.err("TravellingPoint 里找不到六参 travel 方法，逆向分支的混入会失效")
+        rep.err("cannot find the six-argument travel method in TravellingPoint; the reverse branch mixin would not apply")
         return
     section = body[1].split("\n  public ", 1)[0]
     gets = [i for i, line in enumerate(section.splitlines()) if "getConnectionsFrom" in line]
     if len(gets) < 3:
-        rep.err(f"六参 travel 里 getConnectionsFrom 只有 {len(gets)} 处，ordinal=2 会打空")
+        rep.err(f"the six-argument travel has only {len(gets)} getConnectionsFrom calls, ordinal=2 would miss")
         return
     lines = section.splitlines()
     third = gets[2]
     if not any("canTravelTo" in lines[k] for k in range(third, min(third + 8, len(lines)))):
-        rep.err("第 3 处 getConnectionsFrom 之后没跟 canTravelTo，逆向分支注入点不对")
+        rep.err("the third getConnectionsFrom is not followed by canTravelTo; the reverse branch injection point is wrong")
     else:
-        rep.note("逆向分支注入点核对通过")
+        rep.note("reverse branch injection point verified")
 
 
 def check_compile(rep: Report):
@@ -444,27 +462,29 @@ def check_compile(rep: Report):
            "--extra-cp", r"~/jars/flywheel.jar"]
     r = subprocess.run(cmd, capture_output=True)
     out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
-    # 只看"错误 0 条"会漏掉真正的失败（输出编码不对时这行照样会打印），
-    # 所以退出码、错误条数和 class 数量三者一起判。
+    # Trusting a "0 errors" line alone hides real failures (that line still prints when the output
+    # encoding is wrong), so judge the exit code, the class count and the error count together.
     import re as _re
-    m = _re.search(r"生成 (\d+) 个 class", out)
+    m = _re.search(r"(\d+) classes produced", out)
     classes = int(m.group(1)) if m else 0
     if r.returncode != 0 or classes == 0:
-        rep.err("离线编译失败：\n" + "\n".join(out.strip().splitlines()[-12:]))
+        rep.err("offline compile failed:\n" + "\n".join(out.strip().splitlines()[-12:]))
     else:
-        rep.note("Java 编译通过（%d 个 class）" % classes)
+        rep.note("Java compile passed (%d classes)" % classes)
 
 
 def check_uv_stretch(rep: Report):
-    """面 UV 的跨度不该远大于这个面的实际尺寸。
+    """A face's UV span should not be far larger than the actual size of that face.
 
-    模型里把每个小面都写满 0..16 时，1 px 高的薄片会把整张贴图压成一条，
-    游戏里看一眼就是"横条纹/一片灰"。这条检查专门抓这种回归。
+    When every small face is written as a full 0..16 in the model, a 1 px thin sliver squeezes the
+    whole texture into a line, and in game it reads as "horizontal stripes / a grey slab". This
+    check exists to catch that regression.
 
-    灯面以前是豁免的，理由是"故意把灯圈放大到小面板上"——这是错的：
-    2x0.9 的灯窗铺满整幅 16x16，圆形灯罩被压成一条竖着的色带，
-    边缘还会采到图集里相邻的贴图（屏幕上偏紫红）。现在灯面也和别的面一样
-    按自身长宽取图中心，所以不再豁免。
+    Lamp faces used to be exempt, on the theory that "the ring is deliberately enlarged onto a small
+    panel" -- which was wrong: a 2x0.9 lamp window spread over the full 16x16 squashed the round lens
+    into a vertical colour band and even sampled neighbouring sprites at the edges (purple-red on
+    screen). Lamp faces now take the centre of the texture sized to their own face like everything
+    else, so the exemption is gone.
     """
     for p in sorted(MODELS.rglob("*.json")):
         try:
@@ -473,8 +493,9 @@ def check_uv_stretch(rep: Report):
             continue
         if "elements" not in d:
             continue
-        # 轨道基底几何是逐元素照抄 Create 的 z_ortho/x_ortho（uv、拉伸比例都是 Create 的
-        # 原始数据），拉伸是刻意的，不参与本模组的 1:1 检查。
+        # The track base geometry is Create's z_ortho/x_ortho copied element by element (uv and
+        # stretch ratios are Create's own data); that stretch is intentional and stays out of this
+        # mod's 1:1 check.
         if "copied verbatim from Create" in str(d.get("credit", "")):
             continue
         for i, e in enumerate(d.get("elements", [])):
@@ -482,16 +503,18 @@ def check_uv_stretch(rep: Report):
             for name, fc in e.get("faces", {}).items():
                 uv = fc.get("uv")
                 tex = fc.get("texture", "")
-                # 贴图键要先展开：Create 的轨道几何写的是 "#1"/"#2"，
-                # 实际指向 create:block/standard_track(_mip)，同样按图集拉伸采样。
+                # Expand the texture key first: Create's track geometry writes "#1"/"#2", which
+                # actually point at create:block/standard_track(_mip) and likewise stretch across the
+                # atlas.
                 resolved = d.get("textures", {}).get(tex.lstrip("#"), tex)
-                # Create 的 standard_track 是一张 32x32 分区图集，枕木/钢轨各取一小块
-                # 拉满整个面（Create 自己的模型也这么做）。这种拉伸是有意的，
-                # 不按比例算；本模组自己的贴图仍然严格按 1 像素对 1 像素检查。
+                # Create's standard_track is a 32x32 region atlas where the sleeper and rail each take
+                # a small patch stretched over the whole face (Create's own models do the same). That
+                # stretch is deliberate and not ratio-checked; this mod's own textures are still held
+                # to strictly 1 pixel per pixel.
                 if tex == "#track" or "standard_track" in tex or "standard_track" in str(resolved):
                     continue
                 if uv is None:
-                    rep.err(f"{p.name} elem#{i} {name}: 面没有 UV")
+                    rep.err(f"{p.name} elem#{i} {name}: face has no UV")
                     continue
                 if name in ("north", "south"):
                     du, dv = abs(t[0] - f[0]), abs(t[1] - f[1])
@@ -500,27 +523,28 @@ def check_uv_stretch(rep: Report):
                 else:
                     du, dv = abs(t[0] - f[0]), abs(t[2] - f[2])
                 su, sv = abs(uv[2] - uv[0]), abs(uv[3] - uv[1])
-                # 32px 贴图上 1:1 是 uv 跨度为面尺寸的一半；帽件只有 3 px 见方，
-                # 按 1:1 采样只能看到半个拉丝周期，所以帽面故意压到 5~6 特素/像素。
+                # On a 32 px texture 1:1 means a uv span of half the face size; the cap parts are
+                # only 3 px across, and at 1:1 they would show just half a brushing period, so the cap
+                # face is deliberately pushed to 5..6 texels per pixel.
                 limit = 3.2 if tex in ("#cap", "#cap_top") else 1.6
                 if (du > 0.01 and su / du > limit) or (dv > 0.01 and sv / dv > limit):
                     rep.err(f"{p.name} elem#{i} {name}: UV {su:.1f}x{sv:.1f} "
-                            f"贴在 {du:.1f}x{dv:.1f} 的面上，纹理被压缩")
+                            f"over a {du:.1f}x{dv:.1f} face, texture is squeezed")
 
 
 def main() -> int:
     compile_too = "--compile" in sys.argv
 
     sections = [
-        ("注册方块 ↔ blockstate", check_registry),
-        ("blockstate → model", check_blockstates),
-        ("model → parent → 面贴图", check_models),
-        ("模型面 UV 比例", check_uv_stretch),
-        ("轨道方块属性名", check_track_props),
-        ("语言文件键对齐", check_lang),
-        ("代码引用语言键", check_command_lang),
-        ("混入配置与注入点", check_mixins),
-        ("站房结构完整性", check_structures),
+        ("registered blocks <-> blockstate", check_registry),
+        ("blockstate -> model", check_blockstates),
+        ("model -> parent -> face texture", check_models),
+        ("model face UV ratio", check_uv_stretch),
+        ("track block property names", check_track_props),
+        ("language file key alignment", check_lang),
+        ("language keys referenced from code", check_command_lang),
+        ("mixin config and injection points", check_mixins),
+        ("station structure integrity", check_structures),
     ]
 
     total = 0
@@ -533,14 +557,14 @@ def main() -> int:
     if compile_too:
         rep = Report()
         check_compile(rep)
-        rep.show("Java 编译")
+        rep.show("Java compile")
         total += len(rep.errors)
 
     print()
     if total:
-        print(f"自检未通过：{total} 个问题，先修完再打包。")
+        print(f"self check failed: {total} problem(s), fix them before packaging.")
         return 1
-    print("自检通过，可以打包。")
+    print("self check passed, ready to package.")
     return 0
 
 

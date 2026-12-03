@@ -1,23 +1,29 @@
-"""生成带减速顶的列车轨道模型（底轨 + 减速顶静止件），以及顶帽的独立模型。
+"""Generate the retarder track models (base track plus the static retarder parts) and the
+stand-alone cap model.
 
-三条已经踩过的坑，改之前先看：
+Three traps already paid for; read these before changing anything:
 
-1. **底轨不要自己搭。** 基底的 elements 逐元素照抄 Create 的 `block/track/z_ortho`
-   / `x_ortho`：同样的 from/to、同样的 uv、同样的面旋转，外观就必然一致。
-   Create 的模型本来就只有 1 格高、2.75 格长，靠相邻方块重叠画出连续的轨枕——
-   重叠部分是同一张贴图、同一套 uv，等于同色同深度，所以看不出接缝。
+1. **Do not build the base track yourself.** The base elements are copied element by
+   element from Create's `block/track/z_ortho` / `x_ortho`: same from/to, same uv, same
+   face rotation, so the appearance is bound to match. Create's model is only one block
+   tall and 2.75 blocks long; the continuous sleepers come from neighbouring blocks
+   overlapping -- the overlap uses the same texture and the same uv, i.e. the same colour at
+   the same depth, which is why no seam shows.
 
-2. **减速顶必须落在钢轨上。** Create 的钢轨是画在道床贴图上的两条带子，
-   位于 z = 2~6 和 10~14（中心 4 和 12），道床顶面 y = 2.14。
-   以前把顶摆在 5.2 / 10.8（那是自建底轨时代的枕木空档），结果两个顶都骑在
-   钢轨内侧边上，看着像悬在道心里。现在按钢轨中线放，左右各一台。
+2. **The retarders must sit on the rails.** Create's rails are two strips painted on the
+   ballast texture at z = 2..6 and 10..14 (centres at 4 and 12), with the ballast top at
+   y = 2.14. They used to be placed at 5.2 / 10.8 (the sleeper gap from the days of the
+   self-built base), which left both pots straddling the inner edge of the rails and
+   looking like they floated in the middle of the trackbed. They now follow the rail
+   centre lines, one per side.
 
-3. **顶帽不进方块模型。** 顶帽要随车轮平滑上下，靠 blockstate 换模型只能"啪"地
-   跳一格。所以模型里只留底座/柱身/侧耳，顶帽单独出一个
-   `retarder_pot_cap.json`，由客户端渲染器按插值高度画出来。
+3. **The cap does not belong in the block model.** The cap has to follow the wheel smoothly
+   up and down, and swapping models through blockstate can only snap it one step at a time.
+   So the block model keeps only the clamp / column / ears, and the cap ships as its own
+   `retarder_pot_cap.json`, drawn by the client renderer at an interpolated height.
 
-用法：
-    python tools/gen_track_models.py [--create <create.jar 或解包目录>]
+Usage:
+    python tools/gen_track_models.py [--create <create.jar or unpacked directory>]
 """
 from __future__ import annotations
 
@@ -32,24 +38,25 @@ OUT_DIR = os.path.join(ASSETS, "models", "block")
 
 DEFAULT_CREATE = r"~\.minecraft\versions\1.21.1-NeoForge_21.1.266 mod test\mods\[机械动力] create-1.21.1-6.0.10.jar"
 
-# 绕方块中心的 Y 轴旋转（Create 的两个直轨模型都以此为原点，单位 1/16 格）
+# Y-axis rotation about the block centre (both of Create's straight models are built around
+# it; units are 1/16 block)
 ORIGIN = [8, 0, 8]
 
-# ---- 减速顶在轨道上的安装参数（单位 1/16 格）--------------------------------
-POT_X = 11.5                # 沿线路方向：必须落在两根轨枕之间的空档
-                            # Create 的轨枕在 x=7.45 与 23.45（每格一根），
-                            # 枕身占 5.9~9.0，空档是 9.0~16，取 11.5 居中
-POT_RAILS = (4.0, 12.0)     # 两根钢轨中线：Create 的钢轨带是 z 2~6 与 10~14
-BED_TOP = 2.14              # 道床顶面（Create 模型 up 面高度）
-POT_W = 1.45                # 柱身侧的世界半径基准（帽/耳按它缩放）
-CLAMP_W = 2.30              # 轨卡半宽：4.6 宽，两侧扣住 4 宽的轨带
-COLUMN_W = POT_W * 0.62     # 柱身半宽
-CAP_W = POT_W * 0.80        # 帽檐半宽
-TOP_W = POT_W * 0.70        # 帽面半宽
-COLUMN_TOP = 6.0            # 柱身顶 = 顶帽行程起点
-CAP_RING = 0.55             # 帽檐厚度
-CAP_H = 0.75                # 帽面厚度：顶帽总高 1.3，顶面 7.3（比枕木高 0.11 格）
-EAR_TOP = BED_TOP + 1.9     # 侧耳（轨卡）上下沿
+# ---- Mounting parameters for the retarders on the track (units: 1/16 block) -------------
+POT_X = 11.5                # Along the line: must land in the gap between two sleepers.
+                            # Create's sleepers sit at x=7.45 and 23.45 (one per block),
+                            # each 5.9..9.0 wide, so the gap is 9.0..16 and 11.5 centres it.
+POT_RAILS = (4.0, 12.0)     # The two rail centre lines: Create's rail strips are z 2..6 and 10..14
+BED_TOP = 2.14              # Ballast top (the height of Create's up face)
+POT_W = 1.45                # Reference world radius of the column (cap and ears scale from it)
+CLAMP_W = 2.30              # Half width of the rail clamp: 4.6 across, gripping the 4-wide strip
+COLUMN_W = POT_W * 0.62     # Half width of the column
+CAP_W = POT_W * 0.80        # Half width of the cap rim
+TOP_W = POT_W * 0.70        # Half width of the cap face
+COLUMN_TOP = 6.0            # Top of the column = start of the cap travel
+CAP_RING = 0.55             # Rim thickness
+CAP_H = 0.75                # Face thickness: cap is 1.3 tall total, top at 7.3 (0.11 above the sleepers)
+EAR_TOP = BED_TOP + 1.9     # Upper edge of the ears (rail clamps)
 
 POT_TEX = {
     "particle": "create_railway_engineering:block/retarder_iron",
@@ -64,13 +71,15 @@ K_TOP = 2.8
 
 
 def _win(size, k, u0=2.0, v0=2.0):
-    """从 (u0,v0) 起、跨度为 size*k 的 uv 窗口，保证落在贴图内部。"""
+    """A uv window starting at (u0,v0) with span size*k, guaranteed to stay inside the
+    texture."""
     span = min(size * k, 15.5 - u0)
     return [u0, v0, round(u0 + span, 4), round(v0 + span, 4)]
 
 
 def tbox(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None):
-    """减速顶用的立方体元素。默认按面尺寸折半取 uv（32px 贴图 1 特素对 1 模型像素）。"""
+    """A cube element for the retarder. uv defaults to half the face size (on a 32 px
+    texture that maps 1 texel to 1 model pixel)."""
     dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
 
     def auto(w, h):
@@ -91,28 +100,32 @@ def tbox(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None):
 
 
 def pot_body(cx, cz):
-    """一台减速顶的静止部分：轨卡底座 + 柱身 + 侧耳。顶帽另出模型。"""
+    """The static part of one retarder: rail clamp, column and ears. The cap is a separate
+    model."""
     w = POT_W
     cw = COLUMN_W
     clamp = CLAMP_W
     return [
-        # 轨卡：两侧扣住轨底，比轨带更宽——减速顶是抱在钢轨上的，不是站在轨面上
+        # Rail clamp: grips the rail foot on both sides and is wider than the rail strip --
+        # the retarder clamps onto the rail, it does not stand on the running surface
         tbox(cx - clamp, BED_TOP - 0.2, cz - clamp, cx + clamp, BED_TOP + 0.55, cz + clamp,
              "rust", [1.0, 12.0, 7.0, 14.0]),
-        # 轨卡上座：收窄到柱身根部
+        # Clamp shoulder: narrows down to the root of the column
         tbox(cx - w * 1.05, BED_TOP + 0.55, cz - w * 1.05, cx + w * 1.05, BED_TOP + 1.0,
              cz + w * 1.05, "rust"),
-        # 柱身（滑动油缸外壳）。uv 故意放大：按 1:1 采样时 1.8×5 的面只有 2×5 特素，
-        # 正好落在贴图左上角的接缝上，远看就是一根纯黑的柱子。
+        # Column (the sliding cylinder housing). The uv is deliberately enlarged: sampled
+        # 1:1 a 1.8x5 face only spans 2x5 texels, which lands exactly on the seam in the
+        # top-left corner of the texture and reads as a solid black post from a distance.
         tbox(cx - cw, BED_TOP + 1.0, cz - cw, cx + cw, COLUMN_TOP, cz + cw, "iron",
              [1.5, 1.5, 5.5, 11.5]),
-        # 侧耳：朝股道外侧伸出的小卡箍，两台对称
+        # Ears: small brackets reaching outwards, one per side, mirrored
         tbox(cx, BED_TOP + 1.1, cz - w * 0.55, cx + w * 0.62, EAR_TOP, cz + w * 0.55, "rust"),
     ]
 
 
 def pot_cap(cx, cz):
-    """一台减速顶的顶帽：帽檐 + 帽面。渲染器整体平移它做压下动画。"""
+    """The cap of one retarder: rim plus face. The renderer translates the whole thing for
+    the press animation."""
     return [
         tbox(cx - CAP_W, COLUMN_TOP, cz - CAP_W, cx + CAP_W, COLUMN_TOP + CAP_RING, cz + CAP_W,
              "cap", [2.0, 6.0, 2.0 + CAP_W * 2 * K_CAP, 6.55], _win(CAP_W * 2, K_CAP)),
@@ -123,7 +136,7 @@ def pot_cap(cx, cz):
 
 
 def load_create_model(name: str, source: str) -> dict:
-    """从 jar 或解包目录读出 Create 的轨道模型。"""
+    """Read one of Create's track models out of the jar or an unpacked directory."""
     rel = f"assets/create/models/block/track/{name}.json"
     if os.path.isdir(source):
         with open(os.path.join(source, rel), encoding="utf-8") as fp:
@@ -134,7 +147,7 @@ def load_create_model(name: str, source: str) -> dict:
 
 
 def rotate(element: dict, angle: float) -> dict:
-    """给元素加上（或改写为）绕 O 点的 Y 轴旋转。"""
+    """Add (or overwrite) a Y-axis rotation about ORIGIN on this element."""
     element = json.loads(json.dumps(element))
     if angle != 0:
         element["rotation"] = {"angle": angle, "axis": "y", "origin": list(ORIGIN)}
@@ -142,7 +155,8 @@ def rotate(element: dict, angle: float) -> dict:
 
 
 def compose(base: dict, angle: float) -> dict:
-    """底轨 + 一对减速顶静止件。顶帽交给渲染器，不写进模型。"""
+    """Base track plus one pair of static retarder bodies. The caps go to the renderer and
+    stay out of the model."""
     textures = dict(base.get("textures", {}))
     textures.update({k: v for k, v in POT_TEX.items() if k != "particle"})
     textures.setdefault("particle", "create:block/standard_track")
@@ -162,12 +176,13 @@ def compose(base: dict, angle: float) -> dict:
 
 
 def cap_model() -> dict:
-    """顶帽模型：两台顶的帽子都在方块坐标系里，渲染器只负责整块平移 / 旋转。"""
+    """The cap model: both caps live in block coordinates, the renderer only translates or
+    rotates the whole thing."""
     elements = []
     for cz in POT_RAILS:
         elements += pot_cap(POT_X, cz)
     return {
-        "credit": "Generated by tools/gen_track_models.py — 减速顶顶帽（动画部件）",
+        "credit": "Generated by tools/gen_track_models.py — retarder cap (animated part)",
         "ambientocclusion": False,
         "render_type": "minecraft:cutout",
         "textures": dict(POT_TEX),
@@ -178,15 +193,15 @@ def cap_model() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--create", default=os.environ.get("CREATE_JAR", DEFAULT_CREATE),
-                        help="Create 的 jar，或解包后的 assets 根目录")
+                        help="Create's jar, or the unpacked assets root")
     args = parser.parse_args()
 
     z_ortho = load_create_model("z_ortho", args.create)
     x_ortho = load_create_model("x_ortho", args.create)
 
-    # shape -> (基底, 旋转角)
-    # pd 的 Create diag.obj 走向是 x=-z、nd 的 diag_2.obj 是 x=+z；
-    # JOML 绕 +Y 的正角把 +X 转到 (cos, -sin)，所以 pd 取 -45°、nd 取 +45°。
+    # shape -> (base, rotation angle)
+    # Create's diag.obj runs along x=-z and diag_2.obj along x=+z; a positive JOML rotation
+    # about +Y takes +X to (cos, -sin), so pd needs -45 and nd +45.
     shapes = {
         "zo": (z_ortho, 0),
         "xo": (x_ortho, 90),
@@ -196,19 +211,20 @@ def main() -> None:
 
     for name, (base, angle) in shapes.items():
         model = compose(base, angle)
-        # 未压下 / 压下用同一份模型：顶帽的上下由渲染器插值，方块状态只当同步信号
+        # Pressed and unpressed share one model: the cap height is interpolated by the
+        # renderer, the block state is only a synchronisation signal
         for suffix in ("", "_pressed"):
             path = os.path.join(OUT_DIR, f"retarder_track_{name}{suffix}.json")
             with open(path, "w", encoding="utf-8") as fp:
                 json.dump(model, fp, ensure_ascii=False, indent=2)
                 fp.write("\n")
-            print(f"已写入 {os.path.relpath(path, ROOT)}  元素 {len(model['elements'])} 个，旋转 {angle}°")
+            print(f"wrote {os.path.relpath(path, ROOT)}  elements {len(model['elements'])}, rotation {angle} deg")
 
     path = os.path.join(OUT_DIR, "retarder_pot_cap.json")
     with open(path, "w", encoding="utf-8") as fp:
         json.dump(cap_model(), fp, ensure_ascii=False, indent=2)
         fp.write("\n")
-    print(f"已写入 {os.path.relpath(path, ROOT)}  （顶帽，仅供渲染器使用）")
+    print(f"wrote {os.path.relpath(path, ROOT)}  (cap, renderer only)")
 
 
 if __name__ == "__main__":

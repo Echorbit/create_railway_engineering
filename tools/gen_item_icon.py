@@ -1,13 +1,15 @@
-"""生成「带减速顶的列车轨道」的物品栏图标（16×16 贴图）。
+"""Generate the inventory icon for the retarder track (a 16x16 texture).
 
-为什么不用方块模型当图标：Create 的轨道物品是 `item/generated` + 一张 16×16 手绘贴图
-（`assets/create/textures/item/track.png`），不是 3D 模型。3D 模型进 GUI 后是整块
-2.75 格长的轨道压进格子，透视还带一堆斜线，看上去又小又糊。
+Why not use the block model as the icon: Create's track items are `item/generated` plus a
+hand-drawn 16x16 texture (`assets/create/textures/item/track.png`), not a 3D model. A 3D
+model in the GUI squeezes a 2.75 block long run of track into one slot, complete with
+perspective and diagonal lines, and ends up tiny and muddy.
 
-所以这里单独建一份"图标专用"的一格轨道几何——只求在 16×16 里读得清：
-三根枕木、两根钢轨、两台减速顶，按原版 GUI 的等轴视角渲染，再降采样到 16×16。
+So this builds a dedicated one-block "icon only" geometry: just enough to read at 16x16 --
+three sleepers, two rails and two retarders, rendered at vanilla's isometric GUI angle and
+downsampled to 16x16.
 
-用法：
+Usage:
     python tools/gen_item_icon.py [--size 16]
 """
 from __future__ import annotations
@@ -34,7 +36,7 @@ TEX = {
     "cap_top": "create_railway_engineering:block/retarder_cap_top",
 }
 
-# standard_track.png 的分区（uv = 像素 ÷ 2）
+# Regions of standard_track.png (uv = pixel / 2)
 UV_TIE_TOP = [0.0, 8.5, 4.0, 9.5]
 UV_TIE_SIDE = [0.0, 6.0, 4.0, 7.0]
 UV_RAIL_TOP = [0.0, 12.0, 12.0, 12.5]
@@ -54,7 +56,8 @@ def box(x0, y0, z0, x1, y1, z1, tex, side=None, top=None):
 
 
 def pot(cx, cz):
-    """图标里的减速顶：矮一点、粗一点，16 像素下才看得出是台设备。"""
+    """The retarder used in the icon: shorter and fatter, so it still reads as a machine
+    at 16 pixels."""
     w = 1.55
     base = 3.0
     col = base + 1.2
@@ -71,13 +74,15 @@ def pot(cx, cz):
 
 
 def icon_model() -> dict:
-    """一格轨道：沿 x 走，三根枕木，两根钢轨（z 2~6 / 10~14），两台减速顶。"""
+    """One block of track running along x: three sleepers, two rails (z 2..6 / 10..14) and
+    two retarders."""
     els = []
     for z0, z1 in ((1.0, 4.0), (6.5, 9.5), (12.0, 15.0)):
         els.append(box(0.0, 0.0, z0, 16.0, 1.2, z1, "track", UV_TIE_SIDE, UV_TIE_TOP))
     for x0, x1 in ((3.6, 4.9), (11.1, 12.4)):
         els.append(box(x0, 1.2, 0.0, x1, 3.0, 16.0, "track", UV_RAIL_SIDE, UV_RAIL_TOP))
-    # 图标里轨道沿 z 走，钢轨中心在 x=4.25 / 11.75，减速顶就抱在这两根轨上
+    # In the icon the track runs along z, the rail centres sit at x=4.25 / 11.75, and the
+    # retarders clamp onto those two rails.
     for cx in (4.25, 11.75):
         els += pot(cx, 8.0)
     return {"textures": TEX, "elements": els}
@@ -103,13 +108,14 @@ def resolve() -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", type=int, default=16, help="最终贴图边长，Create 的轨道图标也是 16")
+    ap.add_argument("--size", type=int, default=16,
+                    help="edge length of the final texture; Create's track icon is 16 too")
     args = ap.parse_args()
 
     gi.use_vanilla_shading(True)
     model = icon_model()
     faces = gi.build_faces(model, resolve(), 16.0)
-    # 先在 8 倍尺寸上渲染再降采样，边缘比直接 16px 渲染干净
+    # Render at 8x and downsample: cleaner edges than rendering straight at 16 px
     big = gi.render(faces, size=args.size * 8, pad=1.0)
     small = big.resize((args.size, args.size), Image.LANCZOS)
 

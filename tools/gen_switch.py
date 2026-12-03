@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成转辙机组的模型与 blockstate（0.2.6 起转辙机是多方块设备）。
+"""Generate the models and blockstates for the switch machine set (a multi-block device since
+0.2.6).
 
-只负责 `switch_machine` / `switch_rod` / `switch_detector` 三个方块，
-不碰其它资源，所以可以单独重跑。
+It only owns the three blocks `switch_machine` / `switch_rod` / `switch_detector` and touches no
+other resource, so it can be rerun on its own.
 
-尺寸依据（1 格 = 1.7 m）：
-- 主机：ZD6 型转辙机 1.4 x 0.7 x 0.8 m，压到 16 x 5.8 x 10 px；
-- 动作杆：两根尖轨之间的连接杆，横向动程约 150 mm ≈ 1.5 px；
-- 密贴检查器：杆件末端的小铁盒，顶面一颗三色表示灯。
+Sizing basis (1 block = 1.7 m):
+- machine: a ZD6 switch machine is 1.4 x 0.7 x 0.8 m, squeezed into 16 x 5.8 x 10 px;
+- rod: the connecting rod between the two switch blades, throw about 150 mm ~ 1.5 px;
+- detector: the small box at the rod's end, with a three-aspect lamp on top.
 """
 import json, os
 
@@ -31,7 +32,8 @@ def cube(frm, to, tex, faces="nsewud", uv=None, shade=True, lens=False):
         "up": (x0, z0, x1, z1),
         "down": (x0, 16 - z1, x1, 16 - z0),
     }
-    # 灯面：按自己的长宽取贴图正中一块。写死 0..16 会把圆形灯罩压成横条。
+    # Lamp faces: take a patch from the middle of the texture sized to the face itself. A
+    # hard-coded 0..16 squashes the round lens into a horizontal bar.
     lw = {"north": x1 - x0, "south": x1 - x0, "east": z1 - z0, "west": z1 - z0,
           "up": x1 - x0, "down": x1 - x0}
     lh = {"north": y1 - y0, "south": y1 - y0, "east": y1 - y0, "west": y1 - y0,
@@ -52,7 +54,8 @@ def cube(frm, to, tex, faces="nsewud", uv=None, shade=True, lens=False):
 
 
 def model(texmap, elements):
-    # 轨道件都很薄，开着 AO 会把枕木之间的缝隙压成黑块，整组看起来像一块平板。
+    # Track parts are thin, and ambient occlusion crushes the gaps between sleepers into black
+    # patches, making the whole thing read as one flat plate.
     return {"parent": "block/block", "ambientocclusion": False,
             "render_type": "minecraft:cutout",
             "textures": texmap, "elements": elements}
@@ -70,16 +73,17 @@ TEX = {
 }
 
 
-# ------------------------------------------------------------------ 主机
+# ------------------------------------------------------------------ machine body
 def machine_body(thrown, lamp):
-    """thrown=True 时左右两个连杆头互换高度，表示动作杆已经扳到另一侧。"""
+    """With thrown=True the two rod heads swap heights, showing the rod has moved to the other
+    side."""
     hi, lo = (3.4, 2.2) if thrown else (2.2, 3.4)
     els = [
-        cube((1, 0, 3), (15, 1.2, 13), "#rust", "nsewu"),                 # 底座
-        cube((2, 1.2, 4), (14, 4.7, 12), "#paint", "nsewu"),              # 机箱
-        cube((1.6, 4.7, 3.6), (14.4, 5.8, 12.4), "#paint", "nsewu"),      # 顶盖
-        cube((14, hi, 7), (16, hi + 1.0, 9), "#iron", "nsew"),            # 东侧连杆头
-        cube((0, lo, 7), (2, lo + 1.0, 9), "#iron", "nsew"),              # 西侧连杆头
+        cube((1, 0, 3), (15, 1.2, 13), "#rust", "nsewu"),                 # base
+        cube((2, 1.2, 4), (14, 4.7, 12), "#paint", "nsewu"),              # housing
+        cube((1.6, 4.7, 3.6), (14.4, 5.8, 12.4), "#paint", "nsewu"),      # lid
+        cube((14, hi, 7), (16, hi + 1.0, 9), "#iron", "nsew"),            # east rod head
+        cube((0, lo, 7), (2, lo + 1.0, 9), "#iron", "nsew"),              # west rod head
     ]
     if lamp:
         els.append(cube((2.6, 5.8, 4.6), (4.8, 6.5, 6.8), "#lamp", "nsewu",
@@ -94,22 +98,23 @@ def machine(thrown, lamp=None):
     return model(tex, machine_body(thrown, lamp is not None))
 
 
-# ------------------------------------------------------------------ 动作杆
+# ------------------------------------------------------------------ throw rod
 def rod(offset):
-    """两根支座 + 一根横移 offset 像素的动作杆；杆沿 Z 铺满，接得住前后两节。"""
+    """Two supports plus a rod shifted by offset pixels; the rod spans all of Z so it lines up
+    with the neighbouring blocks."""
     x0 = 6.5 + offset
     x1 = 9.5 + offset
     els = [
-        cube((4, 0, 2), (12, 1.0, 4), "#iron", "nsewu"),                  # 支座
+        cube((4, 0, 2), (12, 1.0, 4), "#iron", "nsewu"),                  # support
         cube((4, 0, 12), (12, 1.0, 14), "#iron", "nsewu"),
-        cube((x0, 1.0, 0), (x1, 2.5, 16), "#rust", "nsew"),               # 动作杆
-        cube((x0 - 1.0, 1.0, 0), (x1 + 1.0, 2.9, 1.6), "#iron", "nsew"),  # 前端连接板
+        cube((x0, 1.0, 0), (x1, 2.5, 16), "#rust", "nsew"),               # throw rod
+        cube((x0 - 1.0, 1.0, 0), (x1 + 1.0, 2.9, 1.6), "#iron", "nsew"),  # front connector plate
         cube((x0 - 1.0, 1.0, 14.4), (x1 + 1.0, 2.9, 16), "#iron", "nsew"),
     ]
     return model(TEX, els)
 
 
-# ------------------------------------------------------------------ 密贴检查器
+# ------------------------------------------------------------------ close-lock detector
 def detector(lamp):
     tex = dict(TEX)
     tex["lamp"] = "create_railway_engineering:block/lamp_" + lamp
@@ -118,43 +123,45 @@ def detector(lamp):
         cube((3.4, 4.2, 3.4), (12.6, 5.0, 12.6), "#iron", "nsewu"),
         cube((6.4, 5.0, 6.4), (9.6, 5.7, 9.6), "#lamp", "nsewu",
              lens=True, shade=False),
-        cube((12.8, 1.4, 5.2), (13.2, 3.6, 11.2), "#iron", "nsew"),       # 侧面检查窗
+        cube((12.8, 1.4, 5.2), (13.2, 3.6, 11.2), "#iron", "nsew"),       # side inspection window
         cube((3, 0, 3), (4, 0.8, 4), "#iron", "nsew"),
         cube((12, 0, 12), (13, 0.8, 13), "#iron", "nsew"),
     ]
     return model(tex, els)
 
 
-# ------------------------------------------------------------------ 道岔（三格一套）
+# ------------------------------------------------------------------ turnout (three blocks per set)
 #
-# 尺寸直接照抄 Create 的直轨模型 create:block/track/z_ortho（我用 javap 反查过
-# TrackModel.getQuads，除了上坡/斜向的顶点微调之外没有任何缩放，模型就是 1:1 渲染）。
-# 它的真实坐标是：
+# Dimensions copied straight from Create's straight track model create:block/track/z_ortho (I
+# checked TrackModel.getQuads with javap: apart from the ascending/diagonal vertex tweaks there is
+# no scaling at all, the model renders 1:1). Its real coordinates are:
 #
-#   床板 x -13.95..29.95（2.75 格宽，两侧各探出 0.87 格到邻格）
-#   两条钢轨轨底 -9.55..-5.35 与 21.35..25.55，轨距中心相距 30.9 px ≈ 1.93 格
-#   轨底 y=1.09375，轨面 y=5.54375；枕木面 y=2.14375
+#   bed plate x -13.95..29.95 (2.75 blocks wide, overhanging 0.87 into each neighbour)
+#   the two rail feet -9.55..-5.35 and 21.35..25.55, centres 30.9 px apart ~ 1.93 blocks
+#   rail foot y=1.09375, running surface y=5.54375; sleeper top y=2.14375
 #
-# 0.5.2 及以前我是按“一格宽、轨距 8 px”画的，比 Create 窄了近四倍，
-# 所以道岔铺在正线上时和两边的列车轨道完全接不上（2026-12-02 截图）。
-BED_X0 = -13.95         # 床板左端
-BED_X1 = 29.95          # 床板右端
-RAIL_L = (-9.55, -5.35)     # 左基本轨（轨底外沿）
-RAIL_R = (21.35, 25.55)     # 右基本轨
-RAIL_FOOT = 1.09375     # 轨底
-RAIL_TOP = 5.54375      # 轨面
-TIE_TOP = 2.14375       # 枕木面（钢轨轨腰以下埋在枕木里）
-TIE_BOTTOM = -1.0       # 沉到方块底以下，嵌进下方方块，看不见
-TIE_Z = (2.0, 10.0)     # 每格两根，与 Create 的 z 位置一致，接缝处间距连续
-TIP_GAP = 0.2           # 尖轨与基本轨的离缝
-TIP_W = 1.2             # 尖轨宽
+# Up to 0.5.2 this was drawn at "one block wide, gauge 8 px", nearly four times narrower than
+# Create, so a turnout laid on the main line did not line up with the track on either side (the
+# 2026-12-02 screenshot).
+BED_X0 = -13.95         # left end of the bed plate
+BED_X1 = 29.95          # right end of the bed plate
+RAIL_L = (-9.55, -5.35)     # left stock rail (foot outer edge)
+RAIL_R = (21.35, 25.55)     # right stock rail
+RAIL_FOOT = 1.09375     # rail foot
+RAIL_TOP = 5.54375      # running surface
+TIE_TOP = 2.14375       # sleeper top (the rail web sits buried in it)
+TIE_BOTTOM = -1.0       # sunk below the block floor, embedded in the block underneath, invisible
+TIE_Z = (2.0, 10.0)     # two per block, matching Create's z positions so the seam spacing continues
+TIP_GAP = 0.2           # gap between switch blade and stock rail
+TIP_W = 1.2             # blade width
 
 
 def local_uv(face, frm, to):
-    """按元素自身尺寸取 UV。
+    """Take uv from the element's own size.
 
-    不能用世界坐标投影：床板横跨 -13.95..29.95，投影出来是负的 UV，
-    会采到图集里相邻的贴图（屏幕上就是一片错位色块）。
+    World-coordinate projection cannot be used here: the bed plate spans -13.95..29.95, which
+    projects to negative uv and samples a neighbouring sprite in the atlas (a misplaced colour
+    patch on screen).
     """
     x0, y0, z0 = frm
     x1, y1, z1 = to
@@ -167,7 +174,8 @@ def local_uv(face, frm, to):
 
 
 def bar(frm, to, tex, top_tex=None):
-    """一根方料，六面按自身尺寸取纹理；顶面可单独换图（钢轨顶面是亮银）。"""
+    """One square member, textured from its own face sizes; the top can take its own image (the
+    rail head is bright silver)."""
     faces = {}
     for name in ("north", "south", "east", "west", "up", "down"):
         faces[name] = {"uv": local_uv(name, frm, to),
@@ -176,10 +184,11 @@ def bar(frm, to, tex, top_tex=None):
 
 
 def wide_bar(frm, to, tex, chunk=15.0):
-    """横向很长的料（枕木、连接杆）切成若干段。
+    """Long lateral members (sleepers, connecting rods) get split into segments.
 
-    单张贴图只有 16 px 宽，一段超过 16 px 就得把同一块图重复铺，
-    切段之后每段各取一次，看着还是连续的木纹/铁料。
+    A single texture is only 16 px wide, so anything longer than 16 px has to repeat the same
+    image; splitting into segments gives each one its own sample and the wood grain or steel still
+    looks continuous.
     """
     x0, y0, z0 = frm
     x1, y1, z1 = to
@@ -191,10 +200,11 @@ def wide_bar(frm, to, tex, chunk=15.0):
 
 
 def base_track():
-    """床板 + 两条基本轨。三格都用它打底，接缝处对得上。
+    """Bed plate plus the two stock rails. All three blocks share it so the seams line up.
 
-    床板是平的整块板（枕木画在贴图上），钢轨下半截埋在里面；
-    以前用独立枕木，两块枕木之间的缝会露出轨腰，看着像悬空的铁皮。
+    The bed is one flat plate (the sleepers are painted into the texture) with the lower half of
+    the rails buried in it; with separate sleeper boxes the gap between two sleepers exposed the
+    rail web and looked like floating sheet metal.
     """
     els = []
     seg = (BED_X1 - BED_X0) / 3.0
@@ -203,8 +213,9 @@ def base_track():
         els.append(bar((x, TIE_BOTTOM, 0.0), (x + seg, TIE_TOP, 16.0),
                        "#tie", top_tex="#bed"))
     for x0, x1 in (RAIL_L, RAIL_R):
-        # 工字型截面：轨底宽、轨腰收窄、轨头再放宽。照 Create 的三段尺寸，
-        # 一整块方料贴上去不像钢轨，像拦在轨道上的水泥条。
+        # I-section: wide foot, narrowed web, wider head again. Following Create's three-part
+        # dimensions; one solid block of material does not look like a rail, it looks like a
+        # concrete kerb lying on the track.
         els.append(bar((x0, RAIL_FOOT, 0.0), (x1, RAIL_FOOT + 0.05, 16.0), "#rail_top"))
         els.append(bar((x0 + 0.55, RAIL_FOOT + 0.05, 0.0),
                        (x1 - 0.55, RAIL_TOP - 0.05, 16.0), "#rail"))
@@ -214,23 +225,27 @@ def base_track():
 
 
 def turnout_part(part, kind):
-    """part: tip / heel / frog；kind: normal / moving / reverse。
+    """part: tip / heel / frog; kind: normal / moving / reverse.
 
-    两根尖轨由连接杆刚性连成一体，扳动时整体横移一个动程（按 2 px 画，
-    凑近能看出两根铁条一起挪了位置）：定位时贴左基本轨，反位时贴右基本轨。
+    The two switch blades are rigidly tied together by the connecting rods, so throwing the
+    points shifts the pair laterally by one throw (drawn as 2 px, close up you can see both steel
+    bars move together): normal lies against the left stock rail, reverse against the right.
     """
     dx = {"normal": 0.0, "moving": 1.0, "reverse": 2.0}[kind]
-    # 底轨由 Create 的 z_ortho / x_ortho 提供（见 gen_turnout），这里只画尖轨与辙叉。
+    # The base track comes from Create's z_ortho / x_ortho (see gen_turnout); this only draws the
+    # blades and the frog.
     els = []
 
-    # 尖轨：紧贴基本轨内侧，不是飘在轨道中间
+    # Blades: tight against the inside of the stock rails, not floating in the middle of the track
     lx = RAIL_L[1] + TIP_GAP
     rx = RAIL_R[0] - TIP_GAP - TIP_W
 
     if part == "frog":
-        # 辙叉：两条斜轨在格内交叉成 X，用阶梯近似（一格 16 px 摆不下 30 px 的直线斜轨）
-        # 台阶要细：一阶 1.33 px 长、2.4 px 宽，相邻两阶重叠 1 px，
-        # 拼出来才是斜的一整条，而不是一堵块墙（第一版 9 阶太粗，像码了一排砖）
+        # Frog: the two diagonals cross into an X inside the block, approximated with steps (a
+        # 16 px block cannot hold a 30 px straight diagonal)
+        # The steps have to be fine: each 1.33 px long and 2.4 px wide, overlapping the next by
+        # 1 px, so together they read as one diagonal line rather than a wall of bricks (the first
+        # version used 9 steps, far too coarse, and looked like a row of blocks)
         steps = 12
         seg = 16.0 / steps
         dx = (RAIL_R[0] - RAIL_L[1]) / steps
@@ -245,7 +260,7 @@ def turnout_part(part, kind):
                            (xb + 3.6, RAIL_TOP - 0.02, z1), "#rail"))
         return els
 
-    # 尖端格只画前 8 px，跟端格画满一格
+    # The tip block draws only the first 8 px, the heel block the whole block
     tip_len = 8.0 if part == "tip" else 16.0
     els.append(bar((lx + dx, RAIL_FOOT + 0.5, 0.0),
                    (lx + TIP_W + dx, RAIL_TOP - 0.04, tip_len), "#rail", top_tex="#rail_top"))
@@ -253,17 +268,18 @@ def turnout_part(part, kind):
                    (rx + TIP_W + dx, RAIL_TOP - 0.04, tip_len), "#rail", top_tex="#rail_top"))
 
     if part == "tip":
-        # 尖端再收细一段，看得出“尖”
+        # Narrow the tip down again so it visibly comes to a point
         els.append(bar((lx + 0.35 + dx, RAIL_FOOT + 0.5, 0.0),
                        (lx + TIP_W - 0.35 + dx, RAIL_TOP - 0.04, 6.0), "#rail", top_tex="#rail_top"))
         els.append(bar((rx + 0.35 + dx, RAIL_FOOT + 0.5, 0.0),
                        (rx + TIP_W - 0.35 + dx, RAIL_TOP - 0.04, 6.0), "#rail", top_tex="#rail_top"))
     else:
-        # 连接杆：三根横跨轨距，架在枕木面上、轨腰高度，扳动时整体跟着尖轨横移
+        # Connecting rods: three spanning the gauge, sitting on the sleeper top at web height, and
+        # moving together with the blades when thrown
         for z in (2.4, 7.6, 12.8):
             els.extend(wide_bar((lx - 1.0 + dx, 2.4, z),
                                 (rx + TIP_W + 1.0 + dx, 3.4, z + 0.8), "#rust"))
-        # 跟端间隔铁
+        # Heel block spacers
         els.extend(wide_bar((lx - 0.4 + dx, RAIL_FOOT + 0.4, 14.2),
                             (rx + TIP_W + 0.4 + dx, RAIL_TOP - 0.04, 16.0), "#iron"))
     return els
@@ -276,9 +292,10 @@ SHAPES = ("none", "zo", "xo", "pd", "nd", "an", "as", "ae", "aw",
 
 
 def gen_turnout():
-    # 底轨直接用 Create 的直轨模型：标准 32×32 贴图、真实枕木与工字轨，不再自绘。
-    # 尖轨/辙叉作为第二个 child 叠在上面（neoforge:composite），
-    # 于是道岔的外观与普通轨道完全一致，只有岔尖部分是本模组的。
+    # The base track is Create's straight track model directly: standard 32x32 texture, real
+    # sleepers and I-section rails, no more hand-drawn ones. The blades and frog go on top as a
+    # second child (neoforge:composite), so a turnout looks exactly like ordinary track and only
+    # the point ends belong to this mod.
     tex = dict(TEX)
 
     for part in ("tip", "heel", "frog"):
@@ -286,8 +303,9 @@ def gen_turnout():
             dump("models/block/switch_part_%s_%s.json" % (part, kind),
                  model(tex, turnout_part(part, kind)))
 
-    # 每个 shape 用对应的 Create 直轨模型（沿 z / 沿 x），不靠 y 旋转：
-    # x_ortho 的轨底高度和 z_ortho 差 0.0625，旋转会错位，Create 自己也是两套模型。
+    # Each shape uses the matching Create straight model (along z or along x) instead of a y
+    # rotation: x_ortho's rail foot is 0.0625 lower than z_ortho's, so rotating misaligns it, and
+    # Create itself ships two separate models.
     for part in ("tip", "heel", "frog"):
         for kind in ("normal", "moving", "reverse"):
             for axis, base in (("zo", "z_ortho"), ("xo", "x_ortho")):
@@ -300,9 +318,10 @@ def gen_turnout():
                     },
                 })
 
-    # 380 个变体 × 3 个方块：shape × turn × waterlogged × phase 全枚举。
-    # 关键：Create 的 TrackBlock 里那个布尔属性字段名是 HAS_BE，序列化名却是 "turn"，
-    # blockstate 键里必须写 turn，写 has_be 会整批解析失败（紫黑 missingno）。
+    # 380 variants x 3 blocks: every combination of shape x turn x waterlogged x phase.
+    # Crucial: the boolean property field in Create's TrackBlock is named HAS_BE but serialises as
+    # "turn", so the blockstate key must say turn; writing has_be fails the whole batch to parse
+    # (purple-black missingno).
     for part in ("tip", "heel", "frog"):
         variants = {}
         for shape in SHAPES:
@@ -320,18 +339,22 @@ def gen_turnout():
 
 
 def retarder_pair(pressed):
-    """一对外侧减速顶，尺寸按《中国铁路减速顶与调速技术》(2012) 取值。
+    """One pair of outside-mounted retarders, sized from "China Railway Retarders and Speed Control
+    Technology" (2012).
 
-    Create 直轨换算基准：轨距 1.93 格 ≈ 1435 mm，故 1 px(1/16 格) ≈ 46 mm。
-    书中的关键要求（第八章）：
-      · 帽头边缘与轨头侧面的间隙：外侧安装 1~4 mm  → 0.03~0.09 px，视觉上就是贴住
-      · 安装高度 = 帽头最高点到轨面中心的距离，通过调整垫增减
-      · 壳体底部与道砟间隙 > 15 mm
-      · 双头螺栓穿过轨腰安装孔固定，壳体带翅状挡块防脱线
-    尺寸（左轨轨头 x -9.55~-5.35、轨面 y 5.54375、枕木面 2.14375）：
-      帽头 φ120 mm = 2.60 px，高出轨面 58 mm = 1.25 px
-      缸体 φ100 mm = 2.16 px
-      帽头内缘 -9.60（离轨头 0.05 px ≈ 2.3 mm）
+    Create's straight track gives the conversion: gauge 1.93 blocks ~ 1435 mm, so 1 px (1/16 block)
+    ~ 46 mm. The book's key requirements (chapter 8):
+      · clearance between cap edge and rail head side: 1..4 mm for outside mounting -> 0.03..0.09 px
+        (visually touching)
+      · mounting height = distance from the cap's highest point to the running surface centre,
+        adjusted with shims
+      · clearance between housing bottom and ballast > 15 mm
+      · fixed by a through-bolt through the web hole, housing has wing-shaped stops against
+        derailment
+    Dimensions (left rail head x -9.55..-5.35, running surface y 5.54375, sleeper top 2.14375):
+      cap dia 120 mm = 2.60 px, 58 mm above the running surface = 1.25 px
+      cylinder dia 100 mm = 2.16 px
+      cap inner edge -9.60 (0.05 px ~ 2.3 mm clear of the rail head)
     """
     dy = -1.0 if pressed else 0.0
     els = []
@@ -339,29 +362,31 @@ def retarder_pair(pressed):
         def mx(a, b):
             return (16 - b, 16 - a) if mirror else (a, b)
 
-        # 埋入道砟的下部（含调整垫），离道砟留缝
+        # Lower part buried in the ballast (shims included), with clearance to the ballast
         x0, x1 = mx(-12.50, -9.90)
         els.append(bar((x0, 1.20, 6.75), (x1, 2.20, 9.25), "#pot_rust"))
-        # 壳体：开口抱住油缸的铸件
+        # Housing: the casting whose opening grips the cylinder
         x0, x1 = mx(-12.60, -9.65)
         els.append(bar((x0, 2.20, 6.55), (x1, 4.60, 9.45), "#pot_iron"))
-        # 壳体顶部法兰
+        # Top flange of the housing
         x0, x1 = mx(-12.35, -9.85)
         els.append(bar((x0, 4.60, 6.65), (x1, 4.90, 9.35), "#pot_rust"))
-        # 侧面压力阀凸台（对应图 3-11 侧向突出的阀体）
+        # Pressure valve boss on the side (matching fig. 3-11, the sideways valve body)
         x0, x1 = mx(-12.95, -12.45)
         els.append(bar((x0, 3.30, 7.50), (x1, 3.90, 8.50), "#pot_rust"))
-        # 安装臂：伸到轨腰，用双头螺栓固定（轨腰在轨头下方，不碰轨头）
+        # Mounting arm: reaches the web and is bolted through it (the web sits below the head, so
+        # nothing touches the head)
         x0, x1 = mx(-9.85, -8.40)
         els.append(bar((x0, 3.30, 7.40), (x1, 3.70, 8.60), "#pot_rust"))
         x0, x1 = mx(-8.95, -8.45)
         els.append(bar((x0, 3.70, 7.55), (x1, 3.95, 8.45), "#pot_iron"))
-        # 滑动油缸：从壳体中伸出的细缸，压下时缩回
+        # Sliding cylinder: the thin cylinder emerging from the housing, retracting when pressed
         x0, x1 = mx(-11.98, -9.82)
         els.append(bar((x0, 4.90, 6.95), (x1, 6.29 + dy, 9.05), "#pot_iron"))
-        # 蘑菇形帽头：两层收口，边缘贴住轨头侧面。
-        # 顶帽是磨光的车削件，正对车轮踏面这一面要用亮银，不能跟着壳体用铸铁色；
-        # 顶面单独一张"镜面"贴图，侧面是车削纹，两层上表面都换，压下去才有金属反光。
+        # Mushroom cap: two layers narrowing to the edge that meets the rail head side.
+        # The cap is a polished turned part, so the face the wheel tread meets must be bright
+        # silver rather than the housing's cast iron; the top gets its own "mirror" texture and the
+        # side the turning marks, both layers retextured on top so it glints when pressed down.
         x0, x1 = mx(-12.20, -9.60)
         els.append(bar((x0, 6.29 + dy, 6.75), (x1, 6.53 + dy, 9.25), "#cap", "#cap_top"))
         x0, x1 = mx(-12.10, -9.70)
@@ -369,9 +394,10 @@ def retarder_pair(pressed):
     return els
 
 
-# Create 6 每种 TrackShape 用的模型与 y 旋转，从 assets/create/blockstates/track.json 抄下来。
-# 减速顶轨道铺曲线时由 TrackPaver 直接套这些方块的 shape 值，所以这里必须一一对上，
-# 对不上就是紫黑方块或者轨道看着接上了、图里其实是断的。
+# The model and y rotation Create 6 uses for each TrackShape, copied from
+# assets/create/blockstates/track.json. When a curve is laid, TrackPaver applies these shape values
+# directly to the block, so they have to match one for one; a mismatch means a purple-black block
+# or track that looks connected but is actually broken in the model.
 SHAPE_MODELS = {
     "pd": ("create:block/track/diag", None),
     "nd": ("create:block/track/diag_2", None),
@@ -393,22 +419,24 @@ SHAPE_MODELS = {
 
 
 def gen_retarder_track():
-    """带一对减速顶的直轨：底轨复用 Create 模型，只叠一对减速顶。"""
+    """Straight track with one pair of retarders: the base is Create's model with only the pair
+    added."""
     tex = {
         "particle": "create_railway_engineering:block/retarder_iron",
         "pot_iron": "create_railway_engineering:block/retarder_iron",
         "pot_rust": "create_railway_engineering:block/retarder_rust",
-        # 顶帽：侧面车削纹，顶面磨光镜面（车轮踏面对着的那一面）
+        # Cap: turning marks on the side, mirror polish on top (the face the wheel tread meets)
         "cap": "create_railway_engineering:block/retarder_cap",
         "cap_top": "create_railway_engineering:block/retarder_cap_top",
     }
     for pressed, name in ((False, "retarder_pot_pair"), (True, "retarder_pot_pair_pressed")):
         dump("models/block/%s.json" % name, model(tex, retarder_pair(pressed)))
 
-    # shape 属性由 Create 的 TrackShape 决定，共 19 个值，blockstate 必须列全，
-    # 否则资源加载时刷一堆 missing model。
-    # 只有 zo / xo（直股）叠一对减速顶；曲线、坡道、交叉、传送门段铺得出模型但没有顶
-    # —— 真实编组场的制动位也只在直股上。
+    # The shape property comes from Create's TrackShape and has 19 values; the blockstate must list
+    # all of them or resource loading spews a pile of missing models.
+    # Only zo / xo (the straight runs) carry a pair of retarders; curves, slopes, crossings and
+    # teleport sections get a model but no retarders -- real marshalling yards only brake on
+    # straight track too.
     variants = {}
     for shape in SHAPES:
         for water in ("false", "true"):
@@ -424,13 +452,14 @@ def gen_retarder_track():
                         entry = {"model": base_model}
                         if y is not None:
                             entry["y"] = y
-                    # mounted 只影响"能不能用扳手拆顶"，与模型无关，两个取值共用一个模型
+                    # mounted only affects "can the retarder be removed with a wrench" and has
+                    # nothing to do with the model, so both values share one model
                     for mounted in ("false", "true"):
                         variants["shape=%s,waterlogged=%s,turn=%s,pressed=%s,mounted=%s" % (
                             shape, water, turn, pressed, mounted)] = entry
     dump("blockstates/retarder_track.json", {"variants": variants})
 
-    # composite 外壳：底轨 z_ortho / x_ortho + 一对减速顶
+    # Composite shell: base z_ortho / x_ortho plus one pair of retarders
     for axis in ("zo", "xo"):
         for pressed in (False, True):
             suffix = "_pressed" if pressed else ""
@@ -444,7 +473,7 @@ def gen_retarder_track():
             })
 
 
-# ------------------------------------------------------------------ 输出
+# ------------------------------------------------------------------ output
 def dump(rel, obj):
     p = os.path.join(ASSETS, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -468,7 +497,7 @@ PHASES = ("normal", "to_reverse", "reverse", "to_normal", "fault")
 
 
 def gen():
-    # 主机：正常 = 绿表示，反位 = 红表示，转换中 = 黄表示，故障 = 灭灯
+    # Machine: normal = green aspect, reverse = red, moving = yellow, fault = dark
     dump("models/block/switch_machine.json", machine(False))
     dump("models/block/switch_machine_normal.json", machine(False, "green"))
     dump("models/block/switch_machine_reverse.json", machine(True, "red"))
@@ -482,7 +511,7 @@ def gen():
         ("phase=fault", "create_railway_engineering:block/switch_machine_fault"),
     ]))
 
-    # 动作杆：横向 0 / 1.5 / 0.75 px
+    # Throw rod: lateral 0 / 1.5 / 0.75 px
     dump("models/block/switch_rod_normal.json", rod(0.0))
     dump("models/block/switch_rod_reverse.json", rod(1.5))
     dump("models/block/switch_rod_moving.json", rod(0.75))
@@ -494,7 +523,8 @@ def gen():
         ("phase=fault", "create_railway_engineering:block/switch_rod_normal"),
     ]))
 
-    # 检查器：绿 = 定位表示，红 = 反位表示，黄 = 转换中，灭 = 无表示（挤岔）
+    # Detector: green = normal indication, red = reverse, yellow = moving, dark = no indication
+    # (trailing through the points)
     dump("models/block/switch_detector_normal.json", detector("green"))
     dump("models/block/switch_detector_reverse.json", detector("red"))
     dump("models/block/switch_detector_moving.json", detector("yellow"))
@@ -507,7 +537,7 @@ def gen():
         ("phase=fault", "create_railway_engineering:block/switch_detector_fault"),
     ]))
 
-    # 道岔：三格一套（尖端 / 跟端 / 辙叉），每格三种尖轨位置
+    # Turnout: three blocks per set (tip / heel / frog), three blade positions each
     gen_turnout()
     gen_retarder_track()
 

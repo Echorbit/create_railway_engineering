@@ -1,19 +1,21 @@
-"""生成轨道与减速顶的方块模型。
+"""Generate the block models for the track and the retarders.
 
-轨道贴图沿用 Create 的 assets/create/textures/block/standard_track.png（32×32），
-减速顶用本模组自己的 32×32 贴图。
+The track reuses Create's assets/create/textures/block/standard_track.png (32x32); the
+retarders use this mod's own 32x32 textures.
 
-**uv 恒为 0..16 覆盖整张贴图**：NeoForge 21.1 的 BlockModel.Deserializer 只认
-parent / ambientocclusion / display / textures / elements / gui_light / overrides，
-没有 texture_size（已按字节码核对）。写了 texture_size 也不生效，uv 一旦按
-"像素坐标"写到 16 以上就会溢出到图集里别的贴图。所以下面的 uv 一律是
-"贴图像素 / 贴图宽度 * 16"，32px 贴图就是像素值除以 2。
+**uv is always 0..16 across the whole texture**: NeoForge 21.1's BlockModel.Deserializer only
+accepts parent / ambientocclusion / display / textures / elements / gui_light / overrides and
+has no texture_size (verified against the bytecode). Writing texture_size does nothing, and
+the moment uv is written in "pixel coordinates" above 16 it bleeds into other sprites in the
+atlas. So every uv below is "texture pixel / texture width * 16", i.e. pixel / 2 on a 32 px
+texture.
 
-几何按单格重建：一格里三根枕木、两根钢轨、两台减速顶。直轨（zo/xo）与 45° 斜轨
-（diag/diag_2）都是本模组自带的 JSON，不再引用 Create 的 OBJ 轨道模型，因此不会
-被资源包替换、也不会和相邻方块叠画。
+The geometry is rebuilt per block: three sleepers, two rails and two retarders. The straight
+runs (zo/xo) and the 45 degree diagonals (diag/diag_2) are this mod's own JSON and no longer
+reference Create's OBJ track models, so a resource pack cannot replace them and they never
+double-draw against a neighbouring block.
 
-用法：python tools/gen_models.py
+Usage: python tools/gen_models.py
 """
 import json
 import math
@@ -22,22 +24,23 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCK = os.path.join(ROOT, "src", "main", "resources", "assets", "create_railway_engineering", "models", "block")
 
-# standard_track.png 的分区，已换算成 uv（原像素 ÷ 2）：枕木 / 钢轨顶面 / 钢轨侧面
-UV_TIE_TOP = [0.0, 8.5, 4.0, 9.5]      # 像素 [0,17,8,19]
-UV_TIE_SIDE = [0.0, 6.0, 4.0, 7.0]     # 像素 [0,12,8,14]
-UV_RAIL_TOP = [0.0, 12.0, 12.0, 12.5]  # 像素 [0,24,24,25]
-UV_RAIL_SIDE = [0.0, 12.5, 12.0, 13.0] # 像素 [0,25,24,26]
+# Regions of standard_track.png, already converted to uv (raw pixel / 2): sleeper / rail top / rail side
+UV_TIE_TOP = [0.0, 8.5, 4.0, 9.5]      # pixels [0,17,8,19]
+UV_TIE_SIDE = [0.0, 6.0, 4.0, 7.0]     # pixels [0,12,8,14]
+UV_RAIL_TOP = [0.0, 12.0, 12.0, 12.5]  # pixels [0,24,24,25]
+UV_RAIL_SIDE = [0.0, 12.5, 12.0, 13.0] # pixels [0,25,24,26]
 
-# 帽件贴图四周有一圈压暗的收边（生成脚本故意画的），采样窗口一律从 (2,2) 起，
-# 避开那一像素，否则小面上会出现只有一侧的暗边。窗口跨度按面尺寸乘系数：
-# K_CAP = 车削纹（周期 8 特素）落在 3~4 px 的面上刚好两道；
-# K_TOP = 拉丝（周期 6 特素）落在 2~3 px 的面上刚好三道。
+# The cap textures carry a darkened rim one pixel wide on every edge (drawn on purpose by the
+# texture generator), so sampling always starts at (2,2) to stay clear of it -- otherwise small
+# faces end up with a dark edge on one side only. The window span is the face size times a
+# factor: K_CAP = turning marks (period 8 texels) give two bands across a 3..4 px face;
+# K_TOP = brushed lines (period 6 texels) give three bands across a 2..3 px face.
 K_CAP = 2.0
 K_TOP = 2.8
 
 
 def _win(size, k, u0=2.0, v0=2.0):
-    """从 (u0,v0) 起、跨度为 size*k 的 uv 窗口，窗口始终落在贴图内部。"""
+    """A uv window starting at (u0,v0) with span size*k, always inside the texture."""
     span = size * k
     if u0 + span > 15.5:
         span = 15.5 - u0
@@ -56,12 +59,12 @@ POT_TEX = {
     "cap_top": "create_railway_engineering:block/retarder_cap_top",
 }
 
-# 减速顶贴图实际 32×32（uv 换算见文件头：像素 ÷ 2）
+# The retarder textures are actually 32x32 (uv conversion in the header: pixel / 2)
 POT_TEX_SIZE = 32
 
 
 def box(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None, uv_bottom=None):
-    """轨道用的立方体元素，uv 由 standard_track 的分区给定。"""
+    """A cube element for the track; uv comes from standard_track's regions."""
     uv_side = uv_side or [0, 0, 16, 16]
     uv_top = uv_top or uv_side
     uv_bottom = uv_bottom or uv_top
@@ -74,10 +77,11 @@ def box(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None, uv_bottom=None):
 
 
 def tbox(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None):
-    """减速顶用的立方体元素。
+    """A cube element for the retarders.
 
-    默认按面的实际尺寸折半取 uv（32px 贴图上正好 1 特素对 1 模型像素）；
-    帽件的贴图四周有收边，传入 uv_side / uv_top 把窗口挪到贴图内部。
+    uv defaults to half the actual face size (on a 32 px texture that is exactly 1 texel per
+    model pixel); the cap textures carry a rim, so pass uv_side / uv_top to move the window
+    inside the texture.
     """
     dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
 
@@ -96,7 +100,7 @@ def tbox(x0, y0, z0, x1, y1, z1, tex, uv_side=None, uv_top=None):
 
 
 def track_base(along="z", ties=None, rail_span=None):
-    """一格直轨：枕木 + 两根钢轨。along 决定轨道沿哪个轴。"""
+    """One block of straight track: sleepers plus two rails. along picks the axis."""
     els = []
     tie_z = ties or ((1.2, 3.6), (6.8, 9.2), (12.4, 14.8))
     for z0, z1 in tie_z:
@@ -118,51 +122,54 @@ def track_base(along="z", ties=None, rail_span=None):
 
 
 def pot(cx, cz, top=9.6, scale=1.0, w=2.0):
-    """一台减速顶：底座 + 柱身 + 帽檐 + 帽面 + 侧耳。
+    """One retarder: base, column, cap rim, cap face and ears.
 
-    top 控制顶帽高度；w 是底座半宽。轨道版必须用 1.45：枕木空档只有 3.2 宽，
-    底座再宽就会压在枕木上，两个顶面同高又同区，游戏里直接 z-fighting 出斜纹。
+    top sets the cap height; w is half the base width. The track version has to use 1.45:
+    the sleeper gap is only 3.2 wide, a wider base would sit on the sleepers, and two cap
+    faces at the same height over the same area z-fight into diagonal stripes in game.
     """
     s = scale
     w = w * s
     cap_w = 2 * w * 0.86
     top_w = 2 * w * 0.78
     return [
-        tbox(cx - w, 0.0, cz - w, cx + w, 1.2 * s, cz + w, "#rust"),                                      # 底座
-        tbox(cx - w * 0.66, 1.2 * s, cz - w * 0.66, cx + w * 0.66, top - 0.9, cz + w * 0.66, "#iron"),    # 柱身
-        tbox(cx - w * 0.86, top - 0.9, cz - w * 0.86, cx + w * 0.86, top - 0.35, cz + w * 0.86, "#cap",   # 帽檐
+        tbox(cx - w, 0.0, cz - w, cx + w, 1.2 * s, cz + w, "#rust"),                                      # base
+        tbox(cx - w * 0.66, 1.2 * s, cz - w * 0.66, cx + w * 0.66, top - 0.9, cz + w * 0.66, "#iron"),    # column
+        tbox(cx - w * 0.86, top - 0.9, cz - w * 0.86, cx + w * 0.86, top - 0.35, cz + w * 0.86, "#cap",   # rim
              [2.0, 6.0, 2.0 + cap_w * K_CAP, 6.55], _win(cap_w, K_CAP)),
-        tbox(cx - w * 0.78, top - 0.35, cz - w * 0.78, cx + w * 0.78, top, cz + w * 0.78, "#cap_top",     # 帽面
+        tbox(cx - w * 0.78, top - 0.35, cz - w * 0.78, cx + w * 0.78, top, cz + w * 0.78, "#cap_top",     # face
              [2.0, 4.0, 2.0 + top_w * K_TOP, 4.35], _win(top_w, K_TOP)),
-        tbox(cx + w * 0.64, 2.2, cz - 0.55, cx + w * 1.0, 3.2, cz + 0.55, "#rust"),                       # 侧耳
+        tbox(cx + w * 0.64, 2.2, cz - 0.55, cx + w * 1.0, 3.2, cz + 0.55, "#rust"),                       # ear
     ]
 
 
 def pot_pair(along="z", pressed=False):
-    """轨道版：一格里沿线路两台减速顶。"""
+    """Track version: two retarders per block along the line."""
     top = 3.8 if pressed else 4.8
     els = []
-    # 枕木在 1.2~3.6 / 6.8~9.2 / 12.4~14.8，空档中心就是 5.2 和 10.8
+    # The sleepers are at 1.2..3.6 / 6.8..9.2 / 12.4..14.8, so the gap centres are 5.2 and 10.8
     for p in (5.2, 10.8):
         els += pot(8.0, p, top=top, w=1.45) if along == "z" else pot(p, 8.0, top=top, w=1.45)
     return els
 
 
 def single_pot(pressed=False):
-    """单台减速顶方块：一台放大的减速顶，居中。"""
+    """Single retarder block: one enlarged retarder, centred."""
     top = 9.4 if pressed else 10.4
     return pot(8.0, 8.0, top=top, scale=1.25)
 
 
 def rotate_y(els, angle):
-    """把整组元素绕方块中心竖轴转 angle 度（45° 斜轨用）。"""
+    """Rotate a whole element group by angle degrees about the block's vertical axis (used by
+    the 45 degree diagonals)."""
     for e in els:
         e["rotation"] = {"origin": [8, 8, 8], "axis": "y", "angle": angle, "rescale": False}
     return els
 
 
 def diag_model(pressed=False):
-    """45° 斜轨：直轨连同减速顶一起转 45°，铺满整条对角线（16√2 ≈ 22.6）。"""
+    """45 degree diagonal: the straight run turns 45 degrees with its retarders and covers the
+    whole diagonal (16*sqrt(2) ~ 22.6)."""
     ties = [(-1.0 + i * 4.6, 1.4 + i * 4.6) for i in range(5)]
     els = track_base("z", ties=ties, rail_span=(-3.3, 19.3))["elements"]
     return els + pot_pair("z", pressed)
@@ -192,15 +199,15 @@ def main():
                 },
             })
 
-    # 45° 斜轨：自带几何 + 减速顶。
-    # Create 的 diag.obj 走向为 x=-z（pd），diag_2.obj 为 x=+z（nd）；
-    # JOML 绕 +Y 旋转 angle 会把 +Z 转到 (sin, cos)，所以 pd 取 -45°、nd 取 +45°。
+    # 45 degree diagonals: self-contained geometry plus retarders.
+    # Create's diag.obj runs along x=-z (pd) and diag_2.obj along x=+z (nd); a JOML rotation
+    # about +Y takes +Z to (sin, cos), so pd needs -45 and nd +45.
     for angle, suffix in ((-45, "diag"), (45, "diag_2")):
         for pressed in (False, True):
             write(f"retarder_track_{suffix}{'_pressed' if pressed else ''}.json", {
                 "credit": "Generated by tools/gen_models.py",
                 "render_type": "minecraft:cutout",
-                "textures": {**TEX_TRACK, **POT_TEX},   # 轨道和减速顶共用一张模型，两套贴图都要声明
+                "textures": {**TEX_TRACK, **POT_TEX},   # track and retarder share one model, so both texture sets must be declared
                 "elements": rotate_y(diag_model(pressed), angle),
             })
 

@@ -1,12 +1,15 @@
-"""把 neoforge:composite 模型（底轨 + 减速顶）离线渲染成 PNG，用于与游戏内效果比对。
+"""Render a neoforge:composite model (base track plus retarders) to a PNG offline, for
+comparing against the in-game result.
 
-用法:
-    python tools/render_model.py 输出.png [--tile N] [--view iso|side|top|end]
+Usage:
+    python tools/render_model.py out.png [--tile N] [--view iso|side|top|end]
 
-要点:
-  * 底轨 base 通过 parent 继承 create:block/track/z_ortho，不复制 elements —— 渲染时同样去读
-    Create jar 里的模型文件，保证"看到的就是游戏会画的"。
-  * uv 坐标系恒为 16 单位覆盖整张贴图（也就是游戏里的行为），不按 texture_size 换算。
+Notes:
+  * the base track inherits create:block/track/z_ortho through its parent rather than
+    copying elements -- this reads the model file out of the Create jar too, so what you
+    see is what the game draws;
+  * the uv space is always 16 units across the whole texture (which is how the game behaves),
+    it is never scaled by texture_size.
 """
 import argparse
 import json
@@ -28,7 +31,7 @@ _cache = {}
 
 
 def _read_create(path):
-    """从 Create jar 读取 assets/create/<path>，缺文件返回 None。"""
+    """Read assets/create/<path> from the Create jar, returning None when absent."""
     if not os.path.isdir(CREATE_CACHE):
         os.makedirs(CREATE_CACHE, exist_ok=True)
         with zipfile.ZipFile(CREATE_JAR) as z:
@@ -45,18 +48,18 @@ def _read_create(path):
 
 
 def resolve(ref):
-    """把 'create:block/track/z_ortho' 这类引用解析成本地文件路径。"""
+    """Resolve a reference such as 'create:block/track/z_ortho' to a local file path."""
     ns, path = ref.split(":", 1) if ":" in ref else ("minecraft", ref)
     if ns == "create":
         return _read_create(path)
     if ns == MOD:
         p = os.path.join(MOD_ASSETS, MOD, "models", path + ".json")
         return p if os.path.exists(p) else None
-    return None  # minecraft:block/block 之类，无 elements
+    return None  # minecraft:block/block and friends, no elements
 
 
 def load(ref, depth=0):
-    """加载模型并展开 parent / composite，返回 (elements, textures)。"""
+    """Load a model, expanding parent / composite, and return (elements, textures)."""
     if ref in _cache:
         return _cache[ref]
     path = resolve(ref)
@@ -86,7 +89,7 @@ def load(ref, depth=0):
 
 
 def tex_path(ref):
-    """贴图引用 -> 本地 png 路径。"""
+    """Texture reference -> local png path."""
     ns, path = ref.split(":", 1) if ":" in ref else ("minecraft", ref)
     if ns == "create":
         p = os.path.join(CREATE_CACHE, "assets", "create", "textures", path + ".png")
@@ -100,7 +103,8 @@ def tex_path(ref):
 
 
 def flatten(elements, ref):
-    """把 #xxx 贴图引用解析成文件路径，并返回可直接喂给 gen_icon 的模型。"""
+    """Resolve #xxx texture references to file paths and return a model that gen_icon can
+    consume directly."""
     _, textures = load(ref)
     out = {}
     for k, v in textures.items():
@@ -108,7 +112,7 @@ def flatten(elements, ref):
             out[k] = v
         else:
             out[k] = tex_path(v)
-    # 解析二级引用
+    # Resolve second-level references
     for k, v in list(out.items()):
         seen = 0
         while isinstance(out.get(k), str) and out[k].startswith("#") and seen < 8:
@@ -121,7 +125,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--model", default=f"{MOD}:block/retarder_track_zo")
-    ap.add_argument("--tile", type=int, default=1, help="沿轨道方向（z）平铺格数")
+    ap.add_argument("--tile", type=int, default=1, help="blocks to tile along the track (z)")
     ap.add_argument("--size", type=int, default=1100)
     ap.add_argument("--yaw", type=float, default=None)
     ap.add_argument("--pitch", type=float, default=None)
@@ -132,8 +136,9 @@ def main():
     texmap = {k: v for k, v in texmap.items() if isinstance(v, str)}
     model["textures"] = texmap
 
-    # z_ortho 的轨道沿 z 走（x 方向只是道床横向超宽 2.74 格），所以平铺必须沿 z。
-    # 之前沿 x 平铺会让相邻格的道床互相错叠，看起来像贴图崩了。
+    # z_ortho's track runs along z (x only overshoots sideways, the ballast is 2.74 blocks
+    # wide), so tiling has to go along z. Tiling along x used to stack neighbouring ballast
+    # slabs on top of each other and looked like broken textures.
     faces = []
     for i in range(args.tile):
         faces += gi.build_faces(model, texmap, 16.0, offset=(0.0, 0.0, i * 16.0))
@@ -156,7 +161,7 @@ if __name__ == "__main__":
     main()
 
 
-# ── 透视投影：让预览更接近游戏里的视线 ───────────────────────────────
+# -- Perspective projection: brings the preview closer to the in-game viewpoint ----------
 def make_perspective(size, cam, target, fov=42.0):
     import math
 
