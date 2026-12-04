@@ -1,12 +1,12 @@
-# 统一换行，避免 Windows 检出后整仓 diff
+# Normalise line endings so a Windows checkout does not rewrite the whole tree
 * text=auto eol=lf
 
-# Gradle wrapper：脚本按各自平台换行，jar 保持二进制
+# Gradle wrapper: scripts keep their platform line endings, the jar stays binary
 gradlew text eol=lf
 gradlew.bat text eol=crlf
 *.bat text eol=crlf
 
-# 二进制资源，禁止文本处理
+# Binary assets, never treat as text
 *.jar binary
 *.png binary
 *.ogg binary
