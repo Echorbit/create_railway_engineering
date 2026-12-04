@@ -10,7 +10,7 @@ authors = "Echorbit"
 displayURL = "https://github.com/Echorbit/create_railway_engineering"
 issueTrackerURL = "https://github.com/Echorbit/create_railway_engineering/issues"
 logoFile = "create_railway_engineering.logo.png"
-description = "Create: Railway Engineering — an experimental train track mod."
+description = "Create: Railway Engineering — an experimental railway equipment mod."
 
 [[dependencies.create_railway_engineering]]
 modId = "neoforge"

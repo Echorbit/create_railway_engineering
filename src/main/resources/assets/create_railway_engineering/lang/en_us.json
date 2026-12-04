@@ -28,5 +28,5 @@
   "create_railway_engineering.goggles.bogey.axle_load": "Axle load: %s t",
   "create_railway_engineering.goggles.car.mass": "This car: %s t (%s bogeys)",
   "create_railway_engineering.goggles.fleet.mass": "Whole train: %s t (%s cars)",
-  "fml.menu.mods.info.description.create_railway_engineering": "Create: Railway Engineering — an experimental train track mod."
+  "fml.menu.mods.info.description.create_railway_engineering": "Create: Railway Engineering — an experimental railway equipment mod."
 }

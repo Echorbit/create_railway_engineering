@@ -28,5 +28,5 @@
   "create_railway_engineering.goggles.bogey.axle_load": "单轴载重：%s t",
   "create_railway_engineering.goggles.car.mass": "本节：%s t（%s 台转向架）",
   "create_railway_engineering.goggles.fleet.mass": "全列：%s t（%s 节）",
-  "fml.menu.mods.info.description.create_railway_engineering": "机械动力：铁道工程——一个实验性的列车轨道模组。"
+  "fml.menu.mods.info.description.create_railway_engineering": "机械动力：铁道工程——一个实验性的铁路设备模组。"
 }
