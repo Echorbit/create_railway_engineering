@@ -15,8 +15,9 @@ import net.neoforged.neoforge.common.NeoForge;
  * Create: Railway Engineering — it does exactly two things: the <b>retarder</b> and the
  * <b>retarder track</b>.
  *
- * <p>A retarder is a continuous speed-control device with no external power: a wheel passing over the cap
- * compresses its travel and friction absorbs kinetic energy. Its action is speed-selective — it only holds a
+ * <p>A retarder is a continuous speed-control device with no external power: a wheel passing over it
+ * pushes the piston down, forcing hydraulic fluid through a valve, and the energy leaves the train
+ * there. Its action is speed-selective — it only holds a
  * wheel above the critical speed and releases as soon as the speed drops back, so it behaves as a speed
  * limiter rather than a brake.
  *

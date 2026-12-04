@@ -1,7 +1,7 @@
 {
   "itemGroup.create_railway_engineering": "Create: Railway Engineering",
   "block.create_railway_engineering.retarder_pot": "Retarder Pot",
-  "block.create_railway_engineering.retarder_pot.desc": "Continuous speed control: a cap set inside the rail web is pressed down by each wheel and absorbs energy through friction. No external power.",
+  "block.create_railway_engineering.retarder_pot.desc": "Continuous speed control: a cylinder set against the rail web is pushed down by each wheel and forces oil through its valves. No external power.",
   "block.create_railway_engineering.retarder_pot.hint": "Use on a level straight run (including level 45-degree diagonals; Create or Steam 'n' Rails) to swap that block for one with a pair of pots; curves, slopes and switches refuse it. Use elsewhere to place a ground unit. Brakes only above its critical speed; wrench right-click cycles it, and Engineer's Goggles show the step, critical speed and cap state.",
   "block.create_railway_engineering.retarder_track": "Retarder Track",
   "block.create_railway_engineering.retarder_track.desc": "Train track with a retarder pot inside each rail. Connections, signals, stations and interlocking treat it exactly like plain track.",

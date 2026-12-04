@@ -1,7 +1,7 @@
 {
   "itemGroup.create_railway_engineering": "机械动力：铁道工程",
   "block.create_railway_engineering.retarder_pot": "减速顶",
-  "block.create_railway_engineering.retarder_pot.desc": "连续调速设备。轨腰内侧的顶帽被车轮压下，靠摩擦吸收动能，不需要外部能源。",
+  "block.create_railway_engineering.retarder_pot.desc": "连续调速设备。轨腰处的油缸被车轮压下，油液经速度阀与压力阀节流吸收动能，不需要外部能源。",
   "block.create_railway_engineering.retarder_pot.hint": "对着平地上的直股轨道使用（含平地 45° 斜线；机械动力、汽鸣铁道均可），整格换成带一对减速顶的轨道；曲线、坡道、道岔装不上。对着别处使用则放一台地面减速顶。高于临界速度才出力；扳手右键切换档位，戴上工程师护目镜可查看档位、临界速度与顶帽状态。",
   "block.create_railway_engineering.retarder_track": "带减速顶的列车轨道",
   "block.create_railway_engineering.retarder_track.desc": "两根钢轨内侧各带一台减速顶的列车轨道。连接、信号、车站、联锁与普通轨道完全一致。",
