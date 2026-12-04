@@ -28,12 +28,14 @@ import math
 import os
 import zipfile
 
+import local_env
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets", "create_railway_engineering")
-DEFAULT_CREATE = r"~/.minecraft/versions/1.21.1-NeoForge_21.1.266/mods/[机械动力] create-1.21.1-6.0.10.jar"
+DEFAULT_CREATE = local_env.create_jar()
 
 COS30, SIN30 = math.cos(math.radians(30)), math.sin(math.radians(30))
 CY, SY = math.cos(math.radians(225)), math.sin(math.radians(225))

@@ -32,11 +32,13 @@ import json
 import os
 import zipfile
 
+import local_env
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets", "create_railway_engineering")
 OUT_DIR = os.path.join(ASSETS, "models", "block")
 
-DEFAULT_CREATE = r"~\.minecraft\versions\1.21.1-NeoForge_21.1.266 mod test\mods\[机械动力] create-1.21.1-6.0.10.jar"
+DEFAULT_CREATE = local_env.create_jar()
 
 # Y-axis rotation about the block centre (both of Create's straight models are built around
 # it; units are 1/16 block)

@@ -15,10 +15,13 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+
+import local_env
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "src/main/resources/assets/create_railway_engineering"
@@ -26,8 +29,20 @@ MODELS = ASSETS / "models/block"
 DATA = ROOT / "src/main/resources/data/infiniterailways/structure"
 JAVA = ROOT / "src/main/java"
 
-sys.path.insert(0, r"~/tools")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import nbtio as N  # noqa: E402
+
+
+def _javap() -> pathlib.Path | None:
+    """javap from the configured JDK, or None when no JDK is available."""
+    exe = local_env.javap()
+    return pathlib.Path(exe) if exe else None
+
+
+def _create_jar() -> pathlib.Path | None:
+    """Create's jar, or None when local_paths.json does not point at it."""
+    jar = local_env.create_jar()
+    return pathlib.Path(jar) if jar else None
 
 
 class Report:
@@ -307,9 +322,9 @@ def check_track_props(rep: Report):
     missingno cube. Neither the compiler nor a static check catches this -- only the in-game log
     does -- so it is reverse-checked from the jar.
     """
-    javap = pathlib.Path(r"~/jdk/jdk-21.0.13.1+2/bin/javap.exe")
-    jar = pathlib.Path(r"~/jars/create.jar")
-    if not javap.exists() or not jar.exists():
+    javap = _javap()
+    jar = _create_jar()
+    if javap is None or jar is None:
         rep.note("javap / create.jar not found, skipping the track property name check")
         return
     out = subprocess.run(
@@ -385,8 +400,8 @@ def check_mixins(rep: Report):
         rep.err("neoforge.mods.toml has no [[mixins]] config = \"create_railway_engineering.mixins.json\"")
 
     # 3. Every @Mixin(value = X.class) target class must really be in Create
-    create_jar = pathlib.Path(r"~/jars/create.jar")
-    if not create_jar.exists():
+    create_jar = _create_jar()
+    if create_jar is None:
         rep.note("create.jar not found, skipping the mixin target class check")
         return
 
@@ -418,8 +433,8 @@ def check_mixins(rep: Report):
     # 4. The fragile one: inside TravellingPoint.travel the third getConnectionsFrom must be
     #    followed by canTravelTo (that is where the reversed-argument branch hangs), so an offset
     #    would put the marker in the wrong place.
-    javap = pathlib.Path(r"~/jdk/jdk-21.0.13.1+2/bin/javap.exe")
-    if not javap.exists():
+    javap = _javap()
+    if javap is None:
         rep.note("javap not found, skipping the injection point check")
         return
 
@@ -454,12 +469,19 @@ def check_mixins(rep: Report):
 
 
 def check_compile(rep: Report):
+    java_home = local_env.java_home()
+    minecraft = local_env.minecraft_dir()
+    jars = local_env.jars_dir()
+    if not java_home or not minecraft or not jars:
+        rep.note("local_paths.json lacks java_home / minecraft_dir / jars_dir, skipping the offline compile")
+        return
     cmd = [sys.executable, str(ROOT / "tools/offline_typecheck.py"),
-           "--java-home", r"~/jdk/jdk-21.0.13.1+2",
-           "--minecraft", r"~/.minecraft",
-           "--extra-cp", r"~/jars/create.jar",
-           "--extra-cp", r"~/jars/ponder.jar",
-           "--extra-cp", r"~/jars/flywheel.jar"]
+           "--java-home", java_home,
+           "--minecraft", minecraft]
+    for name in ("create.jar", "ponder.jar", "flywheel.jar"):
+        path = os.path.join(jars, name)
+        if os.path.isfile(path):
+            cmd += ["--extra-cp", path]
     r = subprocess.run(cmd, capture_output=True)
     out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
     # Trusting a "0 errors" line alone hides real failures (that line still prints when the output

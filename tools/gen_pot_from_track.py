@@ -21,16 +21,15 @@ import os
 import sys
 import zipfile
 
+import local_env
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets",
                       "create_railway_engineering")
 MODELS = os.path.join(ASSETS, "models", "block")
 
-DEFAULT_JARS = [
-    r"~/.minecraft/versions/1.21.1-NeoForge_21.1.266/mods/[机械动力] create-1.21.1-6.0.10.jar",
-    r"~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test/mods/[机械动力] create-1.21.1-6.0.10.jar",
-]
+DEFAULT_JARS = [p for p in (local_env.create_jar(),) if p]
 
 # -- Retarder dimensions: all relative to the rail, no absolute coordinates anywhere -------
 CLAMP_OVER = 1.0      # How much wider than the rail foot the clamp is on each side
@@ -471,10 +470,7 @@ def find_jar(hint: str | None) -> str:
     for p in DEFAULT_JARS:
         if os.path.exists(p):
             return p
-    for p in glob.glob(r"~/.minecraft/**/create-1.21*.jar", recursive=True):
-        if "sources" not in os.path.basename(p):
-            return p
-    sys.exit("Cannot find Create's jar, pass --create-jar")
+    sys.exit(local_env.describe_missing("create_jar"))
 
 
 def main() -> None:

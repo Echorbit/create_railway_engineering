@@ -21,9 +21,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import gen_icon as gi  # noqa: E402
+import local_env  # noqa: E402
 
 MOD = "create_railway_engineering"
-CREATE_JAR = r"~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test/mods/[机械动力] create-1.21.1-6.0.10.jar"
+CREATE_JAR = local_env.create_jar()
 CREATE_CACHE = os.path.join(ROOT, "build", "probe", "createres")
 MOD_ASSETS = os.path.join(ROOT, "src", "main", "resources", "assets")
 
@@ -33,6 +34,8 @@ _cache = {}
 def _read_create(path):
     """Read assets/create/<path> from the Create jar, returning None when absent."""
     if not os.path.isdir(CREATE_CACHE):
+        if not CREATE_JAR:
+            raise SystemExit(local_env.describe_missing("create_jar"))
         os.makedirs(CREATE_CACHE, exist_ok=True)
         with zipfile.ZipFile(CREATE_JAR) as z:
             for n in z.namelist():

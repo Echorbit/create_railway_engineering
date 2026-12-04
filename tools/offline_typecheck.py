@@ -18,8 +18,10 @@ How it works, and its limits:
   needs `./gradlew build`.
 
 Usage:
-    python tools/offline_typecheck.py --java-home "~/jdk/jdk-21.0.13.1+2" \
+    python tools/offline_typecheck.py --java-home "~/jdk/jdk-21" \
         --minecraft "~/.minecraft"
+
+Both defaults come from tools/local_paths.json; the flags override it.
 """
 import argparse, glob, os, shutil, struct, subprocess, sys, zipfile
 

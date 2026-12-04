@@ -7,6 +7,9 @@ out/
 .workbuddy/
 *.jar.disabled
 
+# Machine-specific paths (JDK, Create's jar, test instance); see local_paths.example.json
+tools/local_paths.json
+
 # Icon drafts, kept out of the published repository
 docs/icon_prev_*.png
 docs/icon_*_backup.png

@@ -22,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import gen_icon as gi  # noqa: E402
+import local_env  # noqa: E402
 from PIL import Image  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -94,8 +95,9 @@ def resolve() -> dict:
     os.makedirs(PROBE, exist_ok=True)
     if not os.path.isfile(track):
         import zipfile
-        jar = os.environ.get("CREATE_JAR") or \
-            r"~\.minecraft\versions\1.21.1-NeoForge_21.1.266 mod test\mods\[机械动力] create-1.21.1-6.0.10.jar"
+        jar = os.environ.get("CREATE_JAR") or local_env.create_jar()
+        if not jar:
+            raise SystemExit(local_env.describe_missing("create_jar"))
         with zipfile.ZipFile(jar) as z:
             open(track, "wb").write(z.read("assets/create/textures/block/standard_track.png"))
     for key, val in TEX.items():

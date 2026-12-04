@@ -5,15 +5,18 @@
 Why this script exists: this machine originally had no JDK, so jars were rebuilt by
 extracting classes from an older jar and zipping them again -- which meant "source edited,
 jar unchanged", and when a model looked wrong you blamed rendering while the code had never
-been compiled in. The JDK now lives in ``~/jdk``, the Minecraft / NeoForge
-classes come from ``build/javac-args.txt`` (the full classpath left behind by one Gradle
-run), and Create's three nested jarjar dependencies are unpacked on first run. No network
-access is needed at any point.
+been compiled in. The JDK is now found through JAVA_HOME or ``tools/local_paths.json``, the
+Minecraft / NeoForge classes come from ``build/javac-args.txt`` (the full classpath left
+behind by one Gradle run), and Create's three nested jarjar dependencies are unpacked on
+first run. No network access is needed at any point.
 
 Usage::
 
     python tools/build_offline.py            # compile + package
     python tools/build_offline.py --install  # also install into the test instance's mods
+
+Machine-specific paths (the JDK, Create's jar, the test instance) are read from
+``tools/local_paths.json``; see ``tools/local_paths.example.json``.
 
 Output: ``~/Downloads/create_railway_engineering-<version>.jar``
 """
@@ -25,36 +28,25 @@ import subprocess
 import sys
 import zipfile
 
+import local_env
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEPS = os.path.join(ROOT, "build", "deps")
 CLASSES = os.path.join(ROOT, "build", "classes")
 ARGS = os.path.join(ROOT, "build", "javac-args.txt")
 
-DEFAULT_CREATE = ("~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test"
-                  "/mods/[机械动力] create-1.21.1-6.0.10.jar")
-DEFAULT_MODS = "~/.minecraft/versions/1.21.1-NeoForge_21.1.266 mod test/mods"
-
 # The jarjar entries that must be unpacked separately: javac cannot read nested jars
 NESTED = ("flywheel", "Registrate", "ponder")
 
 
 def find_javac() -> str:
-    """Locate the JDK by its javac executable: JAVA_HOME, then the local unpack directory,
-    then PATH."""
-    home = os.environ.get("JAVA_HOME")
-    if home:
-        exe = os.path.join(home, "bin", "javac.exe")
-        if os.path.isfile(exe):
-            return exe
-    for exe in sorted(glob.glob("~/jdk/jdk-*/bin/javac.exe"), reverse=True):
-        if os.path.isfile(exe):
-            return exe
-    from shutil import which
-    exe = which("javac")
+    """Locate the JDK by its javac executable: local_paths.json / JAVA_HOME, then a JDK
+    unpacked under the home directory, then PATH."""
+    exe = local_env.javac()
     if exe:
         return exe
-    raise SystemExit("Cannot find javac: set JAVA_HOME, or unpack a JDK into ~/jdk/jdk-*")
+    raise SystemExit(local_env.describe_missing("java_home"))
 
 
 def unpack_nested(create_jar: str) -> list[str]:
@@ -125,10 +117,14 @@ def gradle_property(key: str, fallback: str = "") -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--create", default=DEFAULT_CREATE, help="path to Create's jar")
+    ap.add_argument("--create", default=local_env.create_jar(),
+                    help="path to Create's jar (default: tools/local_paths.json)")
     ap.add_argument("--install", action="store_true",
                     help="install into the test instance's mods after packaging")
     args = ap.parse_args()
+
+    if not args.create or not os.path.isfile(args.create):
+        raise SystemExit(local_env.describe_missing("create_jar"))
 
     javac = find_javac()
     print(f"[1/3] javac  {javac}")
@@ -171,11 +167,14 @@ def main() -> int:
         name = gradle_property("mod_archive_name") or gradle_property("mod_id")
         version = gradle_property("mod_version")
         src = os.path.join(os.path.expanduser("~"), "Downloads", f"{name}-{version}.jar")
-        os.makedirs(DEFAULT_MODS, exist_ok=True)
-        for stale in glob.glob(os.path.join(DEFAULT_MODS, f"{name}-*.jar")):
+        mods_dir = local_env.test_mods()
+        if not mods_dir:
+            raise SystemExit(local_env.describe_missing("test_mods"))
+        os.makedirs(mods_dir, exist_ok=True)
+        for stale in glob.glob(os.path.join(mods_dir, f"{name}-*.jar")):
             os.remove(stale)
             print(f"      removed old {os.path.basename(stale)}")
-        dst = os.path.join(DEFAULT_MODS, f"{name}-{version}.jar")
+        dst = os.path.join(mods_dir, f"{name}-{version}.jar")
         shutil.copy2(src, dst)
         print(f"      installed {dst}")
     return rc
