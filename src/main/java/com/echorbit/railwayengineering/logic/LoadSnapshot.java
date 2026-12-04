@@ -2,7 +2,6 @@ package com.echorbit.railwayengineering.logic;
 
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 
@@ -102,29 +101,25 @@ public final class LoadSnapshot {
     /** Panel rows; a single hint line when no train has passed. */
     public void addRows(List<Component> tooltip, String keyPrefix) {
         if (!hasVehicle()) {
-            tooltip.add(row(Component.translatable(keyPrefix + "bogey.none")));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.none")));
             return;
         }
         if (!styleId.isEmpty() || axles > 0) {
-            tooltip.add(row(Component.translatable(keyPrefix + "bogey.style", BogeyNames.of(styleId))));
-            tooltip.add(row(Component.translatable(keyPrefix + "bogey.axles", axles)));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.style", BogeyNames.of(styleId))));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.axles", axles)));
         }
         if (!Double.isNaN(bogeyLoad)) {
-            tooltip.add(row(Component.translatable(keyPrefix + "bogey.load", tonnes(bogeyLoad))));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.load", tonnes(bogeyLoad))));
         }
         if (!Double.isNaN(axleLoad)) {
-            tooltip.add(row(Component.translatable(keyPrefix + "bogey.axle_load", tonnes(axleLoad))));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.axle_load", tonnes(axleLoad))));
         }
         if (!Double.isNaN(carMass)) {
-            tooltip.add(row(Component.translatable(keyPrefix + "car.mass", tonnes(carMass), carBogeys)));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "car.mass", tonnes(carMass), carBogeys)));
         }
         if (!Double.isNaN(fleetMass) && fleetCars > 1) {
-            tooltip.add(row(Component.translatable(keyPrefix + "fleet.mass", tonnes(fleetMass), fleetCars)));
+            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "fleet.mass", tonnes(fleetMass), fleetCars)));
         }
-    }
-
-    private static Component row(Component value) {
-        return Component.literal(" ").append(value).withStyle(ChatFormatting.GRAY);
     }
 
     private static String tonnes(double units) {

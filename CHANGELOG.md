@@ -15,7 +15,7 @@ Initial release.
 - Level 45° diagonal track is supported alongside the two cardinal axes.
 - Four critical-speed steps (3.6 / 4.0 / 4.5 / 5.0 km/h), cycled with Create's wrench.
 - Braking applied through Create SimuRail's physical bogeys (optional dependency).
-- **Engineer's Goggles** readout: step, critical speed, cap state, whether the pot is braking,
+- **Engineer's Goggles** readout: step, critical speed, whether the pot is braking,
   and how it is mounted — plus the last train to pass: bogey style, axle count, load on that
   bogey, load per axle, the mass of that car and the mass of the whole coupled train.
   Car loads are solved as a rigid beam on equally stiff supports, so three- and four-bogey cars

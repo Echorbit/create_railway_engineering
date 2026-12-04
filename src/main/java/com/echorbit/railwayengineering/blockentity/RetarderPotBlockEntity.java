@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.block.RetarderPotBlock;
+import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.LoadSnapshot;
 import com.echorbit.railwayengineering.logic.ProbeReport;
 import com.echorbit.railwayengineering.logic.RetarderDrive;
@@ -9,7 +10,6 @@ import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -80,22 +80,15 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         if (!(state.getBlock() instanceof RetarderPotBlock)) {
             return false;
         }
-        tooltip.add(row(Component.translatable(GOGGLE + "step",
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "step",
                 drive.criticalStep() + 1, RetarderDrive.POT_CRITICAL_STEPS.length)));
-        tooltip.add(row(Component.translatable(GOGGLE + "critical", kmh())));
-        tooltip.add(row(Component.translatable(GOGGLE
-                + (state.getValue(RetarderPotBlock.PRESSED) ? "cap.down" : "cap.up"))));
-        tooltip.add(row(Component.translatable(GOGGLE
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE
                 + (state.getValue(RetarderPotBlock.ACTIVE) ? "working.on" : "working.off"))));
         // The same load snapshot as the track version: style, axle count, this bogey / axle load, this car
         // and the whole train
         load.addRows(tooltip, GOGGLE);
         return true;
-    }
-
-    /** One row of the panel: the same indent and grey as Create's {@code forGoggles}. */
-    private static Component row(Component value) {
-        return Component.literal(" ").append(value).withStyle(ChatFormatting.GRAY);
     }
 
     private String kmh() {

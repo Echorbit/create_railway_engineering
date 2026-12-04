@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
+import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.LoadSnapshot;
 import com.echorbit.railwayengineering.logic.ProbeReport;
 import com.echorbit.railwayengineering.logic.RetarderDrive;
@@ -11,7 +12,6 @@ import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackBlockEntity;
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -80,8 +80,8 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
      * <p>Following Create: {@code GoggleOverlayRenderer.renderOverlay} checks the block entity under
      * the cursor for {@code instanceof IHaveGoggleInformation} and only calls this method while the
      * player wears goggles; returning {@code true} is what draws the box. Create lays this out with
-     * {@code CreateLang...forGoggles(tooltip)}, while catnip is not a dependency here, so grey small
-     * text plus a leading space gives the same look.
+     * {@code CreateLang...forGoggles(tooltip)}, while catnip is not a dependency here, so
+     * {@link GogglePanel} repeats its indent and grey.
      *
      * <p>Only straight runs (ZO / XO / level diagonals) carry retarders; other shapes return false so
      * an empty panel does not pop up over an ordinary curve.
@@ -95,24 +95,17 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         if (!RetarderTrackBlock.isStraightShape(state.getValue(TrackBlock.SHAPE))) {
             return false;
         }
-        boolean pressed = state.getValue(RetarderTrackBlock.PRESSED);
         boolean builtin = !state.getValue(RetarderTrackBlock.MOUNTED);
 
-        tooltip.add(row(Component.translatable(GOGGLE + "step",
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "step",
                 drive.criticalStep() + 1, RetarderDrive.POT_CRITICAL_STEPS.length)));
-        tooltip.add(row(Component.translatable(GOGGLE + "critical", kmh())));
-        tooltip.add(row(Component.translatable(GOGGLE + (pressed ? "cap.down" : "cap.up"))));
-        tooltip.add(row(Component.translatable(GOGGLE + (braking ? "working.on" : "working.off"))));
-        tooltip.add(row(Component.translatable(GOGGLE + (builtin ? "mount.builtin" : "mount.addon"))));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (braking ? "working.on" : "working.off"))));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (builtin ? "mount.builtin" : "mount.addon"))));
         // The last train that passed: bogey style, axle count, this bogey / axle load, this car and the
         // whole train. Wording and data format both live in LoadSnapshot, shared with the trackside pot.
         load.addRows(tooltip, GOGGLE);
         return true;
-    }
-
-    /** One row of the panel: the same indent and grey as Create's {@code forGoggles}. */
-    private static Component row(Component value) {
-        return Component.literal(" ").append(value).withStyle(ChatFormatting.GRAY);
     }
 
     private String kmh() {
