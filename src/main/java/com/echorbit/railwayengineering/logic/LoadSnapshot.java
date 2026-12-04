@@ -1,16 +1,17 @@
 package com.echorbit.railwayengineering.logic;
 
-import java.util.List;
-import java.util.Locale;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
 
 /**
  * The "last train that passed" data: bogey style, axle count, axle load, this car and the whole train.
  *
- * <p>Shared by the trackside pot and the track-mounted pot, so neither has to reimplement tonnage formatting
- * and NaN checks. The data is computed on the server and written into NBT, and the goggles panel (client side)
- * reads it directly without doing any physics.
+ * <p>Shared by the trackside pot and the track-mounted pot, so neither has to reimplement the same NBT
+ * layout. The data is computed on the server and written into the block entity, and stays there ready for
+ * whatever reads it.
+ *
+ * <p>Nothing renders these values yet. Speed and weight readouts belong to the trackside information
+ * display, which is not part of 1.0.0, so the Engineer's Goggles panel only reports the device's own state.
+ * Measurement and storage are kept because that display is the intended consumer.
  */
 public final class LoadSnapshot {
     private static final String TAG_STYLE = "load_style";
@@ -31,17 +32,12 @@ public final class LoadSnapshot {
     private double bogeyLoad = Double.NaN;
     private double axleLoad = Double.NaN;
 
-    /** Whether there is any vehicle data to show. Knowing only the whole-car mass, without a bogey, still counts. */
-    public boolean hasVehicle() {
-        return axles > 0 || !Double.isNaN(carMass);
-    }
-
     /**
      * Store one computation result.
      *
      * <p>{@code bogey()} may be null: unless "which bogey to focus on" is specified, {@link TrainLoad#ofCar}
-     * only returns the car and train summaries, so the per-bogey and per-axle rows have no data. The style and
-     * total mass must still be shown in that case, so the whole snapshot cannot simply be dropped.
+     * only returns the car and train summaries, so the per-bogey and per-axle values have no data. The car and
+     * fleet totals are still worth keeping in that case, so the whole snapshot cannot simply be dropped.
      */
     public void apply(TrainLoad.Report r) {
         if (r == null || !r.known()) {
@@ -96,33 +92,5 @@ public final class LoadSnapshot {
         fleetCars = tag.getInt(TAG_FLEET_CARS);
         bogeyLoad = tag.contains(TAG_BOGEY) ? tag.getDouble(TAG_BOGEY) : Double.NaN;
         axleLoad = tag.contains(TAG_AXLE) ? tag.getDouble(TAG_AXLE) : Double.NaN;
-    }
-
-    /** Panel rows; a single hint line when no train has passed. */
-    public void addRows(List<Component> tooltip, String keyPrefix) {
-        if (!hasVehicle()) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.none")));
-            return;
-        }
-        if (!styleId.isEmpty() || axles > 0) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.style", BogeyNames.of(styleId))));
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.axles", axles)));
-        }
-        if (!Double.isNaN(bogeyLoad)) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.load", tonnes(bogeyLoad))));
-        }
-        if (!Double.isNaN(axleLoad)) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "bogey.axle_load", tonnes(axleLoad))));
-        }
-        if (!Double.isNaN(carMass)) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "car.mass", tonnes(carMass), carBogeys)));
-        }
-        if (!Double.isNaN(fleetMass) && fleetCars > 1) {
-            tooltip.add(GogglePanel.row(Component.translatable(keyPrefix + "fleet.mass", tonnes(fleetMass), fleetCars)));
-        }
-    }
-
-    private static String tonnes(double units) {
-        return String.format(Locale.ROOT, "%.1f", units / TrainLoad.UNITS_PER_TONNE);
     }
 }

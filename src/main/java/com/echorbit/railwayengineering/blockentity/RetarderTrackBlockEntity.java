@@ -102,9 +102,9 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (braking ? "working.on" : "working.off"))));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (builtin ? "mount.builtin" : "mount.addon"))));
-        // The last train that passed: bogey style, axle count, this bogey / axle load, this car and the
-        // whole train. Wording and data format both live in LoadSnapshot, shared with the trackside pot.
-        load.addRows(tooltip, GOGGLE);
+        // The last-pass load rows (bogey, axles, bogey/axle load, car and train mass) are deliberately not
+        // shown: speed and weight readouts belong to the trackside information display, which is not part
+        // of 1.0.0. The snapshot is still measured and saved so that display can pick it up later.
         return true;
     }
 

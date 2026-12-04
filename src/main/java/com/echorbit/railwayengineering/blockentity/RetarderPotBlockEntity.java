@@ -85,9 +85,8 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE
                 + (state.getValue(RetarderPotBlock.ACTIVE) ? "working.on" : "working.off"))));
-        // The same load snapshot as the track version: style, axle count, this bogey / axle load, this car
-        // and the whole train
-        load.addRows(tooltip, GOGGLE);
+        // Same as the track version: the last-pass load rows wait for the trackside information display,
+        // so the panel only reports the device's own state here. The snapshot is still kept up to date.
         return true;
     }
 

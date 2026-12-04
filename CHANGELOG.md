@@ -15,12 +15,8 @@ Initial release.
 - Level 45° diagonal track is supported alongside the two cardinal axes.
 - Four critical-speed steps (3.6 / 4.0 / 4.5 / 5.0 km/h), cycled with Create's wrench.
 - Braking applied through Create SimuRail's physical bogeys (optional dependency).
-- **Engineer's Goggles** readout: step, critical speed, whether the pot is braking,
-  and how it is mounted — plus the last train to pass: bogey style, axle count, load on that
-  bogey, load per axle, the mass of that car and the mass of the whole coupled train.
-  Car loads are solved as a rigid beam on equally stiff supports, so three- and four-bogey cars
-  get a proper indeterminate distribution; a bogey that would be lifted off the rail is dropped
-  and the rest is solved again.
+- **Engineer's Goggles** readout: step, critical speed, whether the pot is braking, and how it is
+  mounted.
 - Wrench removal for pots fitted to existing track.
 - `/create_railway_engineering pot probe` — prints the SimuRail link state, the active critical
   speed and the current braking range for the nearest device.
@@ -34,4 +30,4 @@ Initial release.
 - Fitting a pot to existing track (the item) only accepts level, straight, joint-free blocks;
   curves, slopes and switches are refused with a message.
 - Without SimuRail the devices still place, animate and report their own state; there is simply
-  nothing to brake, and the load panel has no physical body to read.
+  nothing to brake.
