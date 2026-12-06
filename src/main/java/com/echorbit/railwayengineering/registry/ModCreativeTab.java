@@ -24,8 +24,6 @@ public final class ModCreativeTab {
                         out.accept(ModItems.WEIGH_TRACK.get());
                         out.accept(ModItems.SECTION_SENSOR.get());
                         out.accept(ModItems.STOP_MARKER.get());
-                        out.accept(ModItems.DISPATCH_DESK.get());
-                        out.accept(ModItems.DISPATCH_SCREEN.get());
                         out.accept(ModItems.DRIVER_CAB.get());
                         out.accept(ModItems.ATC_UNIT.get());
                         out.accept(ModItems.TRAIN_GEARBOX.get());

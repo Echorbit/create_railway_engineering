@@ -5,6 +5,16 @@
 The first steps towards letting the machine drive, and the ground it needs underneath: a locomotive
 that can say which end it is, a place for the decision to live, and stations a timetable can name.
 
+### Removed
+
+- **The dispatch desk and the dispatch wall are gone.** Both were experiments that never became a
+  thing a player could work with: the desk only relayed a wrench to a device that already has its
+  own face, and the wall's drawing was never reliable enough to steer a railway by. The wall was
+  also the only block whose removal hook had to load chunks, and that is what made quitting a world
+  spin. The blocks, their items, models, textures, recipes, loot tables and packets are removed
+  outright rather than hidden. What the wall was meant to show stays: block sections, the route
+  table and the automatic side are untouched, and the unit's own window still reads them.
+
 ### Added
 
 - **A locomotive can be cut out of the train pipe, as well as out of the drive.** Traction isolation

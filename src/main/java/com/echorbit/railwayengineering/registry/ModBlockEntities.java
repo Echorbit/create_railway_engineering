@@ -3,8 +3,6 @@ package com.echorbit.railwayengineering.registry;
 import com.echorbit.railwayengineering.CreateRailwayEngineering;
 import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.blockentity.ControlledRetarderTrackBlockEntity;
-import com.echorbit.railwayengineering.blockentity.DispatchDeskBlockEntity;
-import com.echorbit.railwayengineering.blockentity.DispatchScreenBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
 import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
@@ -64,18 +62,6 @@ public final class ModBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StopMarkerBlockEntity>> STOP_MARKER =
             TYPES.register("stop_marker", () -> BlockEntityType.Builder
                     .of(StopMarkerBlockEntity::new, ModBlocks.STOP_MARKER.get())
-                    .build(null));
-
-    /** Dispatch wall cell. One per cell, because each cell draws its own slice and answers its own clicks. */
-    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DispatchScreenBlockEntity>> DISPATCH_SCREEN =
-            TYPES.register("dispatch_screen", () -> BlockEntityType.Builder
-                    .of(DispatchScreenBlockEntity::new, ModBlocks.DISPATCH_SCREEN.get())
-                    .build(null));
-
-    /** Dispatch desk. An ordinary block entity, not a track one: the desk stands beside the track. */
-    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DispatchDeskBlockEntity>> DISPATCH_DESK =
-            TYPES.register("dispatch_desk", () -> BlockEntityType.Builder
-                    .of(DispatchDeskBlockEntity::new, ModBlocks.DISPATCH_DESK.get())
                     .build(null));
 
     /**

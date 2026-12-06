@@ -52,23 +52,6 @@ public final class ModItems {
                     ModBlocks.STOP_MARKER.get(), new Item.Properties()));
 
     /**
-     * Dispatch desk: an ordinary block, placed beside the track rather than on it. It carries a
-     * description like the rest -- the desk's whole interaction (cycle, wrench, sneak to unbind) is
-     * written there, and a player who has just crafted one has nowhere else to read it.
-     */
-    /**
-     * Dispatch wall. Described like the desk: the wall's interaction is clicking the picture, which
-     * nothing about a screen block would otherwise suggest.
-     */
-    public static final DeferredHolder<Item, BlockItem> DISPATCH_SCREEN =
-            ITEMS.register("dispatch_screen", () -> new DescribedBlockItem(
-                    ModBlocks.DISPATCH_SCREEN.get(), new Item.Properties()));
-
-    public static final DeferredHolder<Item, BlockItem> DISPATCH_DESK =
-            ITEMS.register("dispatch_desk", () -> new DescribedBlockItem(
-                    ModBlocks.DISPATCH_DESK.get(), new Item.Properties()));
-
-    /**
      * Driver's cab. Described like everything else, and here that matters more than usual: "this
      * block is the train's engine, shaft it to the bogeys" is not something a player can deduce from
      * a model of a desk, and the placement rule (on the car, not beside the track) is exactly the
