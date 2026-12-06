@@ -103,6 +103,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private static final String TAG_KEY_OWNER = "keyOwner";
     private static final String TAG_KEY_NAME = "keyName";
 
+    /**
+     * The car the key was issued on, as the sub-level id it sat in.
+     *
+     * <p>Stored beside the key so that the key can be told apart from a copy of itself. See
+     * {@link #verifyKey()}: a blueprint copies the whole payload, key included, and a key that
+     * travels to a new locomotive is the original owner's authority handed to a car they may never
+     * have seen. Absent on saves written before this was recorded.
+     */
+    private static final String TAG_KEY_CAR = "keyCar";
+
     /** The old seven-position handle, read once so a world built before 1.21 keeps its setting. */
     private static final String TAG_LEGACY_NOTCH = "notch";
 
@@ -179,6 +189,17 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** The registered driver's name, carried so the panel can say who it is. */
     private String keyOwnerName = "";
+
+    /** The car the key was issued on; null when it has never been recorded. Server-only. */
+    private UUID keyCar;
+
+    /**
+     * Whether the key has been checked against the car it is on since this cab loaded.
+     *
+     * <p>Not saved. The answer is about the world the cab is standing in, and it can only be given
+     * once the sub-level is known - which is not the same tick the payload is read on.
+     */
+    private boolean keyVerified;
 
     /**
      * What the player calls each cap, or empty for "unnamed" - in which case the panel shows the
@@ -2134,8 +2155,58 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         authEnabled = enabled;
         keyOwner = owner;
         keyOwnerName = name == null ? "" : name;
+        // Which car the key is being issued on. Only reached when the registered driver changes, so
+        // it costs one lookup per grant rather than one per tick.
+        Level level = getLevel();
+        keyCar = owner == null || level == null ? null : SableBogeys.subLevelOf(level, this);
         notifyUpdate();
         sendData();
+    }
+
+    /**
+     * Whether the key this cab loaded with was issued on this car.
+     *
+     * <p><b>A key is a claim, and it travels.</b> A blueprint copies the block entity's payload
+     * whole - the registered driver with it - so a copied locomotive used to arrive locked to the
+     * original's owner, who may never have seen it. That is not a key for this car; it is somebody
+     * else's key found in the door. A key is therefore remembered together with the car it was
+     * issued on, and a key whose car does not match is dropped and the copy is left unlocked.
+     *
+     * <p><b>Identity is the sub-level, not the position.</b> A copy lands in a new sub-level, and a
+     * blueprint moved between worlds has its sub-level references remapped, so both cases read as a
+     * different car. Both ends of one locomotive are in the same sub-level, so a reloaded engine
+     * keeps its key - which is the case that must not be broken.
+     *
+     * <p>A save written before the issuing car was recorded cannot answer, and is adopted rather
+     * than unlocked: taking the key off every locomotive on an upgrade is a worse surprise than the
+     * hole it would close. It is stamped as it is adopted, so the next copy is caught.
+     */
+    private void verifyKey() {
+        if (keyVerified) {
+            return;
+        }
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        UUID car = SableBogeys.subLevelOf(level, this);
+        if (car == null) {
+            // Not answerable yet: the sub-level is not known this tick. Asking again is free.
+            return;
+        }
+        keyVerified = true;
+        if (keyOwner == null) {
+            keyCar = null;
+            return;
+        }
+        if (keyCar == null) {
+            keyCar = car;
+            setChanged();
+            return;
+        }
+        if (!keyCar.equals(car)) {
+            applyAuth(false, null, null);
+        }
     }
 
     /** Register the acting player as this console's driver, leaving authentication as it is. */
@@ -2389,6 +2460,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         }
         markPlaced(level.getGameTime());
         ensureNumber();
+        verifyKey();
         // Before the consist is maintained: which end answers depends on which end is which. Once a
         // desk has a number the sweep only needs to run when the car can have changed, which is
         // what the link timer already marks - an end that was broken off is corrected within a
@@ -2668,6 +2740,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putBoolean(TAG_AUTH, authEnabled);
         tag.putString(TAG_KEY_OWNER, keyOwner == null ? "" : keyOwner.toString());
         tag.putString(TAG_KEY_NAME, keyOwnerName);
+        tag.putString(TAG_KEY_CAR, keyCar == null ? "" : keyCar.toString());
         tag.putString(TAG_CAB, cabNumber);
         tag.putString(TAG_CAB_NAME, cabName);
         tag.putString(TAG_TRAIN, trainNumber);
@@ -2722,6 +2795,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         String owner = tag.getString(TAG_KEY_OWNER);
         keyOwner = parseUuid(owner);
         keyOwnerName = tag.getString(TAG_KEY_NAME);
+        // Read back as a claim to be checked, not as a fact: see verifyKey().
+        keyCar = parseUuid(tag.getString(TAG_KEY_CAR));
         cabNumber = tag.getString(TAG_CAB);
         cabName = tag.getString(TAG_CAB_NAME);
         trainNumber = tag.getString(TAG_TRAIN);
