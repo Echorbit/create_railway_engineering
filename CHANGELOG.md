@@ -17,11 +17,26 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A point machine can be aimed at its switch, and it now says so.** Right-click a SimuRail track
+  switch (or the rails over the points) with the machine in hand to choose the turnout, then place
+  the box; a sneak-right-click skips the choosing. Pressing the box with anything in hand walks it
+  through its roads, so the machine's own item no longer tries to build a second box on top of it.
+  The goggle panel reads the machine's real state: a plain block entity sent nothing to the client,
+  so a machine that had just reported "bound" went on claiming it had no switch within eight blocks.
+
 - **The gearbox has a clutch worked by the reverser.** A centred handle previously cut only the
   output speed: the block stopped generating, but continued to republish the upstream capacity
   downstream, so the two networks stayed joined through the budget. An open clutch also reports zero
   capacity, separating them in speed and budget alike; a stop marker's cut opens it for the same
   reason. The panel names the state and the goggles explain a zero output.
+
+### Fixed
+
+- **A track walk that fails no longer wipes the map.** Create rebuilds its graphs while track is
+  laid, pasted or loaded, and a walk that runs into the rebuild throws. That was reported as an empty
+  picture, which the unit pushed to its glass and to every open window, leaving the map blank for the
+  next five seconds. A failed walk now keeps the picture already drawn, and the retry is a second
+  out rather than every tick.
 
 - **A point machine is aimed, not left to guess.** The box used to sweep eight blocks for a switch
   and adopt the nearest one, which is a guess: a player who read "no switch within eight blocks" had

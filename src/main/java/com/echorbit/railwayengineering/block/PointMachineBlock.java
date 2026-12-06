@@ -197,10 +197,26 @@ public class PointMachineBlock extends HorizontalDirectionalBlock implements IBE
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
                                                Player player, BlockHitResult hit) {
+        return press(level, pos, player);
+    }
+
+    /**
+     * The one gesture for walking the machine's road, from an empty hand or from the item.
+     *
+     * <p><b>Why the item needs it too.</b> The point machine is placed with the machine's own item,
+     * so that item is what a builder still has in hand when the box is down and they want to set a
+     * road. The item's right-click runs before the block's, and it answered "place another machine",
+     * which on an occupied block does nothing at all: the press vanished and the box looked dead.
+     * Both paths now end here, so the gesture does not depend on what is being carried.
+     */
+    public static InteractionResult press(Level level, BlockPos pos, Player player) {
         if (level.isClientSide) {
             return InteractionResult.SUCCESS;
         }
         if (!(level.getBlockEntity(pos) instanceof PointMachineBlockEntity machine)) {
+            return InteractionResult.PASS;
+        }
+        if (player == null) {
             return InteractionResult.PASS;
         }
         int target = player.isShiftKeyDown() ? machine.clearTarget() : machine.cycleTarget();

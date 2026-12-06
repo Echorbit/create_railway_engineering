@@ -12,6 +12,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -142,8 +145,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         switchPos = pos.immutable();
         explicit = true;
         setChanged();
-        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
-                Block.UPDATE_CLIENTS);
+        notifyClient();
         serve(level);
     }
 
@@ -185,8 +187,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
             // The window and the goggles read these; the lamp is written by the next serve.
-            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
-                    Block.UPDATE_CLIENTS);
+            notifyClient();
             serve(level);
         }
     }
@@ -298,6 +299,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             switchPos = null;
             explicit = false;
             setChanged();
+            notifyClient();
             return;
         }
         switchPos = found;
@@ -305,8 +307,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // refuse to give up a position the player had picked for a switch that is no longer there.
         explicit = false;
         setChanged();
-        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
-                Block.UPDATE_CLIENTS);
+        notifyClient();
     }
 
     /** Whether a switch at this position is within this machine's reach, at all three axes. */
@@ -366,6 +367,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (!explicit && !near(switchPos)) {
             switchPos = null;
             setChanged();
+            notifyClient();
             setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
                     : PointMachineBlock.LAMP_FAULT);
             return;
@@ -470,6 +472,45 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     // ------------------------------------------------------------------ persistence
+
+    /**
+     * Hand the machine's own copy to the client, which is the only place the goggle panel is drawn.
+     *
+     * <p><b>A plain block entity sends nothing.</b> The default update tag is empty, so every field
+     * this class keeps - the road asked for, the switch it drives - existed only on the server. The
+     * panel was therefore always reading a fresh block entity's nulls: a machine that had just
+     * reported "bound" in chat went on saying "no track switch bound" and "no switch within eight
+     * blocks" for the rest of its life, which reads as a machine that does not work.
+     *
+     * <p>The full save rather than a chosen subset: the three fields travel together, they are
+     * twenty bytes, and a hand-picked tag is one more list to keep in step with the saves.
+     */
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        return saveWithoutMetadata(registries);
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    /**
+     * Tell watching clients that the fields above changed.
+     *
+     * <p><b>The blockstate is passed in twice on purpose.</b> It has not moved: what changed is
+     * which switch this box drives, and that lives in the block entity. The call still reaches the
+     * client through the update packet, and a caller that only re-sent the blockstate would leave
+     * the panel a second behind the lamp.
+     */
+    private void notifyClient() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        BlockState state = getBlockState();
+        level.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
+    }
 
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {

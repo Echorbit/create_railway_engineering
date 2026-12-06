@@ -148,6 +148,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private static final int RESYNC = 32;
 
+    /** Ticks to wait after a walk that could not finish, before asking the graph again. */
+    private static final int RETRY_PERIOD = 20;
+
     /** How often the car's world position is sampled, in ticks. */
     private static final int POSITION_PERIOD = 2;
 
@@ -463,6 +466,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** Bumped every time the picture is replaced, so a window can tell it is looking at an old one. */
     private int mapEpoch;
 
+    /**
+     * The game time before which a walk that failed is not asked again.
+     *
+     * <p>A rebuild of the graphs is over in a tick or two, so the retry is soon - but "soon" as a
+     * number, not as "every tick from now on": a walk that throws for a reason other than a rebuild
+     * would otherwise be run twenty times a second over every graph in the world, which is a lag
+     * spike nobody could attribute to a map.
+     */
+    private long mapRetryAt;
+
     /** The car's centre in the world, sampled a few ticks at a time; NaN until the first sample. */
     private double trainX = Double.NaN;
     private double trainZ = Double.NaN;
@@ -689,13 +702,27 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * the origin actually do.
      */
     private void maintainMap(boolean trackMayHaveChanged) {
+        Level level = getLevel();
+        if (level != null && level.getGameTime() < mapRetryAt) {
+            return;
+        }
         BlockPos centre = trainPos();
         boolean moved = mapCenter == null || centre.distSqr(mapCenter) >= (double) RESYNC * RESYNC;
         if (!moved && !trackMayHaveChanged) {
             return;
         }
-        byte[] next = RouteMap.capture(centre, mapRadius);
-        List<RouteMap.Station> nextStations = RouteMap.stations(centre, mapRadius);
+        byte[] next = RouteMap.captureOrNull(centre, mapRadius);
+        List<RouteMap.Station> nextStations = RouteMap.stationsOrNull(centre, mapRadius);
+        if (next == null || nextStations == null) {
+            // The graph was being rebuilt while the walk ran, so this pass has nothing to say. The
+            // picture already on the glass stays: it is anchored to its own origin, so it keeps
+            // showing the same railway in the same place until a settle walk replaces it. Pushing
+            // the empty result instead is what made the map blank at random during building.
+            if (level != null) {
+                mapRetryAt = level.getGameTime() + RETRY_PERIOD;
+            }
+            return;
+        }
         if (!moved && java.util.Arrays.equals(next, mapData) && nextStations.equals(stations)) {
             return;
         }

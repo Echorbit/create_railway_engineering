@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.item;
 
+import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.registry.ModDataComponents;
 import net.minecraft.ChatFormatting;
@@ -44,6 +45,11 @@ public class PointMachineItem extends DescribedBlockItem {
         }
         Level level = ctx.getLevel();
         BlockPos clicked = ctx.getClickedPos();
+        // A machine already standing there is a control, not a place to put another one: the item
+        // hands the press to it rather than trying to build on top of it.
+        if (level.getBlockState(clicked).getBlock() instanceof PointMachineBlock) {
+            return PointMachineBlock.press(level, clicked, player);
+        }
         BlockPos chosen = switchAt(level, clicked);
         if (chosen == null && isRail(level, clicked)) {
             chosen = nearestSwitch(level, clicked);

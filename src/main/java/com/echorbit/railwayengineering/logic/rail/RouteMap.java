@@ -211,15 +211,29 @@ public final class RouteMap {
      *               {@link #MIN_RADIUS}..{@link #MAX_RADIUS}
      */
     public static byte[] capture(BlockPos origin, int radius) {
+        byte[] picture = captureOrNull(origin, radius);
+        return picture == null ? EMPTY : picture;
+    }
+
+    /**
+     * The picture, or {@code null} when the walk could not be finished at all.
+     *
+     * <p><b>A walk that failed is not a picture that is empty.</b> Create rebuilds its graphs while
+     * track is laid, pasted or loaded, and a walk that runs into the rebuild throws somewhere inside
+     * the iteration. Reporting that as {@link #EMPTY} made the two indistinguishable to the caller,
+     * which replaced a good picture with nothing, pushed it to the window, and then spent the next
+     * five seconds before the timer offered another attempt - a map that blanks at random while a
+     * player is building beside it. The null return says "ask again", which is what the next pass
+     * does; a picture that is genuinely empty still comes back as {@link #EMPTY}.
+     */
+    public static byte[] captureOrNull(BlockPos origin, int radius) {
         if (Create.RAILWAYS == null) {
-            return EMPTY;
+            return null;
         }
         try {
             return walk(origin, Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius)));
         } catch (RuntimeException e) {
-            // Create rebuilds its graphs while track is being laid, and a walk that runs into the
-            // rebuild is simply early. The next pass, five seconds out, sees a settled graph.
-            return EMPTY;
+            return null;
         }
     }
 
@@ -343,13 +357,26 @@ public final class RouteMap {
      * markers had not.
      */
     public static List<Station> stations(BlockPos origin, int radius) {
+        List<Station> found = stationsOrNull(origin, radius);
+        return found == null ? List.of() : found;
+    }
+
+    /**
+     * The stations, or {@code null} when the walk failed and says nothing either way.
+     *
+     * <p>Same distinction as {@link #captureOrNull}: an empty list means "no station within the
+     * picture", which is a fact, while a walk that died half way is not. Wiping the markers because
+     * of the latter would leave a map without stops until the next pass, and the stops are what a
+     * driver reads the map for.
+     */
+    public static List<Station> stationsOrNull(BlockPos origin, int radius) {
         if (Create.RAILWAYS == null) {
-            return List.of();
+            return null;
         }
         try {
             return findStations(origin, Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius)));
         } catch (RuntimeException e) {
-            return List.of();
+            return null;
         }
     }
 
