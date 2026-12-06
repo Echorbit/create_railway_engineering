@@ -8,6 +8,8 @@ import com.simibubi.create.content.trains.graph.TrackNodeLocation;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,8 +37,16 @@ import net.minecraft.world.phys.Vec3;
  * else (junctions passed, curves taken) follows from that.
  *
  * <p><b>The train starts on an edge, not at a node.</b> A locomotive stands in the middle of a piece
- * of track, so the search is seeded at both ends of that piece with the distance from the train to
- * each - and the drawn route begins at the train, not at the nearest joint.
+ * of track, so the search is seeded at the end of that piece the train is facing - and at the end
+ * behind it only when the facing end leads nowhere, because leaving that way means reversing - and
+ * the drawn route begins at the train, not at the nearest joint.
+ *
+ * <p><b>Several ways, not one.</b> The first search answers with the shortest path, and each answer
+ * after it discounts nothing and charges extra for the track already used, so the next search is
+ * pushed onto a different junction. The list is then ordered by two things that a driver cares
+ * about in that order: whether the way reverses the train, and how far it runs. A way that reverses
+ * a rake on a busy line is not a way - the train needs a clear stretch as long as itself to turn in,
+ * and there is rarely one - so it is offered last, marked, and only when nothing else reaches.
  *
  * <p><b>Refusals are answers.</b> No graph, no such station, nowhere to run, and a search that ran
  * out of budget are four different things a dispatcher needs told apart; each comes back as a route
@@ -113,15 +123,18 @@ public final class RouteFinder {
         final double from;
         final double cost;
         final double rank;
+        /** Whether this way began by leaving along the end behind the train, i.e. by reversing. */
+        final boolean reverse;
         final Arrival parent;
 
         Arrival(TrackNode node, TrackEdge edge, double from, double cost, double rank,
-                Arrival parent) {
+                boolean reverse, Arrival parent) {
             this.node = node;
             this.edge = edge;
             this.from = from;
             this.cost = cost;
             this.rank = rank;
+            this.reverse = reverse;
             this.parent = parent;
         }
     }
@@ -130,29 +143,160 @@ public final class RouteFinder {
     }
 
     /**
-     * Plan a route from a point in the world to the station of that name.
+     * Plan several ways from a point in the world to the station of that name.
      *
-     * @param level the level the train is in; the graph is looked up in its dimension
-     * @param x     the train's east coordinate, in world blocks
-     * @param z     the train's south coordinate, in world blocks
-     * @param name  the station to run to, as the stop marker names it
-     * @return a route, a refusal, or {@link TrackRoute#NONE} when nothing was asked for
+     * <p><b>More than one, because a railway is not a road.</b> Two ways to the same platform differ
+     * by which junction they take, and a driver who cannot see that choice is one who will take the
+     * long way round through the yard for years. The ways are offered nearest first, and the ones
+     * that would have the train turn round are offered last - a rake is not a car: reversing it needs
+     * a clear stretch as long as the train, and on a busy line there is no such stretch.
+     *
+     * @param headX the train's direction of travel, east component; 0 with {@code headZ} when unknown
+     * @param headZ the same, south
+     * @param want  how many ways to look for; at least one is always answered
+     * @return the ways, best first; a single refusal carrying the reason when there is no way at all
      */
-    public static TrackRoute plan(Level level, double x, double z, String name) {
+    public static List<TrackRoute> plans(Level level, double x, double z, String name,
+                                         double headX, double headZ, int want) {
         String goal = StationPoint.clean(name);
         if (goal.isEmpty()) {
-            return TrackRoute.NONE;
+            return List.of(TrackRoute.NONE);
         }
         if (Create.RAILWAYS == null) {
-            return TrackRoute.failed(NO_GRAPH);
+            return List.of(TrackRoute.failed(NO_GRAPH));
         }
         try {
-            return search(level, x, z, goal);
+            return searchAll(level, x, z, goal, headX, headZ, Math.max(1, Math.min(MAX_WAYS, want)));
         } catch (RuntimeException e) {
             // Create rebuilds its graphs while track is being laid, and a walk that runs into a
             // rebuild is simply early. The next press sees a settled graph.
-            return TrackRoute.failed(NO_GRAPH);
+            return List.of(TrackRoute.failed(NO_GRAPH));
         }
+    }
+
+    /** The fewest ways worth listing; a window that offers more than this offers a quiz. */
+    private static final int MAX_WAYS = 3;
+
+    /**
+     * How much an edge already used by an earlier answer is worth on the next search.
+     *
+     * <p>A multiplier rather than an exclusion, because the second best way to a platform very often
+     * shares its first and last mile with the best one - a station reached by one throat is reached
+     * by every way there. Excluding the used edges outright would answer "no way" where the truth is
+     * "the same way, entered from a different junction".
+     */
+    private static final double ALTERNATIVE = 2.5;
+
+    private static List<TrackRoute> searchAll(Level level, double x, double z, String name,
+                                              double headX, double headZ, int want) {
+        Start start = nearestStart(level, x, z);
+        if (start == null || start.off > OFF_TRACK) {
+            return List.of(TrackRoute.failed(NO_GRAPH));
+        }
+        List<Goal> goals = goals(start.graph, name);
+        if (goals.isEmpty()) {
+            return List.of(TrackRoute.failed(UNKNOWN_STATION));
+        }
+        // Already standing on the platform's own piece of track: the route is the stretch of it
+        // between the train and the mark, and no search can find anything shorter.
+        TrackRoute direct = direct(start, goals, name);
+        if (direct != null) {
+            return List.of(direct);
+        }
+
+        boolean heading = headX * headX + headZ * headZ > 0.01;
+        // Which end of the piece under the train the run actually heads for. Without a heading the
+        // forward sense is a guess, and the guess only has to stand until the train moves.
+        boolean toward2 = !heading || toward(start, headX, headZ) >= 0;
+
+        List<TrackRoute> ways = firstWays(start, goals, name, toward2, false, want);
+        if (ways.isEmpty()) {
+            // Nowhere to go without turning round: the only honest answers are the ones that turn.
+            // They are marked, so a window can say why the train is about to do the awkward thing.
+            ways = firstWays(start, goals, name, toward2, true, want);
+        }
+        if (ways.isEmpty()) {
+            return List.of(TrackRoute.failed(NO_ROUTE));
+        }
+        // Nearest first. The turning ways sort behind the others by the flag rather than by a
+        // distance penalty, because "do not turn round" is a rule here, not a price.
+        ways.sort(Comparator.comparing(TrackRoute::reverseStart)
+                .thenComparingDouble(TrackRoute::length));
+        return List.copyOf(ways);
+    }
+
+    /** The ways found, up to {@code want}, each one penalised out of the next search. */
+    private static List<TrackRoute> firstWays(Start start, List<Goal> goals, String name,
+                                              boolean toward2, boolean both, int want) {
+        Map<Long, Double> weight = new HashMap<>();
+        List<TrackRoute> ways = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < want; i++) {
+            Result result = searchOnce(start, goals, name, toward2, both, weight);
+            if (result.route() == null) {
+                // The first search that finds nothing is the answer to "is there a way at all"; a
+                // later one only means the alternatives have run out.
+                break;
+            }
+            if (!seen.add(signature(result.route()))) {
+                break;
+            }
+            ways.add(result.route());
+            for (long edge : result.route().path()) {
+                weight.merge(edge, ALTERNATIVE, (a, b) -> a * b);
+            }
+        }
+        return ways;
+    }
+
+    /** The edge chain as one string, so two ways that walk the same track count once. */
+    private static String signature(TrackRoute route) {
+        return route.path().toString();
+    }
+
+    /** A search's answer: a way, or the reason there is none. */
+    private record Result(TrackRoute route, String failure) {
+    }
+
+    /**
+     * How far along its own piece the train is heading: positive when that way is forwards.
+     *
+     * <p>Measured on the curve where the train stands, not along the chord between the two nodes:
+     * a train sitting in the middle of a tight curve has a heading that can differ from the chord by
+     * most of a right angle, and the question being asked - "which end of this piece is ahead of it"
+     * - is about the curve. The chord is the fallback for the ends, where one side of the sample has
+     * no track left to stand on.
+     */
+    private static double toward(Start start, double headX, double headZ) {
+        TrackGraph graph = start.graph;
+        TrackEdge edge = start.edge;
+        double step = Math.max(1e-3, Math.min(0.02, 1.0 / Math.max(edge.getLength(), 1.0)));
+        double low = Math.max(0, start.t - step);
+        double high = Math.min(1, start.t + step);
+        if (high - low < 1e-6) {
+            low = 0;
+            high = 1;
+        }
+        Vec3 a = edge.getPosition(graph, low);
+        Vec3 b = edge.getPosition(graph, high);
+        double dx = b == null || a == null ? 0 : b.x - a.x;
+        double dz = b == null || a == null ? 0 : b.z - a.z;
+        if (Math.hypot(dx, dz) < 1e-6) {
+            Vec3 first = edge.node1.getLocation().getLocation();
+            Vec3 second = edge.node2.getLocation().getLocation();
+            dx = second.x - first.x;
+            dz = second.z - first.z;
+        }
+        double length = Math.hypot(dx, dz);
+        if (length < 1e-6) {
+            return 0;
+        }
+        return (dx * headX + dz * headZ) / length;
+    }
+
+    /** How much an edge costs on this pass: its length, scaled if an earlier answer used it. */
+    private static double cost(TrackEdge edge, Map<Long, Double> weight) {
+        return edge.getLength() * weight.getOrDefault(BlockNetwork.edgeKey(edge), 1.0);
     }
 
     /** Every named station, nearest first, one entry per name; server side only. */
@@ -243,34 +387,44 @@ public final class RouteFinder {
 
     // ------------------------------------------------------------------ the search
 
-    private static TrackRoute search(Level level, double x, double z, String name) {
-        Start start = nearestStart(level, x, z);
-        if (start == null || start.off > OFF_TRACK) {
-            return TrackRoute.failed(NO_GRAPH);
-        }
-        List<Goal> goals = goals(start.graph, name);
-        if (goals.isEmpty()) {
-            return TrackRoute.failed(UNKNOWN_STATION);
-        }
-        // Already standing on the platform's own piece of track: the route is the stretch of it
-        // between the train and the mark, and no search can find anything shorter.
-        TrackRoute direct = direct(start, goals, name);
-        if (direct != null) {
-            return direct;
-        }
-
+    private static Result searchOnce(Start start, List<Goal> goals, String name, boolean toward2,
+                                     boolean both, Map<Long, Double> weight) {
         PriorityQueue<Arrival> open = new PriorityQueue<>(Comparator.comparingDouble(a -> a.rank));
         Map<TrackNode, Double> best = new IdentityHashMap<>();
         Set<TrackNode> closed = Collections.newSetFromMap(new IdentityHashMap<>());
 
         TrackEdge forward = start.edge;
         double length = forward.getLength();
-        double ahead = start.t * length;
-        seed(open, best, goals, forward.node2, forward, start.t, ahead);
         TrackEdge backward = start.graph.getConnectionsFrom(forward.node2).get(forward.node1);
-        if (backward != null) {
-            double behind = (1 - start.t) * length;
-            seed(open, best, goals, backward.node2, backward, 1 - start.t, behind);
+
+        // <b>The seeded end is the one the train is pointing at.</b> A train standing on a piece of
+        // track can leave along either end of it, but one of those ends is behind it: reaching it
+        // means reversing, and a rake long enough to fill the platform has nowhere to do that. So
+        // the end it is facing is the one the search starts from, and the end behind it is offered
+        // only when the facing end leads nowhere - as a way that carries the reversal, so the window
+        // can warn about it instead of proposing it.
+        //
+        // <b>The cost of a seed is the distance left, not the distance walked.</b> A piece of track
+        // is parameterised from its first node, so a train standing at t has (1 - t) of the piece
+        // ahead of it towards the second node and t of it towards the first. Those two were written
+        // the other way round, which made every search prefer whichever end happened to be the far
+        // one - and on a network of long pieces that is the difference between the nearest way and
+        // the emptiest one.
+        double ahead = (1 - start.t) * cost(forward, weight);
+        double behind = start.t * (backward == null ? length : cost(backward, weight));
+        if (toward2) {
+            seed(open, best, goals, forward.node2, forward, start.t, ahead, false);
+            if (both && backward != null) {
+                seed(open, best, goals, backward.node2, backward, 1 - start.t, behind, true);
+            }
+        } else if (backward != null) {
+            seed(open, best, goals, backward.node2, backward, 1 - start.t, behind, false);
+            if (both) {
+                seed(open, best, goals, forward.node2, forward, start.t, ahead, true);
+            }
+        } else {
+            // A stub with no other end: the only way off it is the way under the train.
+            seed(open, best, goals, forward.node2, forward, start.t, ahead, false);
         }
 
         Arrival finish = null;
@@ -312,13 +466,14 @@ public final class RouteFinder {
                 if (node == current.edge.node1 || !current.edge.canTravelTo(edge)) {
                     continue;
                 }
-                double cost = current.cost + edge.getLength();
+                double cost = current.cost + cost(edge, weight);
                 Double known = best.get(node);
                 if (known != null && known <= cost) {
                     continue;
                 }
                 best.put(node, cost);
-                open.add(new Arrival(node, edge, 0, cost, cost + heuristic(node, goals), current));
+                open.add(new Arrival(node, edge, 0, cost, cost + heuristic(node, goals),
+                        current.reverse, current));
             }
         }
 
@@ -326,21 +481,21 @@ public final class RouteFinder {
             // A search that emptied its queue looked at everything reachable; one that hit the cap
             // did not. Which of the two happened is the difference between "no way there" and
             // "too far to try", and the dispatcher is told which.
-            return TrackRoute.failed(open.isEmpty() ? NO_ROUTE : TOO_FAR);
+            return new Result(null, open.isEmpty() ? NO_ROUTE : TOO_FAR);
         }
-        return build(start.graph, finish, finishAt, name);
+        return new Result(build(start.graph, finish, finishAt, name, finish.reverse), null);
     }
 
     /** Offer a seeded node to the frontier, unless a cheaper way to it is already known. */
     private static void seed(PriorityQueue<Arrival> open, Map<TrackNode, Double> best,
                              List<Goal> goals, TrackNode node, TrackEdge edge, double from,
-                             double cost) {
+                             double cost, boolean reverse) {
         Double known = best.get(node);
         if (known != null && known <= cost) {
             return;
         }
         best.put(node, cost);
-        open.add(new Arrival(node, edge, from, cost, cost + heuristic(node, goals), null));
+        open.add(new Arrival(node, edge, from, cost, cost + heuristic(node, goals), reverse, null));
     }
 
     /** Straight-line distance from a node to the nearest way of finishing, in blocks. */
@@ -370,7 +525,7 @@ public final class RouteFinder {
             double goalT = goal.node == start.edge.node1 ? goal.remain / length
                     : 1 - goal.remain / length;
             return compose(start.graph, List.of(new Run(start.edge, start.t, goalT)), goal.point,
-                    name);
+                    name, false);
         }
         return null;
     }
@@ -382,7 +537,8 @@ public final class RouteFinder {
     }
 
     /** Turn the frontier's chain of edges into a line, a length and a stop. */
-    private static TrackRoute build(TrackGraph graph, Arrival finish, Goal goal, String name) {
+    private static TrackRoute build(TrackGraph graph, Arrival finish, Goal goal, String name,
+                                    boolean reverse) {
         List<Run> runs = new ArrayList<>();
         for (Arrival at = finish; at != null; at = at.parent) {
             runs.add(0, new Run(at.edge, at.from, 1));
@@ -391,7 +547,7 @@ public final class RouteFinder {
         if (goalT > 1e-3) {
             runs.add(new Run(goal.edge, 0, Math.min(1, goalT)));
         }
-        return compose(graph, runs, goal.point, name);
+        return compose(graph, runs, goal.point, name, reverse);
     }
 
     /**
@@ -404,7 +560,8 @@ public final class RouteFinder {
      * the platform is built on. The edge chain rides along for a different reader: the route's own
      * locking, which needs the pieces of track, not the picture of them.
      */
-    private static TrackRoute compose(TrackGraph graph, List<Run> runs, Vec3 mark, String name) {
+    private static TrackRoute compose(TrackGraph graph, List<Run> runs, Vec3 mark, String name,
+                                      boolean reverseStart) {
         double total = 0;
         for (Run run : runs) {
             total += run.length();
@@ -452,7 +609,8 @@ public final class RouteFinder {
 
         return new TrackRoute(
                 List.of(new TrackRoute.Stop(name, total, mark.x, mark.z)),
-                List.copyOf(line), total, runs.size(), turns, null, List.copyOf(path));
+                List.copyOf(line), total, runs.size(), turns, null, List.copyOf(path),
+                reverseStart);
     }
 
     /** Add a point unless it lands on the one before it, which would only cost bytes. */

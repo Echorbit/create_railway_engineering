@@ -248,6 +248,14 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
             buffer.writeVarInt(unit.screenCar());
             buffer.writeVarInt(unit.screenCars());
             buffer.writeByteArray(unit.routeBytes());
+            // The plan's alternatives, in the same order the server holds them: a window that opens
+            // on a plan should open on the whole set of ways to it, or a reopened window would look
+            // like a plan with no choice behind it.
+            java.util.List<byte[]> ways = unit.wayBytes();
+            buffer.writeVarInt(ways.size());
+            for (byte[] way : ways) {
+                buffer.writeByteArray(way);
+            }
             com.echorbit.railwayengineering.logic.rail.RouteFinder.writePlaces(buffer,
                     unit.placeList(com.echorbit.railwayengineering.menu.AtcMenu.PLACE_LIMIT),
                     unit.mapOrigin().getX(), unit.mapOrigin().getZ());

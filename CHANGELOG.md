@@ -17,6 +17,33 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A plan now offers several ways there, nearest first, and turns the train round only as a last
+  resort.** A destination reached through two junctions is a choice, and a driver who could not see
+  it was one who took the long way round through the yard for years. Pressing the plan button now
+  answers with up to three ways, listed beside the map with their lengths; clicking one makes it the
+  plan the automatic side drives. The ways that would have the train leave along the end behind it
+  are offered only when the end it is facing leads nowhere, are marked in amber, and sort last -
+  a rake is not a car, and reversing one needs a clear stretch as long as the train, which is exactly
+  what a yard does not have. Alternatives are found by penalising the track an earlier answer used
+  and searching again, so a second way that shares its first mile with the first - which is most of
+  them - is still found.
+
+  The search also had its starting cost measured from the wrong end of the piece of track under the
+  train: a train standing a quarter of the way along a piece was charged a quarter of it for leaving
+  forwards and three quarters for leaving backwards, when the truth is the other way round. On a
+  network of long pieces that was the difference between the nearest way and the emptiest one.
+
+- **The window's map is no longer a field of marks, and its buttons are no longer a row of boxes.**
+  Empty block sections were drawn as a square each, which laid a wall of grey along every line and
+  hid the line under its own bookkeeping; they are now not drawn at all, and the legend no longer
+  offers a colour that is never on the picture. Point machines at a zoomed-out scale are a dot
+  rather than a cross, since a yard's worth of crosses is a field of crosses and the state is read by
+  zooming in. The nine buttons became three groups: the commands that move the train are larger, on
+  the left, and drawn bright only when they would do something; the window's own panels and the
+  framing controls are smaller on the right, split by a rule, and a panel that is open keeps its
+  button lit. The footer lost a row - the picked station now rides on the plan's line - which is the
+  room the list of ways is drawn in.
+
 - **A running train keeps its own ground loaded.** Automatic operation no longer stops the moment
   the last player walks out of sight: while the unit is driving it holds two kinds of ticket - a
   Sable keep-alive ticket for every car of the consist, and a chunk ticket for the world under the

@@ -32,14 +32,14 @@ import net.minecraft.network.FriendlyByteBuf;
  * {@link #decode} leaves it empty and everything that needs it runs where the graph is.
  */
 public record TrackRoute(List<Stop> stops, List<Point> line, double length, int edges, int turns,
-                         String failure, List<Long> path) {
+                         String failure, List<Long> path, boolean reverseStart) {
 
     /** Bumped when the byte layout changes, so an old packet is dropped rather than misread. */
-    private static final byte VERSION = 1;
+    private static final byte VERSION = 2;
 
     /** No route at all: not planned yet, or cleared. */
     public static final TrackRoute NONE =
-            new TrackRoute(List.of(), List.of(), 0, 0, 0, null, List.of());
+            new TrackRoute(List.of(), List.of(), 0, 0, 0, null, List.of(), false);
 
     /** A point of the route, in world blocks. */
     public record Point(double x, double z) {
@@ -57,7 +57,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
     }
 
     public static TrackRoute failed(String key) {
-        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key, List.of());
+        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key, List.of(), false);
     }
 
     /** Whether there is a line to draw: fewer than two points cannot be one. */
@@ -116,6 +116,9 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         buf.writeByte(VERSION);
         buf.writeUtf(failure == null ? "" : failure);
+        // One flag byte rather than a boolean field's worth of padding: the layout of this record is
+        // fixed, and a new byte at the end is the cheapest way to add a fact to it.
+        buf.writeByte(reverseStart ? 1 : 0);
         buf.writeDouble(length);
         buf.writeVarInt(edges);
         buf.writeVarInt(turns);
@@ -151,6 +154,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
             FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
             buf.readByte();
             String failure = buf.readUtf();
+            boolean reverseStart = buf.readByte() != 0;
             double length = buf.readDouble();
             int edges = buf.readVarInt();
             int turns = buf.readVarInt();
@@ -179,7 +183,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
                 stops.add(new Stop(name, at, sx, sz));
             }
             return new TrackRoute(List.copyOf(stops), List.copyOf(line), length, edges, turns,
-                    failure.isEmpty() ? null : failure, List.of());
+                    failure.isEmpty() ? null : failure, List.of(), reverseStart);
         } catch (RuntimeException e) {
             return NONE;
         }

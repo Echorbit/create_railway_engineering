@@ -4,6 +4,7 @@ import com.echorbit.railwayengineering.network.AtcCommandPayload;
 import com.echorbit.railwayengineering.network.AtcMapPayload;
 import com.echorbit.railwayengineering.network.AtcMarksPayload;
 import com.echorbit.railwayengineering.network.AtcMotionPayload;
+import com.echorbit.railwayengineering.network.AtcPickPayload;
 import com.echorbit.railwayengineering.network.AtcPlanPayload;
 import com.echorbit.railwayengineering.network.AtcRoutePayload;
 import com.echorbit.railwayengineering.network.AtcScreenPayload;
@@ -57,6 +58,7 @@ public final class ModPayloads {
         registrar.playToServer(AtcCommandPayload.TYPE, AtcCommandPayload.CODEC,
                 AtcCommandPayload::handle);
         registrar.playToServer(AtcPlanPayload.TYPE, AtcPlanPayload.CODEC, AtcPlanPayload::handle);
+        registrar.playToServer(AtcPickPayload.TYPE, AtcPickPayload.CODEC, AtcPickPayload::handle);
         registrar.playToServer(AtcTrainNamePayload.TYPE, AtcTrainNamePayload.CODEC,
                 AtcTrainNamePayload::handle);
         registrar.playToServer(AtcScreenPayload.TYPE, AtcScreenPayload.CODEC,

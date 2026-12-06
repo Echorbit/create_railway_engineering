@@ -11,6 +11,7 @@ import com.echorbit.railwayengineering.network.AtcMapPayload;
 import com.echorbit.railwayengineering.network.AtcMarksPayload;
 import com.echorbit.railwayengineering.network.AtcRoutePayload;
 import com.echorbit.railwayengineering.registry.ModMenus;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -156,6 +157,19 @@ public class AtcMenu extends AbstractContainerMenu {
 
     private TrackRoute route;
 
+    /**
+     * Every way to the goal the server offered, best first, and which of them is in force.
+     *
+     * <p><b>The list is the server's answer to one question.</b> It arrives with the plan and is not
+     * rebuilt here, so an index in it names a way that existed when the answer was made. The chosen
+     * one is what the window draws and what the unit drives; the others are on the panel so that a
+     * driver can see, before setting off, that there was a shorter way in through the other throat.
+     */
+    private List<TrackRoute> ways = List.of();
+
+    /** Index into {@link #ways} of the plan in force; 0 when nothing has been planned. */
+    private int chosen;
+
     /** The name the current plan runs to; empty when there is none. */
     private String goal = "";
 
@@ -164,7 +178,8 @@ public class AtcMenu extends AbstractContainerMenu {
                    byte[] markBytes,
                    int originX, int originZ, String label, String trainName, String screenText,
                    int screenScroll, int screenColor, int carIndex,
-                   int carCount, TrackRoute route, List<RouteFinder.Place> places) {
+                   int carCount, TrackRoute route, List<RouteFinder.Place> places,
+                   List<TrackRoute> ways) {
         super(ModMenus.ATC.get(), id);
         this.pos = pos;
         this.unit = unit;
@@ -183,6 +198,12 @@ public class AtcMenu extends AbstractContainerMenu {
         this.carIndex = carIndex;
         this.carCount = Math.max(1, carCount);
         this.route = route == null ? TrackRoute.NONE : route;
+        this.ways = ways == null ? List.of() : ways;
+        // The window opens on the way the train is actually going to take, not on the first of the
+        // list: a reopened window showing the plan marked "1" while the unit is driving the second
+        // one is the sort of disagreement a dispatcher only notices after the train has gone.
+        int chosenAt = this.ways.indexOf(this.route);
+        this.chosen = chosenAt < 0 ? 0 : chosenAt;
         this.places = places == null ? List.of() : places;
         addDataSlots(data);
         if (unit != null) {
@@ -225,11 +246,19 @@ public class AtcMenu extends AbstractContainerMenu {
         int carIndex = buf.readVarInt();
         int carCount = buf.readVarInt();
         byte[] routeBytes = buf.readByteArray();
+        int wayCount = buf.readVarInt();
+        List<TrackRoute> ways = new ArrayList<>();
+        if (wayCount >= 0 && wayCount <= 16) {
+            for (int i = 0; i < wayCount; i++) {
+                ways.add(TrackRoute.decode(buf.readByteArray(), originX, originZ));
+            }
+        }
         List<RouteFinder.Place> places = RouteFinder.readPlaces(buf, originX, originZ);
         return new AtcMenu(id, inventory, pos, null, map,
                 RouteMap.decodeStations(stationBytes), RouteMap.decodeCars(carBytes), markBytes,
                 originX, originZ, label, trainName, screenText, screenScroll, screenColor,
-                carIndex, carCount, TrackRoute.decode(routeBytes, originX, originZ), places);
+                carIndex, carCount, TrackRoute.decode(routeBytes, originX, originZ), places,
+                ways);
     }
 
     public BlockPos pos() {
@@ -287,6 +316,16 @@ public class AtcMenu extends AbstractContainerMenu {
     /** The plan being shown, or {@link TrackRoute#NONE}. */
     public TrackRoute route() {
         return route;
+    }
+
+    /** Every way the server offered for this goal, best first; empty when nothing is planned. */
+    public List<TrackRoute> ways() {
+        return ways;
+    }
+
+    /** Which of {@link #ways} is in force; 0 when nothing has been planned. */
+    public int chosen() {
+        return chosen;
     }
 
     /** The station the window is asking about, whether or not there is a way to it. */
@@ -573,29 +612,54 @@ public class AtcMenu extends AbstractContainerMenu {
         }
         String asked = StationPoint.clean(name);
         if (asked.isEmpty()) {
+            ways = List.of();
+            chosen = 0;
             route = TrackRoute.NONE;
             goal = "";
-            send(player, "", TrackRoute.NONE);
+            send(player, "", List.of());
             return;
         }
-        TrackRoute planned = unit.planRoute(asked);
-        route = planned;
+        List<TrackRoute> offered = unit.planRoutes(asked);
+        ways = offered;
+        chosen = 0;
+        route = offered.isEmpty() ? TrackRoute.NONE : offered.get(0);
         goal = asked;
-        send(player, asked, planned);
-        if (planned.refused() && planned.failure() != null) {
-            player.displayClientMessage(Component.translatable(planned.failure(), asked)
+        send(player, asked, offered);
+        if (route.refused() && route.failure() != null) {
+            player.displayClientMessage(Component.translatable(route.failure(), asked)
                     .withStyle(ChatFormatting.YELLOW), false);
         }
     }
 
-    /** Hand a plan to the window that asked for it, and to nobody else. */
-    private void send(Player player, String goal, TrackRoute planned) {
+    /**
+     * Take another of the ways on offer, from this window.
+     *
+     * <p>The index is resolved by the unit against the list it still holds, so a stale click on a
+     * list this window drew a minute ago changes nothing rather than selecting a plan that no longer
+     * exists. The window is answered with the same list it had, with its chosen index moved - and
+     * with the line redrawn, which is the only way a reader can tell the click was taken.
+     */
+    public void pick(Player player, int index) {
+        if (unit == null || index <= 0 || index >= ways.size()) {
+            return;
+        }
+        TrackRoute picked = unit.chooseRoute(index);
+        if (picked == route) {
+            return;
+        }
+        chosen = index;
+        route = picked;
+        send(player, goal, ways);
+    }
+
+    /** Hand the ways to the window that asked for them, and to nobody else. */
+    private void send(Player player, String goal, List<TrackRoute> routes) {
         if (!(player instanceof ServerPlayer server)) {
             return;
         }
         BlockPos origin = unit.mapOrigin();
         PacketDistributor.sendToPlayer(server,
-                AtcRoutePayload.of(pos, origin.getX(), origin.getZ(), goal, planned));
+                AtcRoutePayload.of(pos, origin.getX(), origin.getZ(), goal, routes));
     }
 
     /**
@@ -605,8 +669,10 @@ public class AtcMenu extends AbstractContainerMenu {
      * answer if it can say what X was, and the window has no other way to know which row the refusal
      * belongs to.
      */
-    public void acceptRoute(TrackRoute planned, String asked) {
-        route = planned == null ? TrackRoute.NONE : planned;
+    public void acceptRoutes(List<TrackRoute> offered, String asked) {
+        ways = offered == null ? List.of() : offered;
+        chosen = 0;
+        route = ways.isEmpty() ? TrackRoute.NONE : ways.get(0);
         goal = asked == null ? "" : asked;
     }
 

@@ -332,6 +332,23 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private TrackRoute route = TrackRoute.NONE;
 
     /**
+     * Every way to the destination that was last planned, best first.
+     *
+     * <p><b>Kept beside the plan rather than on the client.</b> The ways are chosen from by index,
+     * and an index is only a name for something if the list it indexes is the same list. Rebuilding
+     * the list when a choice arrives would let a window left open while the track was relaid choose
+     * way two of a plan the player never saw - which is the same class of mistake as a stale
+     * inventory slot. So the server holds the ways it offered, and a choice names one of them.
+     *
+     * <p>Held in memory and not saved, like the plan itself. The first entry is the plan the automatic
+     * side drives; the rest exist so that a driver can pick a different one before setting off.
+     */
+    private List<TrackRoute> ways = List.of();
+
+    /** How many ways one plan offers: enough to show a choice, few enough to read at a glance. */
+    private static final int WAYS = 3;
+
+    /**
      * The automatic side: the arithmetic that turns a plan into handle positions.
      *
      * <p>Not saved, for the same reason the plan is not: it describes a journey somebody asked for
@@ -1172,33 +1189,80 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Plan a route from this train's position to the station of that name.
+     * Plan every way from this train's position to the station of that name, best first.
      *
      * <p>Asked of this block because only this block knows where its car is in the world: the unit's
      * own coordinates are a plot coordinate that never moves, and a route measured from those would
      * be a route from a place the train has never been.
      *
-     * @return the route, or a refusal carrying the reason; never null
+     * <p>The train's heading goes with the question because a way that starts by running the other
+     * way is a way that needs the train turned round, and a train this long cannot always be turned.
+     * A unit that has never moved has no heading, and then the search treats both ends of the piece
+     * under it as possible - the answer is the way itself, and the sense of it is settled when the
+     * train moves.
+     *
+     * @return the ways, nearest first; a single refusal carrying the reason when there is no way
      */
-    public TrackRoute planRoute(String name) {
+    public List<TrackRoute> planRoutes(String name) {
         Level level = getLevel();
         if (level == null || level.isClientSide) {
-            return TrackRoute.NONE;
+            return List.of(TrackRoute.NONE);
         }
         // A new plan ends the old run. Planning is how a dispatcher changes his mind, and the one
         // thing that must not happen is a train continuing to follow the plan he has just replaced.
         if (autoRunning) {
             stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
         }
-        route = RouteFinder.plan(level, trainX(), trainZ(), name);
+        ways = RouteFinder.plans(level, trainX(), trainZ(), name, headingX(), headingZ(), WAYS);
+        route = ways.isEmpty() ? TrackRoute.NONE : ways.get(0);
+        resetPlan();
+        return ways;
+    }
+
+    /**
+     * Take the way at this index, out of the ones this unit last offered.
+     *
+     * <p>An index into a list the server still holds, not a route sent up from a window: the window's
+     * idea of the ways is as old as the packet that carried it, and a choice has to land on something
+     * that still exists. An index that does not resolve changes nothing, which is what a stale click
+     * deserves.
+     */
+    public TrackRoute chooseRoute(int index) {
+        if (index < 0 || index >= ways.size()) {
+            return route;
+        }
+        TrackRoute pick = ways.get(index);
+        if (pick == route || pick.refused() || pick.empty()) {
+            return route;
+        }
+        // Changing the way a run is following is changing the plan, so it ends the run for the same
+        // reason {@link #planRoutes} does: the train must not carry on along a line nobody chose.
+        if (autoRunning) {
+            stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
+        }
+        route = pick;
+        resetPlan();
+        return route;
+    }
+
+    /** The ways this unit last offered, best first; empty when nothing has been planned. */
+    public List<TrackRoute> ways() {
+        return ways;
+    }
+
+    /**
+     * Forget what the last plan was granted and how far the controller had got.
+     *
+     * <p>A plan's authority is granted for the plan, so a plan that changes - or is replaced by
+     * another of its own ways - has none until it is asked for again. The hold itself is released by
+     * {@code stopAuto}, which every caller runs first when a run is in progress.
+     */
+    private void resetPlan() {
         pilot.reset();
-        // A new plan is a different route: whatever the last one was granted for no longer applies.
-        // The hold itself has already been released by stopAuto above, if there was a run.
         routeState = ROUTE_NONE;
         routeBlock = 0;
         routeSections = 0;
         holdTimer = 0;
-        return route;
     }
 
     /** The last plan made from this unit, or {@link TrackRoute#NONE}. */
@@ -1971,6 +2035,22 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return route.encode(origin.getX(), origin.getZ());
     }
 
+    /**
+     * The ways that plan came from, packed the same way.
+     *
+     * <p>Sent with the plan when a window opens, because a window reopened in the same session is
+     * showing the same set of choices: dropping them would make the alternatives look like something
+     * that only exists for as long as nobody closes the window.
+     */
+    public List<byte[]> wayBytes() {
+        BlockPos origin = mapOrigin();
+        List<byte[]> packed = new ArrayList<>(ways.size());
+        for (TrackRoute way : ways) {
+            packed.add(way.encode(origin.getX(), origin.getZ()));
+        }
+        return List.copyOf(packed);
+    }
+
     /** Every named station on this level, nearest first; for the window's destination list. */
     public List<RouteFinder.Place> placeList(int limit) {
         Level level = getLevel();
@@ -2399,7 +2479,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 mapData, stations, cars, RouteMap.encodeMarks(marks), mapOrigin().getX(),
                 mapOrigin().getZ(), label, trainName,
                 screenText, screenScroll, screenColor, carIndex, carCount, route,
-                placeList(com.echorbit.railwayengineering.menu.AtcMenu.PLACE_LIMIT));
+                placeList(com.echorbit.railwayengineering.menu.AtcMenu.PLACE_LIMIT), ways);
     }
 
     @Override
