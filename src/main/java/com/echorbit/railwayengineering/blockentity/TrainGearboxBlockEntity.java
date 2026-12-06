@@ -68,8 +68,13 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     private static final String TAG_DIRECTION = "direction";
     private static final String TAG_HELD = "held";
 
-    /** Largest requested speed, blocks per tick. 5 bpt is 100 m/s, well past any rail speed. */
-    public static final double MAX_CRUISE = 5.0;
+    /**
+     * Largest requested speed, blocks per tick.
+     *
+     * <p>{@link DriveControls#REQUEST_CEILING_MPS}, expressed in the unit the governor works in.
+     * 5 bpt is 100 m/s, well past any rail speed this mod is built around.
+     */
+    public static final double MAX_CRUISE = DriveControls.REQUEST_CEILING_MPS / 20.0;
 
     /** A cut survives three ticks without being refreshed; see the cab for the full reasoning. */
     private static final int HOLD_TICKS = 3;
@@ -1034,12 +1039,7 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
 
     /** The server's ceiling on shaft speed, which is also the gearbox's. */
     private float maxRpm() {
-        try {
-            return com.simibubi.create.infrastructure.config.AllConfigs.server().kinetics
-                    .maxRotationSpeed.get();
-        } catch (Throwable t) {
-            return 256f;
-        }
+        return DriveControls.maxRotationSpeed();
     }
 
     // ---------------------------------------------------------------- panel data
@@ -1649,6 +1649,67 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         float supply = Math.max(1f, upstreamCapacity);
         int percent = (int) Math.floor(stress / supply * 100.0);
         return Math.max(1, Math.min(100, percent));
+    }
+
+    /**
+     * The stress already standing on the source's own network, in Create's stress units.
+     *
+     * <p><b>What this is and is not.</b> The gearbox declares no stress impact, so the train never
+     * appears on this figure: this is what the source is carrying <em>besides</em> the locomotive -
+     * a pump, a workshop, a second gearbox on the same shaft. It is the one reading that answers
+     * "is the engine already busy", which no figure on the output side can answer.
+     *
+     * <p>Read from the network rather than from the capacity, because {@code calculateCapacity}
+     * sums what the sources could give and says nothing about what is being spent.
+     */
+    public float supplyStress() {
+        if (getLevel() == null) {
+            return 0;
+        }
+        BlockEntity be = blockAt(inputPos());
+        if (!(be instanceof KineticBlockEntity kinetic) || be.isRemoved() || !kinetic.hasNetwork()) {
+            return 0;
+        }
+        try {
+            KineticNetwork network = kinetic.getOrCreateNetwork();
+            return network == null ? 0 : Math.max(0, network.calculateStress());
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * How much of the source's rated power the drive line is actually using, as a percentage.
+     *
+     * <p><b>Why this is not the same number as {@link #outputLoad()}.</b> Torque utilisation and
+     * power utilisation are two different questions, and the two answers are what diagnose a train
+     * that will not reach its speed. Power is torque times speed, so the ratio here is the load
+     * percentage multiplied by how far up the shaft is to its ceiling:
+     *
+     * <ul>
+     *   <li>high torque, low power - the shaft is slow: starting, climbing, or held by something
+     *       that is not the rating;</li>
+     *   <li>low torque, high power - running light at speed;</li>
+     *   <li>both at a hundred - the machine is at its limit on both counts, which is where a
+     *       rating set from {@link DriveControls#theoreticalMaxMps()} puts it on level track.</li>
+     * </ul>
+     *
+     * <p>Unit-free on purpose: Create's stress is dimensionless, so there is no wattage to quote
+     * and a made-up one would be worse than a ratio.
+     */
+    public int powerLoad() {
+        float stress = outputStress();
+        if (stress <= 0 || upstreamCapacity <= 0) {
+            return 0;
+        }
+        double shaft = Math.abs(outputRpm) / Math.max(1f, maxRpm());
+        int percent = (int) Math.floor(stress / upstreamCapacity * shaft * 100.0);
+        return Math.max(0, Math.min(100, percent));
+    }
+
+    /** The fastest this drive line can take a train, metres per second; see the console's rating. */
+    public double theoreticalMps() {
+        return DriveControls.theoreticalMaxMps();
     }
 
     /**

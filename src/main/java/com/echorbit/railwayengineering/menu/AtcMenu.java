@@ -68,7 +68,10 @@ public class AtcMenu extends AbstractContainerMenu {
     public static final int DATA_AUTO_STOP = 9;
     public static final int DATA_AUTO_REMAIN = 10;
     public static final int DATA_AUTO_TARGET = 11;
-    public static final int DATA_COUNT = 12;
+    public static final int DATA_ROUTE_STATE = 12;
+    public static final int DATA_ROUTE_BLOCK = 13;
+    public static final int DATA_ROUTE_SECTIONS = 14;
+    public static final int DATA_COUNT = 15;
 
     /** Scale of the heading slots: a unit vector, to three places. */
     private static final int HEADING_FIXED = 1000;
@@ -176,6 +179,9 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_AUTO_STOP, unit.autoStopIndex());
             data.set(DATA_AUTO_REMAIN, unit.autoRemainTenths());
             data.set(DATA_AUTO_TARGET, unit.autoTargetTenths());
+            data.set(DATA_ROUTE_STATE, unit.routeStateIndex());
+            data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
+            data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
         }
     }
 
@@ -332,6 +338,21 @@ public class AtcMenu extends AbstractContainerMenu {
         return data.get(DATA_AUTO_TARGET);
     }
 
+    /** Whether the plan is this train's to run: 0 none offered, 1 held, 2 refused. */
+    public int routeState() {
+        return data.get(DATA_ROUTE_STATE);
+    }
+
+    /** The block that stood in the way of the last offer, or 0. */
+    public int routeBlock() {
+        return data.get(DATA_ROUTE_BLOCK);
+    }
+
+    /** How many blocks the held route covers. */
+    public int routeSections() {
+        return data.get(DATA_ROUTE_SECTIONS);
+    }
+
     /**
      * Take a newly cut picture.
      *
@@ -362,7 +383,7 @@ public class AtcMenu extends AbstractContainerMenu {
             return;
         }
         String refusal = switch (action) {
-            case AtcCommandPayload.TAKE_LEAD -> unit.requestLead();
+            case AtcCommandPayload.TAKE_LEAD -> unit.requestLead(player);
             case AtcCommandPayload.TOGGLE_AUTO -> unit.toggleAuto();
             default -> null;
         };
@@ -415,6 +436,23 @@ public class AtcMenu extends AbstractContainerMenu {
             return;
         }
         String refusal = unit.setTractionCut(index, cut, player);
+        if (refusal != null && !refusal.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable(refusal).withStyle(ChatFormatting.YELLOW), true);
+        }
+    }
+
+    /**
+     * Cut one of the train's locomotives out of the train pipe, from this window.
+     *
+     * <p>The same index discipline as the traction switch: resolved by the unit against a list it
+     * rebuilds, so a stale window cuts nothing rather than cutting the wrong car.
+     */
+    public void setBrakeCut(Player player, int index, boolean cut) {
+        if (unit == null) {
+            return;
+        }
+        String refusal = unit.setBrakeCut(index, cut, player);
         if (refusal != null && !refusal.isEmpty()) {
             player.displayClientMessage(
                     Component.translatable(refusal).withStyle(ChatFormatting.YELLOW), true);
@@ -533,6 +571,9 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_AUTO_STOP, unit.autoStopIndex());
             data.set(DATA_AUTO_REMAIN, unit.autoRemainTenths());
             data.set(DATA_AUTO_TARGET, unit.autoTargetTenths());
+            data.set(DATA_ROUTE_STATE, unit.routeStateIndex());
+            data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
+            data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
             if (unit.mapEpoch() != mapEpoch && owner instanceof ServerPlayer server) {
                 // A new capture: the railway has moved under the window, or new track was laid near
                 // it. Sent only to this player, and only while their window is open, because the

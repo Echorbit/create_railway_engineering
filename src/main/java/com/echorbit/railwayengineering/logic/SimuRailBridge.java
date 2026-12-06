@@ -54,6 +54,13 @@ public final class SimuRailBridge {
     private static Method hasStraightExit;
     private static Method getTrackSwitch;
     private static Method getCurrentExit;
+    private static Field straightExitField;
+    private static Field leftExitField;
+    private static Field rightExitField;
+
+    /** SimuRail's RPM-to-speed factor, m/s per RPM; {@link Double#NaN} until read. */
+    private static double axleFactor = Double.NaN;
+    private static boolean axleFactorResolved;
 
     private SimuRailBridge() {
     }
@@ -182,6 +189,50 @@ public final class SimuRailBridge {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
             return Double.NaN;
         }
+    }
+
+    // ------------------------------------------------------------ speed factor
+
+    /**
+     * How many metres per second of train speed one RPM of shaft speed asks for.
+     *
+     * <p><b>This is the only speed conversion in the game, and it is a config value.</b>
+     * SimuRail's {@code PhysicsBogeyAxle} sets
+     * {@code targetSpeed = axleTargetSpeedFactor * bogey.getSpeed()} on every tick, so the shaft
+     * speed is a <em>speed command</em> and this factor is the unit it is expressed in. It does not
+     * depend on the wheel radius - the radius only scales the visual rotation of the wheel
+     * ({@code getWheelAngle}) - so a bigger bogey does not run faster for the same RPM.
+     *
+     * <p><b>Why read it rather than hard-code 0.25.</b> A pack that tunes the factor changes what
+     * every locomotive is worth, and a construction speed derived from the default would then be
+     * wrong by the same ratio. Ghost-loading the config class is cheap and happens once.
+     *
+     * @return metres per second per RPM; 0.25 when SimuRail is absent or the config moved
+     */
+    public static double axleSpeedFactor() {
+        if (axleFactorResolved) {
+            return axleFactor;
+        }
+        axleFactorResolved = true;
+        axleFactor = 0.25;
+        if (!present()) {
+            return axleFactor;
+        }
+        try {
+            Class<?> config = Class.forName("com.crystaelix.simurail.config.SimurailConfig");
+            Object server = config.getMethod("server").invoke(null);
+            Object physics = server.getClass().getField("physics").get(server);
+            Object spec = physics.getClass().getField("axleTargetSpeedFactor").get(physics);
+            Object value = spec.getClass().getMethod("get").invoke(spec);
+            if (value instanceof Double d && d > 0) {
+                axleFactor = d;
+            }
+        } catch (Throwable t) {
+            // A config field that moved, or a pack that renamed the class: the default is still the
+            // value SimuRail ships, so the answer stays useful rather than missing.
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        return axleFactor;
     }
 
     // ------------------------------------------------------------ Bogey specs
@@ -334,6 +385,13 @@ public final class SimuRailBridge {
         // through the block entity rather than the graph because the machine stands next to the
         // block and asks about that block, not about a point id it would have to keep in step.
         getTrackSwitch = methodOrNull(be, "getTrackSwitch");
+        // The three roads' own far ends. Read as fields rather than through the public helpers:
+        // hasLeftExit() says a road was laid, not where it goes, and a route that has to be locked
+        // needs the direction. Both names live on the switch block entity in 0.1.4; a version that
+        // renames them simply leaves the directions unknown, which is reported by the null return.
+        straightExitField = fieldOrNull(be, "straightExit");
+        leftExitField = fieldOrNull(be, "leftExit");
+        rightExitField = fieldOrNull(be, "rightExit");
         getCurrentExit = null;
         try {
             Class<?> edgePoint = Class.forName(
@@ -347,6 +405,17 @@ public final class SimuRailBridge {
     private static Method methodOrNull(Class<?> owner, String name, Class<?>... args) {
         try {
             return owner.getMethod(name, args);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** A declared field made readable, or null when this version of SimuRail has renamed it. */
+    private static Field fieldOrNull(Class<?> owner, String name) {
+        try {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
         } catch (Throwable t) {
             return null;
         }
@@ -563,6 +632,58 @@ public final class SimuRailBridge {
             }
             double dx = (double) at.getX() - pos.getX();
             double dz = (double) at.getZ() - pos.getZ();
+            double span = Math.hypot(dx, dz);
+            return span < 1.0e-3 ? null : new double[]{dx / span, dz / span};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Where each of a switch's three roads goes, as unit vectors {@code {x, z}}, indexed
+     * {@code 0} straight, {@code 1} left, {@code 2} right; a null entry means that road was never
+     * laid.
+     *
+     * <p><b>Why all three and not just the one in use.</b> A route has to be told which road to hold,
+     * and the only way to know which of the three its plan needs is to compare the plan's direction
+     * with the three roads' directions. The switch's current exit answers a different question - is
+     * the indication right - and cannot stand in for this one.
+     *
+     * <p>Measured from the switch block to the far end of each road, the same chord the running
+     * check uses: on a curve it points along the chord rather than along the rail, which is plenty
+     * for telling three roads apart.
+     *
+     * @return the directions, or null when this position holds no switch or the roads cannot be
+     *         read at all
+     */
+    public static double[][] exitDirections(net.minecraft.world.level.Level level,
+                                            net.minecraft.core.BlockPos pos) {
+        if (!present() || pos == null || level == null) {
+            return null;
+        }
+        resolveSwitch();
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        return new double[][]{
+                exitDirection(be, straightExitField, pos),
+                exitDirection(be, leftExitField, pos),
+                exitDirection(be, rightExitField, pos)};
+    }
+
+    /** One road's direction, or null when that road has no far end to measure to. */
+    private static double[] exitDirection(Object be, Field field, net.minecraft.core.BlockPos pos) {
+        if (field == null) {
+            return null;
+        }
+        try {
+            Object at = field.get(be);
+            if (!(at instanceof net.minecraft.core.Vec3i exit)) {
+                return null;
+            }
+            double dx = (double) exit.getX() - pos.getX();
+            double dz = (double) exit.getZ() - pos.getZ();
             double span = Math.hypot(dx, dz);
             return span < 1.0e-3 ? null : new double[]{dx / span, dz / span};
         } catch (Throwable t) {

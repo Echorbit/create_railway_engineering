@@ -47,7 +47,76 @@ public final class DriveControls {
     /** Standing still, for the reverser interlock. */
     public static final double STANDSTILL = 0.5;
 
+    /**
+     * The largest speed a gearbox may be asked to hold, metres per second.
+     *
+     * <p>A request ceiling, not a physical one: it exists so that a wild setting cannot ask the
+     * governor for a shaft speed past anything a kinetic network can turn at. It is expressed in
+     * m/s because that is the unit the console and the panels use, and converted to blocks per tick
+     * where the governor wants it.
+     */
+    public static final double REQUEST_CEILING_MPS = 100.0;
+
+    /**
+     * Create's shaft ceiling, read once.
+     *
+     * <p>Not zero-initialised as "unset": the config cannot hold a ceiling of zero, so a zero here
+     * means "not read yet" and needs no second flag. Cached because this is asked every tick by
+     * every console on every locomotive, and a config lookup per tick per desk is a cost paid for a
+     * number that only changes when the pack is reloaded.
+     */
+    private static volatile float shaftCeiling;
+
     private DriveControls() {
+    }
+
+    /**
+     * The fastest a kinetic network can turn, RPM.
+     *
+     * <p>Create's own server setting, and the hard ceiling on train speed: the governor asks the
+     * gearbox for a shaft speed and can ask for no more than this. Read rather than assumed, because
+     * a pack that raises it raises every locomotive's top speed with it.
+     *
+     * @return RPM; 256, Create's own default, when the config cannot be read
+     */
+    public static float maxRotationSpeed() {
+        float known = shaftCeiling;
+        if (known > 0) {
+            return known;
+        }
+        float read;
+        try {
+            read = com.simibubi.create.infrastructure.config.AllConfigs.server().kinetics
+                    .maxRotationSpeed.get();
+        } catch (Throwable t) {
+            read = 256f;
+        }
+        shaftCeiling = read;
+        return read;
+    }
+
+    /**
+     * The fastest this driveline can take a train on level track, metres per second.
+     *
+     * <p><b>Speed is commanded in RPM, so the ceiling is a shaft speed.</b> SimuRail sets
+     * {@code targetSpeed = axleTargetSpeedFactor * bogey.getSpeed()}, so the top speed is the top
+     * shaft speed times that factor and nothing else. Stress is <em>not</em> in this calculation:
+     * stress is torque, and torque buys acceleration, gradient climbing and the ability to start at
+     * all - it does not buy speed. A locomotive with a huge engine and the same shaft ceiling runs
+     * at exactly the same top speed as a weak one, and gets there sooner.
+     *
+     * <p><b>What this is for.</b> The console's rating is a plate value: the speed the far end of
+     * the throttle means. Left at a round number it is usually a lie in one direction or the other,
+     * so this is the number the plate should carry - the one the machine can actually reach.
+     *
+     * <p>Two limits apply and the lower wins: the shaft ceiling just described, and
+     * {@link #REQUEST_CEILING_MPS}. The result is then clamped to the rating range, so a pack that
+     * lifts the shaft ceiling past {@link #MAX_MAX_MPS} reads as the rating maximum rather than as a
+     * number the console cannot hold.
+     */
+    public static double theoreticalMaxMps() {
+        double byShaft = maxRotationSpeed() * SimuRailBridge.axleSpeedFactor();
+        return clampMax(Math.min(byShaft, REQUEST_CEILING_MPS));
     }
 
     public static double clamp01(double value) {

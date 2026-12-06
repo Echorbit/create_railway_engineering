@@ -317,6 +317,8 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             buffer.writeVarInt(cab.reverser());
             buffer.writeBoolean(cab.stepped());
             buffer.writeFloat((float) cab.maxMps());
+            buffer.writeBoolean(cab.maxAuto());
+            buffer.writeFloat((float) cab.ratedMaxMps());
             for (int i = 0; i < CabPanel.SWITCHES; i++) {
                 buffer.writeBoolean(cab.switchOn(i));
             }

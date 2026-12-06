@@ -71,7 +71,16 @@ public enum CabControl {
      */
     SWITCH_STAMP(19),
     /** Let switch {@code index} reach the whole level: {@code value} 1 means yes, 0 means no. */
-    SWITCH_RANGE(20);
+    SWITCH_RANGE(20),
+    /**
+     * Whether the rating follows the driveline: {@code value} 1 means automatic, 0 means the number
+     * on the plate stands.
+     *
+     * <p>Automatic means {@link DriveControls#theoreticalMaxMps()}, computed on the server and
+     * written to every desk of the consist like any other shared rating. Dragging the slider turns
+     * it off, because a hand on the slider is a driver saying what the plate should read.
+     */
+    MAX_SPEED_AUTO(21);
 
     private final int id;
 

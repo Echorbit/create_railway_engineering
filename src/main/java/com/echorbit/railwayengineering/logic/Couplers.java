@@ -33,12 +33,27 @@ public final class Couplers {
     private static final String COUPLER_CLASS =
             "com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity";
 
+    private static final String COUPLER_INTERFACE =
+            "com.crystaelix.simurail.content.automatic_coupler.AutomaticCoupler";
+
     private static boolean resolved;
     private static boolean available;
     private static String lastError = "";
     private static Field partnerSubLevelId;
     private static Method removeCouplerPartner;
     private static Method isPowered;
+
+    /**
+     * Bound on the interface rather than on the plain class, and the field looked up per class.
+     *
+     * <p>SimuRail's copycat coupler is a sibling of the plain one - same fields and same interface,
+     * different superclass - so a method or field resolved against the plain class throws on it. The
+     * old binding found the coupler (the name still ends in "AutomaticCouplerBlockEntity"), then
+     * failed on the very next call and reported nothing, which is why a train coupled with disguised
+     * couplers could not be uncoupled from the window either.
+     */
+    private static Class<?> couplerInterface;
+    private static final Map<Class<?>, Field> partnerFields = new java.util.HashMap<>();
 
     /**
      * The couplers found are powered, so releasing them would last one tick.
@@ -63,8 +78,15 @@ public final class Couplers {
             Class<?> coupler = Class.forName(COUPLER_CLASS);
             partnerSubLevelId = coupler.getDeclaredField("partnerSubLevelID");
             partnerSubLevelId.setAccessible(true);
-            removeCouplerPartner = coupler.getMethod("removeCouplerPartner");
-            isPowered = coupler.getMethod("isPowered");
+            Class<?> declared = coupler;
+            try {
+                couplerInterface = Class.forName(COUPLER_INTERFACE);
+                declared = couplerInterface;
+            } catch (Throwable ignored) {
+                couplerInterface = null;
+            }
+            removeCouplerPartner = declared.getMethod("removeCouplerPartner");
+            isPowered = declared.getMethod("isPowered");
             available = true;
         } catch (Throwable t) {
             available = false;
@@ -147,12 +169,8 @@ public final class Couplers {
     private static List<BlockEntity> between(Level level, UUID mine, UUID other) {
         List<BlockEntity> out = new ArrayList<>();
         for (BlockEntity coupler : couplersOf(level, mine)) {
-            try {
-                if (other.equals(partnerSubLevelId.get(coupler))) {
-                    out.add(coupler);
-                }
-            } catch (Throwable ignored) {
-                // One unreadable coupler does not stop the others
+            if (other.equals(partnerOf(coupler))) {
+                out.add(coupler);
             }
         }
         return out;
@@ -166,10 +184,49 @@ public final class Couplers {
             return out;
         }
         for (BlockEntity be : blocks.values()) {
-            if (be.getClass().getName().endsWith("AutomaticCouplerBlockEntity")) {
+            if (SableBogeys.isCoupler(be)) {
                 out.add(be);
             }
         }
         return out;
+    }
+
+    /**
+     * The partner this coupler records, read from the field on its own class.
+     *
+     * <p>Null rather than a throw: an unreadable coupler is one joint this class will not release,
+     * and the rest of the train is still releasable.
+     */
+    private static UUID partnerOf(BlockEntity be) {
+        Field field = partnerField(be.getClass());
+        if (field == null) {
+            return null;
+        }
+        try {
+            Object value = field.get(be);
+            return value instanceof UUID id ? id : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Field partnerField(Class<?> type) {
+        synchronized (partnerFields) {
+            if (partnerFields.containsKey(type)) {
+                return partnerFields.get(type);
+            }
+            Field found = null;
+            for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    found = c.getDeclaredField("partnerSubLevelID");
+                    found.setAccessible(true);
+                    break;
+                } catch (NoSuchFieldException ignored) {
+                    // Keep walking: a subclass may inherit the plain coupler's field.
+                }
+            }
+            partnerFields.put(type, found);
+            return found;
+        }
     }
 }

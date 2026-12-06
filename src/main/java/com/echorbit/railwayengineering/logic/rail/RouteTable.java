@@ -1,0 +1,319 @@
+package com.echorbit.railwayengineering.logic.rail;
+
+import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
+import com.echorbit.railwayengineering.logic.SimuRailBridge;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+
+/**
+ * The route table: every plan in a dimension, granted to a train as a whole or refused as a whole.
+ *
+ * <p><b>The problem it answers.</b> Block sections stop a train entering occupied track, but they are
+ * granted one at a time and as far ahead as a braking curve reaches. On a single track meeting head
+ * on, two automatic trains each claim the stretch within their own braking distance, find it taken,
+ * and stop - each holding exactly the piece the other needs. Neither is wrong; the arrangement is.
+ * A railway has always solved this somewhere above the block: a signal box offers a route, one
+ * train is given it end to end, and every other train is held at the entrance until the road is
+ * free again.
+ *
+ * <p><b>So a route is offered, not accumulated.</b> The plan already knows every piece of track it
+ * runs over; granting it means writing this train down for all of them at once, and refusing it
+ * means writing nothing. The train that asks first takes the line, and the train that asks second is
+ * stopped at the entrance of the first block of its route rather than in the middle of the argument.
+ *
+ * <p><b>A route is two lists.</b> The block sections it runs through, and the position each switch
+ * on it has to hold. Both come out of the plan: the sections from the chain of edges the search
+ * walked, the switch positions from comparing the plan's direction at each machine with the three
+ * roads the switch actually has. A route whose switches are not set for it is not a route, so the
+ * machines are driven here - the same soft lock the machine itself applies, only decided by the
+ * route rather than by a player walking up to the box.
+ *
+ * <p><b>Held as a lease, like the blocks underneath.</b> Nothing here has to notice a train that
+ * stopped, a unit that was broken off, or a chunk that unloaded: a route that is not renewed lapses
+ * within five seconds, and the line is somebody else's. The lease is renewed from the tick loop of
+ * the unit that owns it, which is the only thing that knows the run is still on.
+ *
+ * <p><b>What this is not.</b> It is not an interlocking: a player can still throw a switch, and the
+ * only answer to that is the machine putting it back and reporting, exactly as before. Nor does it
+ * replace the block layer - every section it holds is also a claim in {@link BlockNetwork}, so a
+ * train that is not on a route still stops for one, and a route's own train still stops for wheels
+ * standing in its way. This layer decides who owns the line; that layer decides what is physically
+ * on it.
+ *
+ * <p>Server side only, like every reader of a track graph.
+ */
+public final class RouteTable {
+
+    /** The line is not free: some block of the route belongs to somebody else, or has wheels in it. */
+    public static final String BLOCKED = "create_railway_engineering.atc.auto.refused.line";
+
+    /** The points are held for another route that needs them somewhere else. */
+    public static final String POINTS = "create_railway_engineering.atc.auto.refused.points";
+
+    /**
+     * How long a route survives without being renewed, in ticks.
+     *
+     * <p>Five seconds, matching the block lease and for the same reason: long enough that a unit
+     * renewing every four ticks cannot miss, short enough that a railway whose owner has gone is
+     * free again before anybody has to go looking for the reason.
+     */
+    private static final int LEASE = 100;
+
+    /** Cosine of forty-five degrees: a road this far off the plan is not the road the plan takes. */
+    private static final double SAME_ROAD = Math.cos(Math.toRadians(45));
+
+    /** One switch the route needs held, named by the machine that holds it. */
+    public record Setting(BlockPos machine, int target) {
+    }
+
+    /** One granted route: the track it runs over, the points it needs, and when it lapses. */
+    private record Held(List<Long> path, List<Setting> settings, long until) {
+    }
+
+    /**
+     * The answer to an offer.
+     *
+     * @param refusal  a translation key when the route was refused, or null when it was granted
+     * @param section  the block that stood in the way, or {@link BlockNetwork#NONE}
+     * @param sections how many blocks the route covers; 0 for a refusal
+     */
+    public record Answer(String refusal, int section, int sections) {
+
+        public boolean granted() {
+            return refusal == null;
+        }
+    }
+
+    /** Every hold, per dimension, keyed by the unit that asked for it. */
+    private static final Map<ResourceKey<Level>, Map<BlockPos, Held>> HOLDS = new ConcurrentHashMap<>();
+
+    private RouteTable() {
+    }
+
+    /**
+     * Offer a plan, and take the line if it is free.
+     *
+     * <p><b>All or nothing.</b> Every section is checked before any of them is written, and every
+     * switch is resolved before any of them is driven: a route granted halfway would leave a train
+     * believing it holds track it was refused, which is worse than no route at all.
+     *
+     * @param seat the unit asking, which is what renews and releases the hold
+     * @param mine every car of the train, by sub-level
+     * @param route the plan; its edge chain is what names the blocks
+     * @param pilot the plan loaded into the controller, read for geometry only
+     */
+    public static Answer grant(Level level, BlockPos seat, Set<UUID> mine, TrackRoute route,
+                               AutoPilot pilot) {
+        if (level == null || seat == null) {
+            return new Answer(BLOCKED, BlockNetwork.NONE, 0);
+        }
+        Map<BlockPos, Held> holds = HOLDS.computeIfAbsent(level.dimension(),
+                key -> new ConcurrentHashMap<>());
+        long now = level.getGameTime();
+        holds.entrySet().removeIf(entry -> entry.getValue().until() <= now);
+
+        List<Long> path = route == null ? List.of() : route.path();
+        List<Integer> sections = BlockNetwork.sectionsOf(level, path);
+        int blocked = BlockNetwork.blocked(level, mine, sections);
+        if (blocked != BlockNetwork.NONE) {
+            return new Answer(BLOCKED, blocked, 0);
+        }
+        List<Setting> settings = settings(level, pilot);
+        if (conflict(holds, seat, settings)) {
+            return new Answer(POINTS, BlockNetwork.NONE, 0);
+        }
+        // Written first, then the machines: a switch driven for a route that then failed to take its
+        // blocks would be a switch held for a train that is not coming.
+        BlockNetwork.hold(level, mine, sections, LEASE);
+        apply(level, settings);
+        holds.put(seat.immutable(), new Held(path, settings, now + LEASE));
+        return new Answer(null, BlockNetwork.NONE, sections.size());
+    }
+
+    /**
+     * Extend a hold for another lease, which is what the running train does every few ticks.
+     *
+     * <p>The blocks are re-resolved from the edge chain rather than remembered as numbers: relaying
+     * track rebuilds the partition and renumbers it, and a route renewing yesterday's numbers would
+     * be holding somebody else's block while its own went free.
+     *
+     * <p>The points are driven again here as well, because at grant time a switch far down a long
+     * route is usually in a chunk nobody has loaded yet and cannot be told anything. Renewing is the
+     * pass that catches it as the train approaches - the machine skips a switch already in position,
+     * so this costs one block lookup per switch per renewal and writes nothing when there is nothing
+     * to write.
+     *
+     * @return whether the hold still exists; false once it has lapsed
+     */
+    public static boolean renew(Level level, BlockPos seat, Set<UUID> mine) {
+        if (level == null || seat == null) {
+            return false;
+        }
+        Map<BlockPos, Held> holds = HOLDS.get(level.dimension());
+        if (holds == null) {
+            return false;
+        }
+        long now = level.getGameTime();
+        holds.entrySet().removeIf(entry -> entry.getValue().until() <= now);
+        Held held = holds.get(seat);
+        if (held == null) {
+            return false;
+        }
+        BlockNetwork.hold(level, mine, BlockNetwork.sectionsOf(level, held.path()), LEASE);
+        apply(level, held.settings());
+        holds.put(seat, new Held(held.path(), held.settings(), now + LEASE));
+        return true;
+    }
+
+    /**
+     * Give the line back.
+     *
+     * <p>Called when a run ends. The switches are left where the route put them, deliberately: a
+     * switch that springs back to nothing the moment a train passes would be a switch the next train
+     * has to stop and wait for, and real points stay where they were last thrown until something
+     * asks for them.
+     */
+    public static void release(Level level, BlockPos seat, Set<UUID> mine) {
+        if (level == null) {
+            return;
+        }
+        Map<BlockPos, Held> holds = HOLDS.get(level.dimension());
+        if (holds != null && seat != null) {
+            holds.remove(seat);
+        }
+        BlockNetwork.release(level, mine);
+    }
+
+    /**
+     * Whether another route already needs one of these switches somewhere else.
+     *
+     * <p>Only switches conflict here, not blocks: a block another route holds is already occupied as
+     * far as {@link BlockNetwork#blocked} is concerned, and asking twice would be a second way for
+     * the same line to say no.
+     */
+    private static boolean conflict(Map<BlockPos, Held> holds, BlockPos seat, List<Setting> settings) {
+        if (settings.isEmpty()) {
+            return false;
+        }
+        for (Map.Entry<BlockPos, Held> entry : holds.entrySet()) {
+            if (entry.getKey().equals(seat)) {
+                continue;
+            }
+            for (Setting wanted : settings) {
+                for (Setting taken : entry.getValue().settings()) {
+                    if (!taken.machine().equals(wanted.machine())) {
+                        continue;
+                    }
+                    if (taken.target() != wanted.target()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The switches this plan needs, and where each has to be.
+     *
+     * <p><b>The whole plan, not the braking horizon.</b> A route is granted once and then renewed, so
+     * the switches are resolved right to the destination: a train should never haul up at a switch
+     * its own route could have prepared an hour ago.
+     *
+     * <p><b>Found along the plan, decided by direction.</b> Each machine beside the route is asked
+     * which of its three roads points the way the train will go; a switch whose roads none of them
+     * match is not a switch this plan passes through - the sample's ten-block reach can catch a
+     * machine on a neighbouring line - and is left alone rather than refused. A route is refused for
+     * track, which is knowable; a switch this mod cannot read is a machine that reports itself, as
+     * it always has.
+     */
+    private static List<Setting> settings(Level level, AutoPilot pilot) {
+        if (level == null || pilot == null) {
+            return List.of();
+        }
+        double from = pilot.along();
+        List<Setting> out = new ArrayList<>();
+        for (PointMachineIndex.Sample sample
+                : PointMachineIndex.onPlan(level, pilot, from, from + pilot.remaining())) {
+            if (!level.isLoaded(sample.pos())) {
+                continue;
+            }
+            BlockEntity block = level.getBlockEntity(sample.pos());
+            if (!(block instanceof PointMachineBlockEntity machine) || machine.isRemoved()) {
+                continue;
+            }
+            BlockPos point = machine.switchPos();
+            if (point == null) {
+                continue;
+            }
+            double[][] roads = SimuRailBridge.exitDirections(level, point);
+            if (roads == null) {
+                continue;
+            }
+            int target = -1;
+            double best = SAME_ROAD;
+            for (int i = 0; i < roads.length; i++) {
+                double[] road = roads[i];
+                if (road == null) {
+                    continue;
+                }
+                double dot = sample.dirX() * road[0] + sample.dirZ() * road[1];
+                if (dot >= best) {
+                    best = dot;
+                    target = i;
+                }
+            }
+            if (target < 0) {
+                continue;
+            }
+            out.add(new Setting(sample.pos(), target));
+        }
+        return List.copyOf(out);
+    }
+
+    /** Tell every machine on the route which road to hold. A machine out of the world is skipped. */
+    private static void apply(Level level, List<Setting> settings) {
+        for (Setting setting : settings) {
+            if (!level.isLoaded(setting.machine())) {
+                continue;
+            }
+            BlockEntity block = level.getBlockEntity(setting.machine());
+            if (block instanceof PointMachineBlockEntity machine && !machine.isRemoved()) {
+                machine.setTarget(setting.target());
+            }
+        }
+    }
+
+    /** One line about the route table, for the probe command. */
+    public static String summary(Level level) {
+        Map<BlockPos, Held> holds = level == null ? null : HOLDS.get(level.dimension());
+        if (holds == null || holds.isEmpty()) {
+            return "no routes granted";
+        }
+        long now = level.getGameTime();
+        holds.entrySet().removeIf(entry -> entry.getValue().until() <= now);
+        return holds.size() + " route(s) granted";
+    }
+
+    /** Every held route's blocks, for the probe command; keyed by the seat that holds it. */
+    public static Map<BlockPos, List<Integer>> held(Level level) {
+        Map<BlockPos, Held> holds = level == null ? null : HOLDS.get(level.dimension());
+        if (holds == null) {
+            return Map.of();
+        }
+        Map<BlockPos, List<Integer>> out = new HashMap<>();
+        for (Map.Entry<BlockPos, Held> entry : holds.entrySet()) {
+            out.put(entry.getKey(), BlockNetwork.sectionsOf(level, entry.getValue().path()));
+        }
+        return out;
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "create_railway_engineering:block/dispatch_screen", "y": 180 },
+    "facing=east": { "model": "create_railway_engineering:block/dispatch_screen", "y": 270 },
+    "facing=south": { "model": "create_railway_engineering:block/dispatch_screen" },
+    "facing=west": { "model": "create_railway_engineering:block/dispatch_screen", "y": 90 }
+  }
+}

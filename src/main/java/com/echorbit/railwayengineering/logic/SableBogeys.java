@@ -87,7 +87,20 @@ public final class SableBogeys {
     private static Level linkLevel;
     private static long linkTick = Long.MIN_VALUE;
     private static Map<java.util.UUID, Set<java.util.UUID>> links = Map.of();
-    private static Field partnerSubLevelID;
+
+    /**
+     * The coupler interface, and the partner field looked up per class.
+     *
+     * <p><b>The disguised coupler is a sibling, not a subclass.</b> SimuRail ships a copycat form of
+     * the automatic coupler whose block entity extends Create's copycat block entity and re-declares
+     * every coupler field, rather than extending the plain coupler. A {@code Field} taken from the
+     * plain class therefore answers "object is not an instance of the declaring class" when handed a
+     * disguised coupler, and the reflection that used to read one fixed field silently linked
+     * nothing - a train coupled with disguised couplers looked uncoupled to everything downstream.
+     * The interface is what both implement; the field has to come from the instance's own class.
+     */
+    private static Class<?> couplerInterface;
+    private static final Map<Class<?>, Field> partnerFields = new java.util.HashMap<>();
 
     /**
      * Sable's own answer to "which sub-level owns this block entity", used as the second route when
@@ -140,10 +153,15 @@ public final class SableBogeys {
             Class<?> massData = Class.forName("dev.ryanhcode.sable.api.physics.mass.MassData");
             getMass = massData.getMethod("getMass");
             getCenterOfMass = massData.getMethod("getCenterOfMass");
-            Class<?> coupler = Class.forName(
-                    "com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity");
-            partnerSubLevelID = coupler.getDeclaredField("partnerSubLevelID");
-            partnerSubLevelID.setAccessible(true);
+            Class.forName("com.crystaelix.simurail.content.automatic_coupler.AutomaticCouplerBlockEntity");
+            try {
+                // Optional: without it the name test below still recognises both forms, and the
+                // per-class field lookup is what actually makes the disguised one readable.
+                couplerInterface = Class.forName(
+                        "com.crystaelix.simurail.content.automatic_coupler.AutomaticCoupler");
+            } catch (Throwable ignored) {
+                couplerInterface = null;
+            }
             available = true;
             // Optional second route; a failure here must not take the whole class down with it.
             try {
@@ -603,6 +621,71 @@ public final class SableBogeys {
     }
 
     /**
+     * Whether a block entity on a car is an automatic coupler, in either form.
+     *
+     * <p>The interface is the reliable test now that the disguised form exists; the name test stays
+     * as the fallback for a SimuRail old enough not to have one.
+     */
+    public static boolean isCoupler(BlockEntity be) {
+        resolve();
+        if (be == null) {
+            return false;
+        }
+        if (couplerInterface != null && couplerInterface.isInstance(be)) {
+            return true;
+        }
+        return be.getClass().getName().endsWith("AutomaticCouplerBlockEntity");
+    }
+
+    /**
+     * The sub-level a coupler says it is joined to, or null.
+     *
+     * <p>Read from the field on the coupler's own class, cached per class: the two forms declare the
+     * field separately, and a field from the wrong class throws instead of answering.
+     */
+    public static java.util.UUID partnerOf(BlockEntity be) {
+        resolve();
+        if (be == null) {
+            return null;
+        }
+        Field field = partnerField(be.getClass());
+        if (field == null) {
+            return null;
+        }
+        try {
+            Object value = field.get(be);
+            return value instanceof java.util.UUID id ? id : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Field partnerField(Class<?> type) {
+        synchronized (partnerFields) {
+            if (partnerFields.containsKey(type)) {
+                return partnerFields.get(type);
+            }
+            Field found = null;
+            for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    found = c.getDeclaredField("partnerSubLevelID");
+                    found.setAccessible(true);
+                    break;
+                } catch (NoSuchFieldException ignored) {
+                    // The plain coupler's field, bound at resolve time, is the last resort below.
+                }
+            }
+            if (found != null && !found.getDeclaringClass().isAssignableFrom(type)) {
+                // The walk found nothing on this class or its parents; the plain class's field is
+                // only valid for instances of that class, which the check rejects here.
+                found = null;
+            }
+            partnerFields.put(type, found);
+            return found;
+        }
+    }
+
+    /**
      * Forget the coupling graph worked out for this tick.
      *
      * <p><b>Needed because a coupling can be changed by us.</b> The graph is cached per tick on the
@@ -661,12 +744,11 @@ public final class SableBogeys {
                         continue;
                     }
                     for (Object actor : it) {
-                        if (!(actor instanceof BlockEntity be)
-                                || !be.getClass().getName().endsWith("AutomaticCouplerBlockEntity")) {
+                        if (!(actor instanceof BlockEntity be) || !isCoupler(be)) {
                             continue;
                         }
                         try {
-                            Object partner = partnerSubLevelID.get(be);
+                            Object partner = partnerOf(be);
                             if (partner instanceof java.util.UUID other) {
                                 out.computeIfAbsent(self, k -> new HashSet<>()).add(other);
                                 out.computeIfAbsent(other, k -> new HashSet<>()).add(self);

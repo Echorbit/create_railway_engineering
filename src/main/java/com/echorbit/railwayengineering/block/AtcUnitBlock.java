@@ -167,7 +167,7 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
             openWindow(server, unit, pos);
             return InteractionResult.SUCCESS;
         }
-        String refusal = unit.requestLead();
+        String refusal = unit.requestLead(player);
         player.displayClientMessage(unit.readout().copy().withStyle(ChatFormatting.GRAY), true);
         if (refusal != null) {
             player.displayClientMessage(Component.translatable(refusal)

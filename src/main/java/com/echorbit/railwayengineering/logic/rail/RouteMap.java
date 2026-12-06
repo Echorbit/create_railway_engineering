@@ -71,8 +71,13 @@ public final class RouteMap {
      * old layout spent a byte per coordinate by definition, which forced the step to grow with the
      * reach - at a two-hundred-block radius a step was a block and a half, enough to make a curve
      * into a staircase on a window that zooms out that far.
+     *
+     * <p>3: the clamp left over from layout 1 is gone. It held every coordinate to 256 blocks while
+     * a window could ask for 1024, so at any reach past 256 a quarter of the picture collapsed onto
+     * the frame and drew a long straight line along the edge of the map. Pictures saved as 2 are
+     * thrown away with it: their bytes are the right width, the positions inside them are not.
      */
-    public static final byte VERSION = 2;
+    public static final byte VERSION = 3;
 
     /**
      * Longest track drawn, in segments, for a picture of a given reach.
@@ -489,8 +494,19 @@ public final class RouteMap {
      * encoding at four times the reach would draw a curve as a staircase, which is exactly what a
      * window zoomed out is most likely to be looking at.
      */
+    /**
+     * One coordinate, one block per step, as a signed short.
+     *
+     * <p><b>No clamping to {@link #RADIUS}.</b> That clamp belonged to the old byte-per-coordinate
+     * layout where the step had to grow with the reach; it outlived it and became a visible fault.
+     * A window asking for a 332-block reach has segments out to 332, every one of them was clamped
+     * to 256, and a whole quarter of the picture's track collapsed onto the line {@code dx = 256} -
+     * which reads as a long straight road running along the edge of the map, connecting nothing.
+     * The picture's own reach is what bounds these values (see {@code outside}), and a short holds
+     * it with room to spare.
+     */
     private static void writeCoord(ByteArrayOutputStream out, double delta) {
-        int value = (int) Math.round(Math.max(-RADIUS, Math.min(RADIUS, delta)));
+        int value = (int) Math.round(Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, delta)));
         out.write(value & 0xFF);
         out.write((value >> 8) & 0xFF);
     }

@@ -38,7 +38,8 @@ public final class AtcConsistCache {
     public static final byte HELPER_DEAD = AtcConsistPayload.HELPER_DEAD;
 
     /** One train, front to back, as the server listed it. */
-    public record State(List<String> names, List<Byte> kinds, List<Byte> loads) {
+    public record State(List<String> names, List<Byte> kinds, List<Byte> loads,
+                        List<Byte> brakes) {
 
         public int size() {
             return names.size();
@@ -62,6 +63,21 @@ public final class AtcConsistCache {
             byte kind = kind(index);
             return kind == HELPER || kind == HELPER_CUT;
         }
+
+        /**
+         * Whether this car is cut out of the train pipe.
+         *
+         * <p>A wagon answers false for the same reason it answers false to {@link #isEngine}: there
+         * is no cab to cut out, and the column is never drawn for it.
+         */
+        public boolean brakeCut(int index) {
+            return index >= 0 && index < brakes.size() && brakes.get(index) != 0;
+        }
+
+        /** Whether a car has a desk in it at all, and so can be cut out of the pipe. */
+        public boolean hasCab(int index) {
+            return kind(index) != WAGON;
+        }
     }
 
     private static final int LIMIT = 512;
@@ -69,12 +85,12 @@ public final class AtcConsistCache {
     private static final Map<BlockPos, State> STATES = new ConcurrentHashMap<>();
 
     public static void put(BlockPos pos, List<String> names, List<Byte> kinds,
-                           List<Byte> loads) {
+                           List<Byte> loads, List<Byte> brakes) {
         if (STATES.size() > LIMIT) {
             STATES.clear();
         }
         STATES.put(pos.immutable(), new State(List.copyOf(names), List.copyOf(kinds),
-                List.copyOf(loads)));
+                List.copyOf(loads), List.copyOf(brakes)));
     }
 
     public static State get(BlockPos pos) {

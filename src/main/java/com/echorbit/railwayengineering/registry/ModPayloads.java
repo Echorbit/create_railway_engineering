@@ -12,6 +12,8 @@ import com.echorbit.railwayengineering.network.AtcConsistPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
 import com.echorbit.railwayengineering.network.AtcUncouplePayload;
 import com.echorbit.railwayengineering.network.CabCommandPayload;
+import com.echorbit.railwayengineering.network.DispatchGeometryPayload;
+import com.echorbit.railwayengineering.network.DispatchStatePayload;
 import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
 import com.echorbit.railwayengineering.network.CabControlPayload;
 import com.echorbit.railwayengineering.network.DriverCabStatePayload;
@@ -72,6 +74,10 @@ public final class ModPayloads {
                 SetCruisePayload::handle);
         registrar.playToClient(AtcConsistPayload.TYPE, AtcConsistPayload.CODEC,
                 AtcConsistPayload::handle);
+        registrar.playToClient(DispatchGeometryPayload.TYPE, DispatchGeometryPayload.CODEC,
+                DispatchGeometryPayload::handle);
+        registrar.playToClient(DispatchStatePayload.TYPE, DispatchStatePayload.CODEC,
+                DispatchStatePayload::handle);
         registrar.playToClient(AtcMapPayload.TYPE, AtcMapPayload.CODEC, AtcMapPayload::handle);
         registrar.playToClient(AtcMotionPayload.TYPE, AtcMotionPayload.CODEC,
                 AtcMotionPayload::handle);

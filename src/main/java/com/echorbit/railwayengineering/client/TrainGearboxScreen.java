@@ -70,6 +70,17 @@ public class TrainGearboxScreen extends AbstractContainerScreen<TrainGearboxMenu
                 Component.translatable("create_railway_engineering.gearbox.rpm",
                         Math.round(Math.abs(this.menu.rpm()))),
                 TrainGearboxMenu.ROW_OUTPUT_Y);
+        row(graphics, "create_railway_engineering.gearbox.supply",
+                Component.translatable("create_railway_engineering.gearbox.supply.value",
+                        Math.round(this.menu.supplyStress()),
+                        Math.round(this.menu.supplyCapacity())),
+                TrainGearboxMenu.ROW_SUPPLY_Y);
+        row(graphics, "create_railway_engineering.gearbox.power",
+                Component.translatable("create_railway_engineering.gearbox.percent",
+                        this.menu.powerLoad()),
+                TrainGearboxMenu.ROW_POWER_Y);
+        row(graphics, "create_railway_engineering.gearbox.limit", mps(this.menu.theoreticalMps()),
+                TrainGearboxMenu.ROW_LIMIT_Y);
         state(graphics, TrainGearboxMenu.ROW_STATE_Y);
     }
 

@@ -18,5 +18,7 @@ public final class DispatchDeskClient {
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerBlockEntityRenderer(ModBlockEntities.DISPATCH_DESK.get(),
                 context -> new DispatchDeskRenderer());
+        event.registerBlockEntityRenderer(ModBlockEntities.DISPATCH_SCREEN.get(),
+                context -> new DispatchScreenRenderer());
     }
 }

@@ -395,12 +395,14 @@ public final class RouteFinder {
     }
 
     /**
-     * The last step every plan goes through: measure the runs, sample them into a line, count turns.
+     * The last step every plan goes through: measure the runs, sample them into a line, count turns,
+     * and hand back the chain of edges the line was sampled from.
      *
      * <p>One path for both the search's answer and the trivially short one, because a route along a
      * curve must be drawn as that curve whether it took a search to find or was under the train's
      * nose - a two-point straight line between two points of a platform curve would cut the corner
-     * the platform is built on.
+     * the platform is built on. The edge chain rides along for a different reader: the route's own
+     * locking, which needs the pieces of track, not the picture of them.
      */
     private static TrackRoute compose(TrackGraph graph, List<Run> runs, Vec3 mark, String name) {
         double total = 0;
@@ -437,9 +439,20 @@ public final class RouteFinder {
             }
         }
 
+        List<Long> path = new ArrayList<>(runs.size());
+        for (Run run : runs) {
+            long key = BlockNetwork.edgeKey(run.edge);
+            // A run of zero length is the same piece entered twice - a search that doubled back at a
+            // node - and listing it again would let the route locking read a block twice.
+            if (!path.isEmpty() && path.get(path.size() - 1) == key) {
+                continue;
+            }
+            path.add(key);
+        }
+
         return new TrackRoute(
                 List.of(new TrackRoute.Stop(name, total, mark.x, mark.z)),
-                List.copyOf(line), total, runs.size(), turns, null);
+                List.copyOf(line), total, runs.size(), turns, null, List.copyOf(path));
     }
 
     /** Add a point unless it lands on the one before it, which would only cost bytes. */

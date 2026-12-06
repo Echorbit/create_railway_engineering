@@ -27,7 +27,7 @@ import net.minecraft.world.item.ItemStack;
 public class TrainGearboxMenu extends AbstractContainerMenu {
 
     public static final int WIDTH = 176;
-    public static final int HEIGHT = 128;
+    public static final int HEIGHT = 160;
 
     /** The dial, in pixels. Spans the face with a 12 px margin on both sides. */
     public static final int SLIDER_X = 12;
@@ -37,9 +37,15 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
 
     /** Readout rows. */
     public static final int ROW_TARGET_Y = 48;
-    public static final int ROW_ACTUAL_Y = 64;
-    public static final int ROW_OUTPUT_Y = 80;
-    public static final int ROW_STATE_Y = 100;
+    public static final int ROW_ACTUAL_Y = 62;
+    public static final int ROW_OUTPUT_Y = 76;
+    /** What the source is carrying on its own network, and what it can give. */
+    public static final int ROW_SUPPLY_Y = 92;
+    /** Torque times shaft speed, against the same rating. */
+    public static final int ROW_POWER_Y = 106;
+    /** The speed this drive line can actually reach, which is what the rating should say. */
+    public static final int ROW_LIMIT_Y = 122;
+    public static final int ROW_STATE_Y = 140;
 
     /** Dial limits, blocks per second, and the step a click moves it by. */
     public static final double MAX_MPS = TrainGearboxBlockEntity.MAX_CRUISE * 20.0;
@@ -58,6 +64,10 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
     private int clientBogeys;
     private boolean clientHeld;
     private boolean clientOverloaded;
+    private float clientSupplyStress;
+    private float clientSupplyCapacity;
+    private int clientPower;
+    private float clientLimitMps;
 
     /** What the client was last told, so the panel is only pushed when something moved. */
     private double sentTarget;
@@ -66,6 +76,10 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
     private int sentBogeys;
     private boolean sentHeld;
     private boolean sentOverloaded;
+    private float sentSupplyStress;
+    private float sentSupplyCapacity;
+    private int sentPower;
+    private float sentLimitMps;
 
     public TrainGearboxMenu(int id, Inventory inventory, BlockPos pos,
                             TrainGearboxBlockEntity gearbox, Player player) {
@@ -80,6 +94,10 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
             this.clientBogeys = gearbox.bogeyCount();
             this.clientHeld = gearbox.isHeld();
             this.clientOverloaded = gearbox.isOverStressed();
+            this.clientSupplyStress = gearbox.supplyStress();
+            this.clientSupplyCapacity = gearbox.capacity();
+            this.clientPower = gearbox.powerLoad();
+            this.clientLimitMps = (float) gearbox.theoreticalMps();
         }
         this.sentTarget = this.clientTargetMps;
         this.sentActual = this.clientActualMps;
@@ -87,6 +105,10 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         this.sentBogeys = this.clientBogeys;
         this.sentHeld = this.clientHeld;
         this.sentOverloaded = this.clientOverloaded;
+        this.sentSupplyStress = this.clientSupplyStress;
+        this.sentSupplyCapacity = this.clientSupplyCapacity;
+        this.sentPower = this.clientPower;
+        this.sentLimitMps = this.clientLimitMps;
     }
 
     /** Rebuild on the client from the open packet: one position, then the requested speed. */
@@ -127,6 +149,26 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         return serverGearbox != null ? serverGearbox.isOverStressed() : clientOverloaded;
     }
 
+    /** What the source's own network is already spending, stress units. */
+    public float supplyStress() {
+        return serverGearbox != null ? serverGearbox.supplyStress() : clientSupplyStress;
+    }
+
+    /** What the source can give the drive line in total, stress units. */
+    public float supplyCapacity() {
+        return serverGearbox != null ? serverGearbox.capacity() : clientSupplyCapacity;
+    }
+
+    /** Torque times shaft speed, as a percentage of the same rating. */
+    public int powerLoad() {
+        return serverGearbox != null ? serverGearbox.powerLoad() : clientPower;
+    }
+
+    /** The fastest this drive line can take a train, metres per second. */
+    public double theoreticalMps() {
+        return serverGearbox != null ? serverGearbox.theoreticalMps() : clientLimitMps;
+    }
+
     /**
      * Client side: move the dial.
      *
@@ -161,13 +203,18 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
 
     /** Client side: the server says the panel reads like this now. */
     public void handleState(double targetMps, double actualMps, float rpm, int bogeys,
-                            boolean held, boolean overloaded) {
+                            boolean held, boolean overloaded, float supplyStress,
+                            float supplyCapacity, int powerLoad, float limitMps) {
         clientTargetMps = clampMps(targetMps);
         clientActualMps = actualMps;
         clientRpm = rpm;
         clientBogeys = bogeys;
         clientHeld = held;
         clientOverloaded = overloaded;
+        clientSupplyStress = supplyStress;
+        clientSupplyCapacity = supplyCapacity;
+        clientPower = powerLoad;
+        clientLimitMps = limitMps;
     }
 
     /**
@@ -189,9 +236,17 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         int bogeys = serverGearbox.bogeyCount();
         boolean held = serverGearbox.isHeld();
         boolean over = serverGearbox.isOverStressed();
+        float stress = serverGearbox.supplyStress();
+        float capacity = serverGearbox.capacity();
+        int power = serverGearbox.powerLoad();
+        float limit = (float) serverGearbox.theoreticalMps();
         if (Math.abs(target - sentTarget) < 1e-3 && Math.abs(actual - sentActual) < 0.05
                 && Math.abs(rpm - sentRpm) < 0.5 && bogeys == sentBogeys
-                && held == sentHeld && over == sentOverloaded) {
+                && held == sentHeld && over == sentOverloaded
+                && Math.abs(stress - sentSupplyStress) < 1f
+                && Math.abs(capacity - sentSupplyCapacity) < 1f
+                && power == sentPower
+                && Math.abs(limit - sentLimitMps) < 0.05f) {
             return;
         }
         sentTarget = target;
@@ -200,8 +255,13 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         sentBogeys = bogeys;
         sentHeld = held;
         sentOverloaded = over;
+        sentSupplyStress = stress;
+        sentSupplyCapacity = capacity;
+        sentPower = power;
+        sentLimitMps = limit;
         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(owner,
-                GearboxStatePayload.of(containerId, target, actual, rpm, bogeys, held, over));
+                GearboxStatePayload.of(containerId, target, actual, rpm, bogeys, held, over,
+                        stress, capacity, power, limit));
     }
 
     @Override

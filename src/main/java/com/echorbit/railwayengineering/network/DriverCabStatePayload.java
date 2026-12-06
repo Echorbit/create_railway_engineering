@@ -48,7 +48,10 @@ public record DriverCabStatePayload(
         int consistSize,
         int end,
         int endCount,
-        boolean activeEnd) implements CustomPacketPayload {
+        boolean activeEnd,
+        boolean maxAuto,
+        float ratedMps,
+        String locomotiveNumber) implements CustomPacketPayload {
 
     public static final Type<DriverCabStatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "driver_cab_state"));
@@ -78,6 +81,9 @@ public record DriverCabStatePayload(
                         buf.writeVarInt(p.end());
                         buf.writeVarInt(p.endCount());
                         buf.writeBoolean(p.activeEnd());
+                        buf.writeBoolean(p.maxAuto());
+                        buf.writeFloat(p.ratedMps());
+                        buf.writeUtf(p.locomotiveNumber());
                     },
                     buf -> new DriverCabStatePayload(
                             buf.readVarInt(),
@@ -101,7 +107,10 @@ public record DriverCabStatePayload(
                             buf.readVarInt(),
                             buf.readVarInt(),
                             buf.readVarInt(),
-                            buf.readBoolean()));
+                            buf.readBoolean(),
+                            buf.readBoolean(),
+                            buf.readFloat(),
+                            buf.readUtf()));
 
     @Override
     public Type<? extends CustomPacketPayload> type() {

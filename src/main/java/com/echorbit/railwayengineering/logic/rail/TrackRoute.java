@@ -23,15 +23,23 @@ import net.minecraft.network.FriendlyByteBuf;
  * exist, a network the engine is not on, a search that ran out of budget. Those travel in the same
  * value with a translation key in {@link #failure}, so the window has one thing to draw rather than
  * a null to remember to check.
+ *
+ * <p><b>The edge chain is the plan, and it stays on the server.</b> {@link #path} is the pieces of
+ * track the search actually walked, in order, keyed the way the block partition keys them. It is
+ * what a route is locking: a plan drawn as a polyline cannot say which of two parallel lines a
+ * corner belongs to, and a route that claims the wrong block is worse than one that claims none. It
+ * is not sent to the client - the window draws the line, and a line is all a drawn plan is - so
+ * {@link #decode} leaves it empty and everything that needs it runs where the graph is.
  */
 public record TrackRoute(List<Stop> stops, List<Point> line, double length, int edges, int turns,
-                         String failure) {
+                         String failure, List<Long> path) {
 
     /** Bumped when the byte layout changes, so an old packet is dropped rather than misread. */
     private static final byte VERSION = 1;
 
     /** No route at all: not planned yet, or cleared. */
-    public static final TrackRoute NONE = new TrackRoute(List.of(), List.of(), 0, 0, 0, null);
+    public static final TrackRoute NONE =
+            new TrackRoute(List.of(), List.of(), 0, 0, 0, null, List.of());
 
     /** A point of the route, in world blocks. */
     public record Point(double x, double z) {
@@ -49,7 +57,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
     }
 
     public static TrackRoute failed(String key) {
-        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key);
+        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key, List.of());
     }
 
     /** Whether there is a line to draw: fewer than two points cannot be one. */
@@ -171,7 +179,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
                 stops.add(new Stop(name, at, sx, sz));
             }
             return new TrackRoute(List.copyOf(stops), List.copyOf(line), length, edges, turns,
-                    failure.isEmpty() ? null : failure);
+                    failure.isEmpty() ? null : failure, List.of());
         } catch (RuntimeException e) {
             return NONE;
         }

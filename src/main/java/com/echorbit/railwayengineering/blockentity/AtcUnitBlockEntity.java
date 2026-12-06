@@ -5,9 +5,12 @@ import com.echorbit.railwayengineering.logic.Couplers;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SableBogeys;
 import com.echorbit.railwayengineering.logic.rail.AutoPilot;
+import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
+import com.echorbit.railwayengineering.logic.rail.BlockSection;
 import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
+import com.echorbit.railwayengineering.logic.rail.RouteTable;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.menu.AtcMenu;
 import com.echorbit.railwayengineering.network.AtcConsistPayload;
@@ -18,6 +21,7 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -98,6 +102,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private static final String TAG_HEAD_X = "atcHeadX";
     private static final String TAG_HEAD_Z = "atcHeadZ";
     private static final String TAG_CARS = "atcCars";
+    private static final String TAG_ZONE = "atcZone";
+    private static final String TAG_ZONE_STATE = "atcZoneState";
+    private static final String TAG_ROUTE_STATE = "atcRouteState";
+    private static final String TAG_ROUTE_BLOCK = "atcRouteBlock";
+    private static final String TAG_ROUTE_SECTIONS = "atcRouteSections";
 
     /**
      * How far the car must have moved between two samples to count as travelling, in blocks.
@@ -317,8 +326,88 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** Ticks since the railway ahead was last asked about. */
     private int roadTimer;
 
+    /** Ticks since the route was last renewed, or last offered again after a refusal. */
+    private int holdTimer;
+
     /** How often the railway ahead is asked, in ticks. */
     private static final int ROAD_PERIOD = 4;
+
+    /**
+     * Room left between where the braking curve ends and the block boundary itself, in blocks.
+     *
+     * <p>The plan is measured from the middle of the car the unit stands on, and the car's front
+     * buffer is half a car ahead of that. Stopping the <i>middle</i> on the boundary would put the
+     * nose of the train in the next block, which is the one thing a block system exists to prevent -
+     * so the boundary is treated as being this much nearer than it is.
+     */
+    private static final double BLOCK_MARGIN = 4.0;
+
+    /**
+     * The block section this train is standing in, as the panel shows it; {@code 0} when the rails
+     * under it are unknown.
+     *
+     * <p>Carried to the client because the panel and the goggles are drawn there and the client has
+     * no track graph. Recomputed on the unit's own slow timer rather than every tick: a block
+     * changes when a train crosses a boundary, which is a once-a-minute event, not a per-tick one.
+     */
+    private int zone;
+
+    /** What that block is doing: {@link #ZONE_CLEAR}, {@link #ZONE_MINE} or {@link #ZONE_OTHER}. */
+    private int zoneState;
+
+    /** Clear: nothing stands in it. */
+    private static final int ZONE_CLEAR = 0;
+    /** This train is in it - the normal answer for the block under one's own wheels. */
+    private static final int ZONE_MINE = 1;
+    /** Somebody else is in it. */
+    private static final int ZONE_OTHER = 2;
+
+    /**
+     * Distance to the next block this train may not enter, in blocks; {@link Double#MAX_VALUE} while
+     * the road is open.
+     *
+     * <p>Not mirrored: it changes with every metre the train moves, and four numbers a second on the
+     * update tag is a leak for a figure the driver reads as "the brake is coming on".
+     */
+    private double blockAhead = Double.MAX_VALUE;
+
+    /**
+     * Whether this train holds its route: {@link #ROUTE_NONE}, {@link #ROUTE_HELD} or
+     * {@link #ROUTE_BLOCKED}.
+     *
+     * <p><b>The route above the blocks.</b> The block layer grants track a braking distance at a
+     * time, which is right for safety and wrong for ownership: two trains meeting on a single line
+     * each claim the piece the other needs and neither moves. A route is offered to {@link
+     * RouteTable} as a whole before the run starts, and a train that does not hold one does not
+     * drive - which is the only way "one train per line" can be decided before the argument rather
+     * than in the middle of it.
+     *
+     * <p>Mirrored, because the window prints it and the client has no way to ask the server.
+     */
+    private int routeState = ROUTE_NONE;
+
+    /** The block that stood in the way of the last offer, or 0; mirrored for the same reason. */
+    private int routeBlock;
+
+    /** How many blocks the held route covers; 0 when it holds none. */
+    private int routeSections;
+
+    /** No route: never offered, or the offer was withdrawn with the plan. */
+    private static final int ROUTE_NONE = 0;
+    /** Every block of the plan is this train's and every switch on it is held for it. */
+    private static final int ROUTE_HELD = 1;
+    /** The line is somebody else's; the train stands with the brake on until it is free. */
+    private static final int ROUTE_BLOCKED = 2;
+
+    /**
+     * Ticks between attempts to take a line that was refused, or to take it again after it lapsed.
+     *
+     * <p>Not the four-tick road period: writing a route means resolving a chain of edges, reading
+     * the roads of every switch on it and claiming every block, which is far more than the question
+     * a running train re-asks. Once a second is often enough for a line to become free, and rare
+     * enough that standing at a closed entrance costs nothing.
+     */
+    private static final int HOLD_RETRY = 20;
 
     /** Why the last run ended, as an index into {@link #AUTO_STOP_KEYS}; 0 while it has not. */
     private int autoStop;
@@ -422,6 +511,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private String sentLabel = "";
     private int sentCar;
     private int sentCars = 1;
+    private int sentZone;
+    private int sentZoneState;
+    private int sentRouteState;
+    private int sentRouteBlock;
+    private int sentRouteSections;
 
     private int checkTimer;
 
@@ -857,6 +951,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         route = RouteFinder.plan(level, trainX(), trainZ(), name);
         pilot.reset();
+        // A new plan is a different route: whatever the last one was granted for no longer applies.
+        // The hold itself has already been released by stopAuto above, if there was a run.
+        routeState = ROUTE_NONE;
+        routeBlock = 0;
+        routeSections = 0;
+        holdTimer = 0;
         return route;
     }
 
@@ -890,6 +990,21 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The speed the controller is asking for, in tenths of a block per second. */
     public int autoTargetTenths() {
         return autoRunning ? (int) Math.round(pilot.targetMps() * 10) : 0;
+    }
+
+    /** Whether this train holds its route, as an index: 0 none, 1 held, 2 refused. */
+    public int routeStateIndex() {
+        return routeState;
+    }
+
+    /** The block that stood in the way of the last offer, or 0. */
+    public int routeBlockSection() {
+        return routeBlock;
+    }
+
+    /** How many blocks the held route covers. */
+    public int routeSectionCount() {
+        return routeSections;
     }
 
     /** Start or stop the automatic side: what pressing the button on the window does. */
@@ -926,6 +1041,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * {@link Consist#orderedCars}. The window's row numbers are therefore the car's place in the
      * rake, which is what an uncoupling instruction needs and what a platform length is compared
      * against.
+     *
+     * <p><b>Row one is the engine when the engine is at the head</b>, which is the rule the trade
+     * works to: the marshalling list of a train numbered one from the locomotive back, since the
+     * working locomotive belongs at the head of the train and, when two are working, the first one
+     * is the one in charge. {@link Consist#orderedCars} anchors on the lead for exactly this case;
+     * a lead coupled in the middle of its rake falls back to the geometric order, which is what a
+     * pusher in the middle of a train would need.
      *
      * <p><b>And what each one is doing right now</b>, not only what it is fitted with. A kind says
      * an engine is switched in; the load says whether any torque is reaching the rails through it.
@@ -973,7 +1095,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             // Measured on the machine, not on the switch: an engine that is switched in and being
             // carried answers zero, which is the difference between a configuration and a reading.
             int load = engine == null ? 0 : engine.driveLoad();
-            rows.add(new ConsistRow(name == null ? "" : name, kind, car, load));
+            // A second switch rather than a third kind: an engine can be cut out of the pipe and
+            // still pull, or pulled and still brake, and folding the two into one kind would make
+            // one of those combinations unsayable.
+            boolean brakeCut = engine != null && engine.brakeCut();
+            rows.add(new ConsistRow(name == null ? "" : name, kind, car, load, brakeCut));
         }
         return rows;
     }
@@ -982,7 +1108,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * One line of the consist list: what to print, what it is, which car it is, and how hard it is
      * working.
      */
-    private record ConsistRow(String name, byte kind, UUID car, int load) {
+    private record ConsistRow(String name, byte kind, UUID car, int load, boolean brakeCut) {
     }
 
     /**
@@ -1006,12 +1132,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         List<String> names = new java.util.ArrayList<>();
         List<Byte> kinds = new java.util.ArrayList<>();
         List<Byte> loads = new java.util.ArrayList<>();
+        List<Byte> brakes = new java.util.ArrayList<>();
         for (ConsistRow row : rows) {
             names.add(row.name());
             kinds.add(row.kind());
             loads.add((byte) Math.min(100, Math.max(0, row.load())));
+            brakes.add(row.brakeCut() ? (byte) 1 : (byte) 0);
         }
-        AtcConsistPayload payload = new AtcConsistPayload(worldPosition, names, kinds, loads);
+        AtcConsistPayload payload = new AtcConsistPayload(worldPosition, names, kinds, loads,
+                brakes);
         for (ServerPlayer player : server.players()) {
             if (player.containerMenu instanceof AtcMenu atc && atc.pos().equals(worldPosition)) {
                 PacketDistributor.sendToPlayer(player, payload);
@@ -1064,6 +1193,67 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             return "create_railway_engineering.atc.consist.refused.lead";
         }
         engine.applyTractionCut(cut);
+        sendConsist();
+        return null;
+    }
+
+    /**
+     * Cut one locomotive out of the train pipe, or put it back in.
+     *
+     * <p><b>The other half of the same list.</b> Traction isolation says which machines pull; this
+     * says which machines stop. A rake can need either without the other: a unit with a seized
+     * brake has to be cut out of the pipe while it may still be wanted for power, and a dead unit
+     * being ferried wants both. Both switches therefore live in the same row, and each acts on its
+     * own condition.
+     *
+     * <p><b>Cutting is refused while the train is moving, restoring never is.</b> A cut-out car is a
+     * car with no brake, and doing that at speed takes away stopping distance the driver has already
+     * spent, with nothing on the panel saying how much is left. Bringing a car back in only ever
+     * adds brake, so the same hazard does not apply. (A dragging brake - the real reason a fitter
+     * cuts one out on the move - is not something this machine can have: a released override is a
+     * released brake, not a stuck one.)
+     *
+     * <p><b>Nothing about the row's kind.</b> A dead engine has brakes on its wheels whether or not
+     * it can pull, and a wagon has no cab to be cut out of. The switch is offered on any car with a
+     * desk in it and the server checks the index against a list it rebuilds, exactly as the traction
+     * switch does.
+     */
+    public String setBrakeCut(int index, boolean cut, Player player) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "create_railway_engineering.atc.refused.state";
+        }
+        DriverCabBlockEntity desk = cab();
+        if (desk == null) {
+            return "create_railway_engineering.atc.refused.noCab";
+        }
+        Consist.Info info = Consist.of(level, desk);
+        DriverCabBlockEntity lead = info.lead();
+        if (lead == null || !lead.permitted(player)) {
+            return "create_railway_engineering.cab.refused.key";
+        }
+        List<ConsistRow> rows = listConsist(level);
+        if (index < 0 || index >= rows.size()) {
+            return "create_railway_engineering.atc.consist.refused.index";
+        }
+        UUID car = rows.get(index).car();
+        DriverCabBlockEntity engine = null;
+        for (DriverCabBlockEntity candidate : info.engines()) {
+            if (car.equals(info.cars().get(candidate))) {
+                engine = candidate;
+                break;
+            }
+        }
+        if (engine == null) {
+            return "create_railway_engineering.atc.consist.refused.noEngine";
+        }
+        if (cut) {
+            double speed = lead.actualMps();
+            if (!Double.isNaN(speed) && Math.abs(speed) > STANDSTILL) {
+                return "create_railway_engineering.atc.consist.refused.brakeMoving";
+            }
+        }
+        engine.applyBrakeCut(cut);
         sendConsist();
         return null;
     }
@@ -1127,6 +1317,30 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // The answer to "which cars are we" has just changed under both halves; the authority cache
         // and the coupling graph are both per tick, and both would still say "one train".
         Consist.invalidate();
+        // One call sign, two rakes. The number stays with the half that is still a train: the one
+        // carrying the lead and some cars, because that is the service going on - a pick-up goods
+        // works its stations all day under one number however many it drops. The exception is the
+        // lead itself being cut off: a locomotive on its own has left the train, not inherited it,
+        // and a light engine has no train number at all - so a front half that is nothing but
+        // locomotives gives the number up when there are still cars behind it.
+        boolean frontHasCars = false;
+        java.util.List<UUID> front = new java.util.ArrayList<>();
+        for (int i = 0; i < seam; i++) {
+            front.add(rows.get(i).car());
+            frontHasCars |= rows.get(i).kind() == AtcConsistPayload.WAGON;
+        }
+        boolean rearHasCars = false;
+        for (int i = seam; i < rows.size(); i++) {
+            rearHasCars |= rows.get(i).kind() == AtcConsistPayload.WAGON;
+        }
+        boolean keepFront = frontHasCars || !rearHasCars;
+        for (DriverCabBlockEntity cab : info.cabs()) {
+            UUID car = info.cars().get(cab);
+            boolean inFront = car != null && front.contains(car);
+            if (inFront != keepFront) {
+                cab.forgetTrainIdentity();
+            }
+        }
         sendConsist();
         return null;
     }
@@ -1160,12 +1374,35 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         pilot.begin(route, trainX(), trainZ(), 0);
         pilot.hint(autoSignHint(cab));
+        // The line is offered before the first handle moves, and a refusal ends the attempt rather
+        // than a run: a train that started and was then held at its own entrance would have taken up
+        // its slack for nothing, and the dispatcher would be looking at a run that never began.
+        Level level = getLevel();
+        Set<UUID> mine = level == null ? Set.of() : Consist.of(level, cab).subLevels();
+        RouteTable.Answer answer = RouteTable.grant(level, worldPosition, mine, route, pilot);
+        if (!answer.granted()) {
+            cab.endAuto();
+            pilot.reset();
+            routeState = ROUTE_BLOCKED;
+            routeBlock = answer.section();
+            routeSections = 0;
+            holdTimer = 0;
+            // Pushed now rather than on the next check: the dispatcher is looking at the panel at
+            // this moment, and the block that stood in the way is the answer to what they just did.
+            check(level);
+            return answer.refusal();
+        }
+        routeState = ROUTE_HELD;
+        routeBlock = 0;
+        routeSections = answer.sections();
+        holdTimer = 0;
         autoRunning = true;
         autoStop = STOP_NONE;
         // Asked before the first step rather than on the fourth: a train that starts under a signal
         // set against it must not take up the slack first and ask afterwards.
         roadTimer = 0;
-        roadOpen = PointMachineIndex.openAhead(getLevel(), pilot);
+        roadOpen = PointMachineIndex.openAhead(level, pilot);
+        check(level);
         return null;
     }
 
@@ -1208,15 +1445,54 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (Double.isNaN(speed)) {
             speed = 0;
         }
+        // The most this train can stop for at this speed. Both halves of the road check are measured
+        // against it, so the block side and the switch side agree about what "there is time" means.
+        double stopping = AutoPilot.stoppingDistance(Math.abs(speed)) + BLOCK_MARGIN;
         // The railway ahead, asked of the point machines rather than of the switches themselves: a
         // switch does not know what a route is, and the machine beside it does. Asked on a timer
         // because the answer changes when a player throws points, which is far slower than a tick,
         // and because the walk is over the machines of the whole dimension.
         if (roadTimer++ % ROAD_PERIOD == 0) {
             roadOpen = PointMachineIndex.openAhead(level, pilot);
+            // The other half of "may I go": the block sections the plan runs through, claimed as far
+            // as this train could still stop. The release that used to happen here when the road was
+            // closed has gone with the route layer - the line is no longer held a braking distance at
+            // a time but as a whole, and handing it back on every closed switch would be handing back
+            // track the route still owns.
+            Set<UUID> mine = Consist.of(level, cab).subLevels();
+            if (roadOpen) {
+                blockAhead = BlockNetwork.clearAhead(level, mine, pilot, stopping);
+            } else {
+                blockAhead = 0;
+            }
+            // Renewed behind the block claims, so the whole route keeps the long lease rather than
+            // only the stretch within braking distance. A lapsed route is taken again below.
+            if (routeState == ROUTE_HELD && !RouteTable.renew(level, worldPosition, mine)) {
+                routeState = ROUTE_BLOCKED;
+                routeBlock = 0;
+                routeSections = 0;
+            }
         }
+        if (routeState != ROUTE_HELD && ++holdTimer >= HOLD_RETRY) {
+            // The line lapsed under a running train - the partition was rebuilt by relaying track, or
+            // the table was lost - or was refused when the run began. Offered again once a second:
+            // the answer changes when another train gives its line back, which is slower than a tick.
+            holdTimer = 0;
+            Set<UUID> mine = Consist.of(level, cab).subLevels();
+            RouteTable.Answer again = RouteTable.grant(level, worldPosition, mine, route, pilot);
+            routeState = again.granted() ? ROUTE_HELD : ROUTE_BLOCKED;
+            routeBlock = again.granted() ? 0 : again.section();
+            routeSections = again.sections();
+        }
+        // Three conditions, one answer. The switches have to be set for the plan, the route has to be
+        // this train's, and the train has to be able to stop before the next block boundary - which
+        // is the whole mechanism: a section that is somebody else's stops the train that would have
+        // entered it. The distance travels with the step as well as through it: folded into the
+        // braking curve it produces a normal approach, and the flag is only what stops the train when
+        // the curve was not enough.
+        boolean open = roadOpen && routeState == ROUTE_HELD && blockAhead > stopping;
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
-                cab.maxMps(), roadOpen);
+                cab.maxMps(), open, blockAhead);
         applyAuto(cab, command);
         switch (command.mode()) {
             case ARRIVED, STALLED, OFF_ROUTE -> stopAuto(STOP_NONE, command.mode());
@@ -1257,10 +1533,23 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // first step, and a stale "closed" left behind would brake the next train out of the gate.
         roadOpen = true;
         roadTimer = 0;
+        blockAhead = Double.MAX_VALUE;
         DriverCabBlockEntity cab = cab();
         if (cab != null) {
             cab.endAuto();
         }
+        // And the line is handed back. A route only ever means "this train is coming"; a run that has
+        // ended is a train that is not, and a line kept by it would be a line nobody else could be
+        // given until the lease lapsed. The blocks go with it, for the same reason they always did.
+        Level level = getLevel();
+        if (level != null) {
+            RouteTable.release(level, worldPosition,
+                    cab == null ? Set.of() : Consist.of(level, cab).subLevels());
+        }
+        routeState = ROUTE_NONE;
+        routeBlock = 0;
+        routeSections = 0;
+        holdTimer = 0;
         pilot.reset();
     }
 
@@ -1335,16 +1624,56 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         status = next;
         refreshRole(next, cab);
+        refreshZone(level, cab);
         if (next != sent || role != sentRole || !roleLead.equals(sentLead)
-                || carIndex != sentCar || carCount != sentCars || !label.equals(sentLabel)) {
+                || carIndex != sentCar || carCount != sentCars || !label.equals(sentLabel)
+                || zone != sentZone || zoneState != sentZoneState
+                || routeState != sentRouteState || routeBlock != sentRouteBlock
+                || routeSections != sentRouteSections) {
             sent = next;
             sentRole = role;
             sentLead = roleLead;
             sentLabel = label;
             sentCar = carIndex;
             sentCars = carCount;
+            sentZone = zone;
+            sentZoneState = zoneState;
+            sentRouteState = routeState;
+            sentRouteBlock = routeBlock;
+            sentRouteSections = routeSections;
             sendData();
         }
+    }
+
+    /**
+     * Which block section this train stands in, and whether anything else is in it.
+     *
+     * <p><b>A readout, not a decision.</b> What the automatic side may enter is decided by
+     * {@link BlockNetwork#clearAhead}, which looks down the plan; this answers the much smaller
+     * question a person asks at the panel - "which block am I in, and is it mine" - and mirrors it
+     * so the client can print it.
+     *
+     * <p>Seated at the train's own position with no height: the plan and the panel work in two
+     * dimensions, and a unit that is on a bridge would otherwise have to be told which of the two
+     * railways beneath it is its own. Where it matters - the occupancy pass - the bogeys carry their
+     * own height.
+     */
+    private void refreshZone(Level level, DriverCabBlockEntity cab) {
+        if (status != Status.OK || cab == null) {
+            zone = 0;
+            zoneState = ZONE_CLEAR;
+            return;
+        }
+        BlockSection section = BlockNetwork.at(level, trainX(), Double.NaN, trainZ());
+        if (section == null) {
+            zone = 0;
+            zoneState = ZONE_CLEAR;
+            return;
+        }
+        BlockNetwork.State state = BlockNetwork.state(level, section.id(),
+                Consist.of(level, cab).subLevels());
+        zone = section.id();
+        zoneState = state.cars() == 0 ? ZONE_CLEAR : state.foreign() ? ZONE_OTHER : ZONE_MINE;
     }
 
     /**
@@ -1381,8 +1710,23 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 if (car == null || cars.containsKey(car)) {
                     continue;
                 }
-                String name = one.displayTrainName();
-                cars.put(car, name.isEmpty() ? "?" : name);
+                // A rake nobody has taken has no call sign, but it is not anonymous: its engine
+                // carries a locomotive number that is unique in the save and never handed out twice.
+                // The strip used to print "?" for every such rake and then collapse the repeats, so
+                // two unnamed rakes in one yard read as one. The locomotive number is the only thing
+                // that can tell them apart, so that is what goes on the strip.
+                String callSign = one.displayTrainName();
+                String name = callSign.isEmpty() ? one.cabNumber() : callSign;
+                if (name.isEmpty()) {
+                    name = "?";
+                }
+                // Only a call sign is deduplicated: it belongs to the train, so one rake with two
+                // engines under it must read as one entry. A locomotive number belongs to the
+                // machine and cannot collide, and folding those together would hide a rake.
+                if (!callSign.isEmpty() && cars.containsValue(callSign)) {
+                    continue;
+                }
+                cars.put(car, name);
             }
             UUID driving = info.lead() == null ? null : info.cars().get(info.lead());
             StringBuilder text = new StringBuilder();
@@ -1546,20 +1890,25 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /**
      * Give this locomotive the train, which is what pressing the unit does.
      *
-     * <p><b>A helper's unit refuses.</b> The rule is that a helper's unit is worked <i>by</i> the
-     * lead, not that it can promote itself: a box on the second engine that could decide on its own
-     * to take the train is a second driver, and two drivers disagreeing about whose orders are
-     * current is exactly the failure the one-lead rule exists to prevent. Its crew walks up to the
-     * lead, or the dispatcher addresses the lead's unit.
+     * <p><b>A helper's unit may take the train - this is how a train changes hands.</b> It used to
+     * refuse, on the argument that a box on the second engine which could promote itself would be a
+     * second driver. That argument is about the box deciding, and no box here decides anything: the
+     * press is a player standing at it, and the key on that same console has always been allowed to
+     * take the train. The two answers disagreed, and the button was lit on exactly the units that
+     * could never act on it - so "the second engine can never become the lead" is how it read from
+     * the cab. At a terminus, where the trailing engine takes the train over for the return trip, the
+     * old rule was not merely inconvenient but wrong. What is left is the interlock, which asks about
+     * the train rather than about which engine is asking.
      *
      * <p><b>This unit never stores a claim of its own.</b> The claim lives on the locomotive's
      * desks, where the drive interlocks already read it; a second copy here could disagree with the
      * first, and then the panel and the box would report different trains. Pressing the unit is the
-     * same act as pressing the key on the console, routed through the same checked path.
+     * same act as pressing the key on the console, routed through the same checked path - including
+     * the key: a console registered to somebody answers only to that player here as well.
      *
      * @return a refusal key, or null when the authority moved
      */
-    public String requestLead() {
+    public String requestLead(Player actor) {
         if (status != Status.OK) {
             return "create_railway_engineering.atc.refused.state";
         }
@@ -1567,8 +1916,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (cab == null) {
             return "create_railway_engineering.atc.refused.noCab";
         }
-        if (!cab.onLeadLocomotive() && cab.consistSize() > 1) {
-            return "create_railway_engineering.atc.refused.helper";
+        if (!cab.permitted(actor)) {
+            return "create_railway_engineering.cab.refused.key";
         }
         String result = cab.takeLeadChecked();
         // Refresh before the player reads it. The periodic check is up to ten ticks away, and an
@@ -1603,7 +1952,38 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         tooltip.add(GogglePanel.row(readout()));
+        // The block, on the second line: the first line already says what the unit is doing, and a
+        // driver looking at the box wants both answers without opening the window.
+        if (zone > 0) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.atc.zone", "S" + zone,
+                    Component.translatable(zoneKey()))));
+        }
+        // The route, on the third: "which block am I in" and "is the line mine to the far end" are
+        // two different questions, and a train held at its own entrance needs the second one.
+        if (routeState != ROUTE_NONE) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.atc.route", routeKey())));
+        }
         return true;
+    }
+
+    /** The word for what this train's route is doing; see {@link #routeState}. */
+    private String routeKey() {
+        return switch (routeState) {
+            case ROUTE_HELD -> "create_railway_engineering.goggles.atc.route.held";
+            case ROUTE_BLOCKED -> "create_railway_engineering.goggles.atc.route.blocked";
+            default -> "create_railway_engineering.goggles.atc.route.none";
+        };
+    }
+
+    /** The word for what the train's own block is doing; see {@link #refreshZone}. */
+    private String zoneKey() {
+        return switch (zoneState) {
+            case ZONE_MINE -> "create_railway_engineering.goggles.atc.zone.mine";
+            case ZONE_OTHER -> "create_railway_engineering.goggles.atc.zone.other";
+            default -> "create_railway_engineering.goggles.atc.zone.clear";
+        };
     }
 
     /**
@@ -1663,6 +2043,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         tag.putDouble(TAG_HEAD_X, headX);
         tag.putDouble(TAG_HEAD_Z, headZ);
         tag.putByteArray(TAG_CARS, RouteMap.encodeCars(cars));
+        tag.putInt(TAG_ZONE, zone);
+        tag.putInt(TAG_ZONE_STATE, zoneState);
+        tag.putInt(TAG_ROUTE_STATE, routeState);
+        tag.putInt(TAG_ROUTE_BLOCK, routeBlock);
+        tag.putInt(TAG_ROUTE_SECTIONS, routeSections);
     }
 
     @Override
@@ -1702,6 +2087,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         headX = tag.getDouble(TAG_HEAD_X);
         headZ = tag.getDouble(TAG_HEAD_Z);
+        zone = tag.getInt(TAG_ZONE);
+        zoneState = tag.getInt(TAG_ZONE_STATE);
+        routeState = tag.getInt(TAG_ROUTE_STATE);
+        routeBlock = tag.getInt(TAG_ROUTE_BLOCK);
+        routeSections = tag.getInt(TAG_ROUTE_SECTIONS);
         if (tag.contains(TAG_CARS) && tag.getByteArray(TAG_CARS).length > 0) {
             cars = RouteMap.decodeCars(tag.getByteArray(TAG_CARS));
         }
@@ -1711,6 +2101,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         sentLabel = label;
         sentCar = carIndex;
         sentCars = carCount;
+        sentZone = zone;
+        sentZoneState = zoneState;
+        sentRouteState = routeState;
+        sentRouteBlock = routeBlock;
+        sentRouteSections = routeSections;
     }
 
     private static Status parseStatus(String key) {
@@ -1734,7 +2129,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 + " auto=" + (autoRunning
                         ? pilot.mode() + "@" + Math.round(pilot.along()) + "/"
                         + Math.round(pilot.along() + pilot.remaining())
-                        : "off(" + AUTO_STOP_KEYS[autoStop] + ")");
+                        : "off(" + AUTO_STOP_KEYS[autoStop] + ")")
+                + " route=" + (routeState == ROUTE_HELD ? "held:" + routeSections
+                        : routeState == ROUTE_BLOCKED ? "blocked:S" + routeBlock
+                        : "none");
     }
 
     private String stateName() {

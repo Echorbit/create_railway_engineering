@@ -161,6 +161,26 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     /** One row of the car list, in pixels: tight enough for a long train, tall enough to click. */
     private static final int CARS_STEP = 11;
 
+    /**
+     * Column edges inside the car list, from its left edge.
+     *
+     * <p><b>State and action are separate columns, not one.</b> The list used to put either a
+     * switch or a word in the same slot at the right, so "cut" - the label of the button that cuts -
+     * sat where "is cut" would sit, and an engine that was pulling read as an engine already
+     * switched out. A driver asked which of two engines had the lower figure and got the answer that
+     * one of them was cut. The state column says what the car is doing and never changes meaning on
+     * a click; the switch to its right says what a click would do and nothing else.
+     */
+    private static final int CARS_NAME_RIGHT = 78;
+    private static final int CARS_LOAD_RIGHT = 102;
+    private static final int CARS_STATE_RIGHT = 154;
+    private static final int CARS_SWITCH_LEFT = 156;
+    private static final int CARS_SWITCH_W = 40;
+
+    /** The second switch on the same row: the train pipe, not the engine. */
+    private static final int CARS_BRAKE_LEFT = 198;
+    private static final int CARS_BRAKE_W = 38;
+
     /** An engine that is switched out: amber, the same warning colour a held run uses. */
     private static final int ISOLATED = 0xFFE0A33A;
 
@@ -730,7 +750,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     /** Where the car list sits: down the left edge, under the buttons. */
     private int[] carsRect(int rows) {
-        int width = 206;
+        int width = 252;
         int height = 18 + Math.max(1, rows) * CARS_STEP + 4;
         height = Math.min(height, imageHeight - TOP_BAR - BOTTOM_BAR - 12);
         return new int[]{MARGIN, TOP_BAR + 8, width, height};
@@ -773,9 +793,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.fill(x, y + 15, x + width, y + 16, EDGE);
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.consist.title"), x + 6, y + 4, TEXT, false);
-        String head = Component.translatable(
-                "create_railway_engineering.atc.consist.load").getString();
-        graphics.drawString(font, head, x + width - 18 - font.width(head), y + 4, QUIET, false);
+        // One caption per column, each over the column it names. A single word pinned to the panel's
+        // right edge named nothing: with four columns of figures, the reader has to be told which
+        // figure is which, and the answer has to sit above it.
+        caption(graphics, "create_railway_engineering.atc.consist.load", x + CARS_LOAD_RIGHT, y + 4);
+        caption(graphics, "create_railway_engineering.atc.consist.state",
+                x + CARS_STATE_RIGHT, y + 4);
+        captionCentre(graphics, "create_railway_engineering.atc.consist.traction",
+                x + CARS_SWITCH_LEFT + CARS_SWITCH_W / 2, y + 4);
+        captionCentre(graphics, "create_railway_engineering.atc.consist.brake",
+                x + CARS_BRAKE_LEFT + CARS_BRAKE_W / 2, y + 4);
         // Close, in the corner every other panel in this window uses.
         boolean shut = isOver(x + width - 12, y, 12, 13, mouseX, mouseY);
         graphics.fill(x + width - 12, y + 4, x + width - 5, y + 5, shut ? ACCENT : QUIET);
@@ -786,6 +813,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             return;
         }
         int seamTip = -1;
+        int brakeTip = -1;
         for (int i = 0; i < rows; i++) {
             int rowY = y + 17 + i * CARS_STEP;
             if (rowY + CARS_STEP > y + height) {
@@ -799,7 +827,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             }
             int colour = switch (kind) {
                 case AtcConsistCache.LEAD -> ACCENT;
-                case AtcConsistCache.HELPER_CUT -> ISOLATED;
+                case AtcConsistCache.HELPER_CUT -> QUIET;
                 case AtcConsistCache.HELPER_DEAD -> QUIET;
                 default -> TEXT;
             };
@@ -817,8 +845,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                     seamTip = i;
                 }
             }
-            graphics.drawString(font, name, x + 28, rowY + 1, colour, false);
-            int bx = x + width - 44;
+            graphics.drawString(font,
+                    font.plainSubstrByWidth(name, CARS_NAME_RIGHT - 28), x + 28, rowY + 1,
+                    colour, false);
             // Only on engines that could be pulling: a wagon has no gauge to read, and a switched
             // out engine reads zero because it has been told so rather than because it is idle -
             // printing that zero beside the switch would be one number saying two things.
@@ -826,35 +855,85 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 int load = state.load(i);
                 String figure = Component.translatable(
                         "create_railway_engineering.atc.consist.percent", load).getString();
-                graphics.drawString(font, figure, bx - 5 - font.width(figure), rowY + 1,
-                        load <= 0 ? QUIET : load >= 90 ? ISOLATED : ACCENT, false);
+                graphics.drawString(font, figure, x + CARS_LOAD_RIGHT - font.width(figure),
+                        rowY + 1, load <= 0 ? QUIET : load >= 90 ? ISOLATED : ACCENT, false);
             }
+            // What the car is doing, in its own column and in its own colour.
+            String stateKey = switch (kind) {
+                case AtcConsistCache.LEAD -> "create_railway_engineering.atc.consist.lead";
+                case AtcConsistCache.HELPER -> "create_railway_engineering.atc.consist.state.in";
+                case AtcConsistCache.HELPER_CUT -> "create_railway_engineering.atc.consist.state.out";
+                case AtcConsistCache.HELPER_DEAD -> "create_railway_engineering.atc.consist.nodrive";
+                default -> null;
+            };
+            if (stateKey != null) {
+                String word = Component.translatable(stateKey).getString();
+                int wordColour = switch (kind) {
+                    case AtcConsistCache.LEAD -> ACCENT;
+                    case AtcConsistCache.HELPER_CUT -> ISOLATED;
+                    case AtcConsistCache.HELPER_DEAD -> QUIET;
+                    default -> TEXT;
+                };
+                graphics.drawString(font, word, x + CARS_STATE_RIGHT - font.width(word),
+                        rowY + 1, wordColour, false);
+            }
+            // And what a click there would do, on the only rows where a click does anything.
             if (kind == AtcConsistCache.HELPER || kind == AtcConsistCache.HELPER_CUT) {
-                boolean hover = isOver(bx, rowY, 38, CARS_STEP - 1, mouseX, mouseY);
-                graphics.fill(bx, rowY, bx + 38, rowY + CARS_STEP - 1,
+                int bx = x + CARS_SWITCH_LEFT;
+                boolean hover = isOver(bx, rowY, CARS_SWITCH_W, CARS_STEP - 1, mouseX, mouseY);
+                graphics.fill(bx, rowY, bx + CARS_SWITCH_W, rowY + CARS_STEP - 1,
                         hover ? FACE_LIGHT : FACE_DEEP);
-                graphics.fill(bx, rowY, bx + 38, rowY + 1, hover ? ACCENT : EDGE);
+                graphics.fill(bx, rowY, bx + CARS_SWITCH_W, rowY + 1, hover ? ACCENT : EDGE);
                 String label = Component.translatable(kind == AtcConsistCache.HELPER_CUT
                         ? "create_railway_engineering.atc.consist.cut.in"
                         : "create_railway_engineering.atc.consist.cut.out").getString();
-                graphics.drawString(font, label, bx + 3, rowY + 1, hover ? TEXT : QUIET, false);
-            } else if (kind == AtcConsistCache.LEAD) {
-                graphics.drawString(font, Component.translatable(
-                        "create_railway_engineering.atc.consist.lead"), bx, rowY + 1, QUIET,
-                        false);
-            } else if (kind == AtcConsistCache.HELPER_DEAD) {
-                // A cab on a wagon: worth saying out loud, because the engine the player expected
-                // to help is the one car that cannot.
-                graphics.drawString(font, Component.translatable(
-                        "create_railway_engineering.atc.consist.nodrive"), bx, rowY + 1, QUIET,
-                        false);
+                graphics.drawString(font, label, bx + (CARS_SWITCH_W - font.width(label)) / 2,
+                        rowY + 1, hover ? TEXT : QUIET, false);
+            }
+            // The second switch, on every car that has a desk to cut out of the pipe. Its state is
+            // read from its own column rather than inferred from the kind: a switched-out engine
+            // still brakes unless it was cut, and that is the difference the column exists to show.
+            if (state.hasCab(i)) {
+                boolean cut = state.brakeCut(i);
+                int bx = x + CARS_BRAKE_LEFT;
+                boolean hover = isOver(bx, rowY, CARS_BRAKE_W, CARS_STEP - 1, mouseX, mouseY);
+                graphics.fill(bx, rowY, bx + CARS_BRAKE_W, rowY + CARS_STEP - 1,
+                        hover ? FACE_LIGHT : FACE_DEEP);
+                graphics.fill(bx, rowY, bx + CARS_BRAKE_W, rowY + 1,
+                        cut ? ISOLATED : hover ? ACCENT : EDGE);
+                String label = Component.translatable(cut
+                        ? "create_railway_engineering.atc.consist.brake.in"
+                        : "create_railway_engineering.atc.consist.brake.out").getString();
+                graphics.drawString(font, label, bx + (CARS_BRAKE_W - font.width(label)) / 2,
+                        rowY + 1, cut ? ISOLATED : hover ? TEXT : QUIET, false);
+                if (hover) {
+                    brakeTip = i;
+                }
             }
         }
-        if (seamTip > 0) {
+        if (brakeTip >= 0) {
+            graphics.renderTooltip(font, Component.translatable(
+                    state.brakeCut(brakeTip)
+                            ? "create_railway_engineering.atc.consist.brake.in.tip"
+                            : "create_railway_engineering.atc.consist.brake.out.tip"),
+                    mouseX, mouseY);
+        } else if (seamTip > 0) {
             graphics.renderTooltip(font, Component.translatable(
                     "create_railway_engineering.atc.consist.uncouple", seamTip, seamTip + 1),
                     mouseX, mouseY);
         }
+    }
+
+    /** A column's name, right-aligned to the column's edge so figures line up under it. */
+    private void caption(GuiGraphics graphics, String key, int right, int y) {
+        String text = Component.translatable(key).getString();
+        graphics.drawString(font, text, right - font.width(text), y, QUIET, false);
+    }
+
+    /** A column's name over a button, centred on it. */
+    private void captionCentre(GuiGraphics graphics, String key, int centre, int y) {
+        String text = Component.translatable(key).getString();
+        graphics.drawString(font, text, centre - font.width(text) / 2, y, QUIET, false);
     }
 
     /** Whether a click landed on the car list; a switch, the close box, or the frame itself. */
@@ -887,7 +966,15 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 AtcUncouplePayload.sendToServer(menu.pos(), i);
                 return true;
             }
-            if (!isOver(x + width - 44, rowY, 38, CARS_STEP - 1, mouseX, mouseY)) {
+            if (isOver(x + CARS_BRAKE_LEFT, rowY, CARS_BRAKE_W, CARS_STEP - 1, mouseX, mouseY)) {
+                if (state.hasCab(i)) {
+                    // Cut reverses the flag the server last sent; the server rebuilds the list and
+                    // checks the speed itself, so a stale window cannot cut a moving train's brake.
+                    AtcConsistCommandPayload.sendBrake(menu.pos(), i, !state.brakeCut(i));
+                }
+                return true;
+            }
+            if (!isOver(x + CARS_SWITCH_LEFT, rowY, CARS_SWITCH_W, CARS_STEP - 1, mouseX, mouseY)) {
                 continue;
             }
             if (state.isEngine(i)) {
@@ -1142,10 +1229,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             // The field draws itself over this row; anything painted here would sit under its text.
             return;
         }
-        String name = trainShown.isEmpty()
-                ? Component.translatable("create_railway_engineering.atc.window.train.none")
-                        .getString()
-                : trainShown;
+        String name = titleText();
         int room = imageWidth - 2 * MARGIN - 40;
         if (font.width(name) > room) {
             name = font.plainSubstrByWidth(name, room - font.width("...")) + "...";
@@ -1153,15 +1237,47 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.drawString(font, name, MARGIN, 13, QUIET, true);
     }
 
+    /**
+     * What the title row says: the call sign, or, for a rake nobody has taken, the word for that
+     * plus the locomotive number.
+     *
+     * <p><b>A promise, not a name.</b> The number here is not a call sign and is not stored as one:
+     * it is the lead engine's own number, shown because two unnamed rakes used to read identically
+     * on every screen that mentions them, and a dispatcher with two of them in the yard had nothing
+     * to say. It is taken from the list rather than from a new field so the title cannot disagree
+     * with the row underneath it - and the lead's row is the one a rake is named after, whichever
+     * end of the coupling chain it happens to sit at.
+     */
+    private String titleText() {
+        if (!trainShown.isEmpty()) {
+            return trainShown;
+        }
+        AtcConsistCache.State state = menu.consist();
+        String number = "";
+        if (state != null) {
+            for (int i = 0; i < state.size(); i++) {
+                if (state.kind(i) == AtcConsistCache.LEAD) {
+                    number = state.name(i);
+                    break;
+                }
+            }
+            if (number.isEmpty() && state.size() > 0) {
+                number = state.name(0);
+            }
+        }
+        return number.isEmpty()
+                ? Component.translatable("create_railway_engineering.atc.window.train.none")
+                        .getString()
+                : Component.translatable("create_railway_engineering.atc.window.train.none.with",
+                        number).getString();
+    }
+
     /** The box the title row's name occupies, for the click test. */
     private boolean titleClick(double mouseX, double mouseY) {
         if (editingTrain) {
             return false;
         }
-        String name = trainShown.isEmpty()
-                ? Component.translatable("create_railway_engineering.atc.window.train.none")
-                        .getString()
-                : trainShown;
+        String name = titleText();
         int right = MARGIN + font.width(name) + 4;
         return mouseX >= MARGIN - 2 && mouseX <= right && mouseY >= 11 && mouseY <= 23;
     }
@@ -1437,6 +1553,24 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         } else if (plan != null && !plan.empty()) {
             text = Component.translatable("create_railway_engineering.atc.window.route.summary",
                     menu.goal(), Math.round(plan.length()), plan.edges(), plan.turns()).getString();
+            // Then the route table's answer, on the same line: a plan is a picture, and whether the
+            // line is this train's is the next thing a dispatcher needs to know about it.
+            switch (menu.routeState()) {
+                case 1 -> text = text + " · "
+                        + Component.translatable("create_railway_engineering.atc.window.route.held")
+                        .getString();
+                case 2 -> {
+                    text = text + " · " + (menu.routeBlock() > 0
+                            ? Component.translatable(
+                                    "create_railway_engineering.atc.window.route.blocked",
+                                    "S" + menu.routeBlock()).getString()
+                            : Component.translatable(
+                                    "create_railway_engineering.atc.window.route.refused").getString());
+                    colour = ISOLATED;
+                }
+                default -> {
+                }
+            }
         } else {
             text = Component.translatable("create_railway_engineering.atc.window.route.none")
                     .getString();

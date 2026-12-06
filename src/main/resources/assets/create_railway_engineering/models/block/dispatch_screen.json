@@ -1,0 +1,33 @@
+{
+  "textures": {
+    "particle": "create_railway_engineering:block/retarder_iron",
+    "frame": "create_railway_engineering:block/retarder_iron",
+    "screen": "create_railway_engineering:block/dispatch_screen"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0],
+      "to": [16, 16, 16],
+      "faces": {
+        "north": { "uv": [0, 0, 16, 16], "texture": "#frame" },
+        "east": { "uv": [0, 0, 16, 16], "texture": "#frame" },
+        "south": { "uv": [0, 0, 16, 16], "texture": "#frame" },
+        "west": { "uv": [0, 0, 16, 16], "texture": "#frame" },
+        "up": { "uv": [0, 0, 16, 16], "texture": "#frame" },
+        "down": { "uv": [0, 0, 16, 16], "texture": "#frame" }
+      }
+    },
+    {
+      "from": [0.75, 0.75, 16],
+      "to": [15.25, 15.25, 16.06],
+      "faces": {
+        "south": { "uv": [0, 0, 15, 15], "texture": "#screen" },
+        "north": { "uv": [0, 0, 15, 15], "texture": "#screen" },
+        "east": { "uv": [0, 0, 0.06, 15], "texture": "#screen" },
+        "west": { "uv": [0, 0, 0.06, 15], "texture": "#screen" },
+        "up": { "uv": [0, 0, 15, 0.06], "texture": "#screen" },
+        "down": { "uv": [0, 0, 15, 0.06], "texture": "#screen" }
+      }
+    }
+  ]
+}

@@ -36,6 +36,11 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * stress units because stress units mean nothing to a reader, while "this engine is at its limit"
  * means exactly one thing.
  *
+ * <p><b>A fourth list says which cars the brake does not reach.</b> A kind describes a machine's
+ * power; brake isolation is a separate switch and a separate question - an engine cut out of the
+ * pipe may still be pulling, and one that pulls nothing may still brake - so it travels as its own
+ * column rather than as another kind, which would have had to enumerate combinations.
+ *
  * <p>Parallel lists rather than a list of records: fixed shape, small, and a flat codec keeps a
  * packet sent twice a second free of nested-type negotiation. The client must not reorder them - a
  * command travels back as an index.
@@ -45,7 +50,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * them is a coin toss.
  */
 public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kinds,
-                                List<Byte> loads)
+                                List<Byte> loads, List<Byte> brakes)
         implements CustomPacketPayload {
 
     public static final Type<AtcConsistPayload> TYPE = new Type<>(
@@ -78,6 +83,8 @@ public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kin
                     AtcConsistPayload::kinds,
                     ByteBufCodecs.BYTE.apply(ByteBufCodecs.list(MAX_CARS)),
                     AtcConsistPayload::loads,
+                    ByteBufCodecs.BYTE.apply(ByteBufCodecs.list(MAX_CARS)),
+                    AtcConsistPayload::brakes,
                     AtcConsistPayload::new);
 
     @Override
@@ -87,6 +94,6 @@ public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kin
 
     public static void handle(AtcConsistPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> AtcConsistCache.put(payload.pos(), payload.names(),
-                payload.kinds(), payload.loads()));
+                payload.kinds(), payload.loads(), payload.brakes()));
     }
 }

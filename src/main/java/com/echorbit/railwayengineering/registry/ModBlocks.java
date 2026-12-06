@@ -4,6 +4,7 @@ import com.echorbit.railwayengineering.CreateRailwayEngineering;
 import com.echorbit.railwayengineering.block.AtcUnitBlock;
 import com.echorbit.railwayengineering.block.ControlledRetarderTrackBlock;
 import com.echorbit.railwayengineering.block.DispatchDeskBlock;
+import com.echorbit.railwayengineering.block.DispatchScreenBlock;
 import com.echorbit.railwayengineering.block.DriverCabBlock;
 import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.block.RetarderPotBlock;
@@ -84,6 +85,13 @@ public final class ModBlocks {
      */
     public static final DeferredHolder<Block, DispatchDeskBlock> DISPATCH_DESK =
             BLOCKS.register("dispatch_desk", () -> new DispatchDeskBlock(props()));
+
+    /**
+     * Dispatch wall cell: a screen plate that joins its neighbours into one panel and shows the whole
+     * railway of the dimension on it. Placed like a picture, operated by clicking the picture.
+     */
+    public static final DeferredHolder<Block, DispatchScreenBlock> DISPATCH_SCREEN =
+            BLOCKS.register("dispatch_screen", () -> new DispatchScreenBlock(props()));
 
     /**
      * Driver's cab: the traction source a physical train has never had. A kinetic generator with a

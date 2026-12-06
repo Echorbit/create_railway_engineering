@@ -149,6 +149,18 @@ public final class AutoPilot {
     /** Whether the train is being stopped so the reverser can go the other way. */
     private boolean swapping;
 
+    /**
+     * How far ahead a stop lies that is not the end of the plan, in blocks.
+     *
+     * <p><b>A limit, not a demand.</b> A block section belonging to somebody else is a stop partway
+     * along the plan, and the only thing this class has to know about it is that the curve must
+     * reach it: the same square root that ends the run at a platform ends the approach to a closed
+     * block, which is what makes the braking smooth instead of a switch thrown at the last moment.
+     * {@link #step}'s {@code clear} flag is still what says "stop now" when that has failed to be
+     * enough; this is what keeps it from ever having to.
+     */
+    private double limit = Double.MAX_VALUE;
+
     /** Mileage when the probe began, for deciding which way the train actually went. */
     private double probeFrom;
 
@@ -207,6 +219,22 @@ public final class AutoPilot {
     }
 
     /**
+     * How far ahead the braking curve has to be started from a speed, in blocks.
+     *
+     * <p><b>Why this is public.</b> The plan's end is not the only thing a train stops for: a block
+     * section that belongs to somebody else is a stop that lies partway along the plan, and whoever
+     * is watching for it has to know when to say so. That moment is exactly where the curve this
+     * class draws reaches the speed the train is carrying - {@code v² / 2a} - and if the two numbers
+     * were worked out separately the caller would brake at one rate and the curve at another.
+     *
+     * @param speedMps measured speed, blocks per second, unsigned
+     */
+    public static double stoppingDistance(double speedMps) {
+        double speed = Math.abs(speedMps);
+        return speed * speed / (2 * DECEL) + STOP_MARGIN;
+    }
+
+    /**
      * Take up a plan and find the train on it.
      *
      * @param route    the plan to follow
@@ -239,6 +267,7 @@ public final class AutoPilot {
         progressAt = along;
         stallTicks = 0;
         braking = false;
+        limit = Double.MAX_VALUE;
         mode = line.size() < 2 ? Mode.LOST : Mode.RUNNING;
     }
 
@@ -253,6 +282,7 @@ public final class AutoPilot {
         swapping = false;
         stallTicks = 0;
         braking = false;
+        limit = Double.MAX_VALUE;
         mode = Mode.LOST;
     }
 
@@ -273,6 +303,22 @@ public final class AutoPilot {
      *                 without ending the run
      */
     public Command step(double x, double z, double speedMps, double maxMps, boolean clear) {
+        return step(x, z, speedMps, maxMps, clear, Double.MAX_VALUE);
+    }
+
+    /**
+     * One tick of control, with a stop short of the end of the plan.
+     *
+     * <p>The {@code limit} is where the plan is no longer this train's to run - the entrance to a
+     * block section held by somebody else. It is not a request to stop and it does not end the run:
+     * the train still has a destination, the line it is standing on is still its own, and the
+     * moment the section is given back the curve simply stretches out again.
+     *
+     * @param limit distance to that stop, in blocks; {@link Double#MAX_VALUE} for the plan's own end
+     */
+    public Command step(double x, double z, double speedMps, double maxMps, boolean clear,
+                        double limit) {
+        this.limit = limit > 0 ? limit : 0;
         if (line.size() < 2) {
             mode = Mode.LOST;
             return new Command(0, 1, 0, 0, along, mode);
@@ -401,6 +447,9 @@ public final class AutoPilot {
     private double speedPolicy(double speedMps, double maxMps) {
         double cruise = Math.min(CRUISE, maxMps);
         double remain = Math.max(0, length - along - STOP_MARGIN);
+        // Whichever stop comes first: the end of the plan, or a block the train is not allowed into.
+        // The margin is taken off both, so "stopped" means the same thing at either.
+        remain = Math.min(remain, Math.max(0, limit - STOP_MARGIN));
         double curve = Math.sqrt(2 * DECEL * remain);
         double goal = Math.min(cruise, curve);
         if (mode != Mode.RUNNING && mode != Mode.BRAKING) {
@@ -429,6 +478,14 @@ public final class AutoPilot {
         }
         if (remaining() <= STOP_REACH && target <= 0.05) {
             return new Command(0, 1, driveSign, 0, along, Mode.BRAKING);
+        }
+        // Held at a block that is not this train's, standing on its brakes: the run is not over and
+        // the plan is not dropped, so this is the same state as a switch set against the route. A
+        // train left on a grade with the brake off would roll back into the block it just left.
+        if (limit - STOP_MARGIN <= STOP_REACH && speedMps <= STANDSTILL && target <= STANDSTILL) {
+            mode = Mode.HELD;
+            speedCmd = 0;
+            return new Command(0, 1, driveSign, 0, along, mode);
         }
 
         if (braking ? speedMps > target + RELEASE_LEAD : speedMps > target + BRAKE_LEAD) {

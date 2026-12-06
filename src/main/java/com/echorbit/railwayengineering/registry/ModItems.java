@@ -56,6 +56,14 @@ public final class ModItems {
      * description like the rest -- the desk's whole interaction (cycle, wrench, sneak to unbind) is
      * written there, and a player who has just crafted one has nowhere else to read it.
      */
+    /**
+     * Dispatch wall. Described like the desk: the wall's interaction is clicking the picture, which
+     * nothing about a screen block would otherwise suggest.
+     */
+    public static final DeferredHolder<Item, BlockItem> DISPATCH_SCREEN =
+            ITEMS.register("dispatch_screen", () -> new DescribedBlockItem(
+                    ModBlocks.DISPATCH_SCREEN.get(), new Item.Properties()));
+
     public static final DeferredHolder<Item, BlockItem> DISPATCH_DESK =
             ITEMS.register("dispatch_desk", () -> new DescribedBlockItem(
                     ModBlocks.DISPATCH_DESK.get(), new Item.Properties()));

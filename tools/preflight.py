@@ -532,6 +532,59 @@ def check_mixins(rep: Report):
         rep.note("reverse branch injection point verified")
 
 
+def _neoforge_client_jar() -> pathlib.Path | None:
+    """The jar the game actually loads vanilla classes from.
+
+    NeoForge 21 ships its patched classes under the official names, so a mixin aimed at a vanilla
+    class can be checked with javap exactly like one aimed at Create.
+    """
+    args = ROOT / "build/javac-args.txt"
+    if not args.is_file():
+        return None
+    text = args.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r'-cp\s+(?:"([^"]+)"|(\S+))', text)
+    if not m:
+        return None
+    for part in (m.group(1) or m.group(2)).split(";"):
+        name = os.path.basename(part)
+        if name.startswith("neoforge-") and name.endswith("-client.jar"):
+            path = pathlib.Path(part)
+            if path.is_file():
+                return path
+    return None
+
+
+def check_unload_guard(rep: Report):
+    """The unload guard redirects one Queue.poll inside ChunkMap.processUnloads.
+
+    Its injectors are optional on purpose, so a target that no longer matches compiles, packages and
+    then silently does nothing -- the hang it exists to prevent would come back with no error
+    anywhere. This check is what turns that into a failed build instead.
+    """
+    javap = _javap()
+    jar = _neoforge_client_jar()
+    if javap is None or jar is None:
+        rep.note("javap or the NeoForge client jar is unavailable, skipping the unload guard check")
+        return
+    r = subprocess.run(
+        [str(javap), "-c", "-p", "-classpath", str(jar), "net.minecraft.server.level.ChunkMap"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out = r.stdout or ""
+    head = "private void processUnloads(java.util.function.BooleanSupplier);"
+    if head not in out:
+        rep.err("ChunkMap.processUnloads(BooleanSupplier) not found; ChunkMapMixin would not apply")
+        return
+    section = out.split(head, 1)[1]
+    section = section.split("\n  private ", 1)[0].split("\n  public ", 1)[0]
+    polls = section.count("java/util/Queue.poll")
+    if polls != 1:
+        rep.err(f"processUnloads polls a queue {polls} time(s); the guard redirects exactly one")
+    if "public boolean hasWork();" not in out:
+        rep.err("ChunkMap.hasWork() not found; the unload guard could never give up")
+    if not rep.errors:
+        rep.note("one queue poll in processUnloads and hasWork present, guard will apply")
+
+
 def check_compile(rep: Report):
     java_home = local_env.java_home()
     minecraft = local_env.minecraft_dir()
@@ -633,6 +686,7 @@ def main() -> int:
         ("language file key alignment", check_lang),
         ("language keys referenced from code", check_command_lang),
         ("mixin config and injection points", check_mixins),
+        ("vanilla unload guard", check_unload_guard),
         ("station structure integrity", check_structures),
     ]
 

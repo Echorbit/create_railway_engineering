@@ -7,6 +7,103 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A locomotive can be cut out of the train pipe, as well as out of the drive.** Traction isolation
+  made an engine into a wagon; a real machine has a second, independent switch that takes its brake
+  out of the train pipe, and the two combinations are both wanted - a unit with a seized brake is cut
+  out of the pipe and may still be wanted for power, and a dead unit being ferried wants both. The
+  train list therefore carries a second switch per row, its own column and its own caption, and the
+  brake is skipped for that car: the lead's handle is a demand refreshed onto every bogey each tick,
+  so a car it no longer reaches simply stops being braked. Isolating is refused while the train is
+  moving - cutting a brake at speed spends stopping distance the driver has already used up - while
+  restoring is always allowed, because it only ever adds brake. "A dragging brake is the usual reason
+  a fitter cuts one out on the move" is not modelled: a lapsed override is a released brake, not a
+  stuck one, so the interlock has nothing to make an exception for.
+- **The train list names its columns.** One word pinned to the panel's right edge named nothing:
+  with four columns of figures the reader has to be told which figure is which, so each column now
+  carries its own caption above it - load, state, power, brake - and the two switches sit under the
+  ones they throw.
+- **The dispatch wall now reads as a station diagram, not a projection.** It drew the rails where
+  they are, only rotated, which made a yard sitting at an angle a staircase and a curved approach a
+  wobble. Nodes are now placed on rows: their offset from the principal axis is clustered, the rows
+  are spaced evenly, and every rail is drawn between its two ends, bent through a 45 degree diagonal
+  when its ends sit on different rows - so two parallel roads stay two parallel lines and a
+  crossover reads as a crossover. Points are numbered odd from one end as a signal box numbers them,
+  each block section carries its number on the longest piece of track that belongs to it, and a
+  station is a yellow nameplate instead of a floating word. Free track is pale rather than green:
+  on a panel green is a signal aspect, and a plain section of line has not been through one. Rows
+  share when the network has more roads than the wall has room for, so a dense yard compresses
+  instead of collapsing into a smear.
+- **A picture can no longer be built entirely out of coordinates the panel cannot draw.** Every
+  point - rail ends, machines, stations - is clamped into the diagram band, and a machine or a name
+  further out than the band is dropped rather than pinned to the edge; an empty picture now means a
+  picture with no railway, and the client says so in the log with the size, title and edge count it
+  received instead of leaving a blank panel with a correct title above it.
+
+- **The gearbox panel answers three questions it used to leave open: what the source is carrying,
+  how much of its rated power is being spent, and how fast the drive line can actually go.** The
+  supply row reads the stress already standing on the source's own network and the capacity it can
+  give - and the first figure deliberately excludes this train, because the gearbox declares no
+  stress impact, so anything on that figure is the source's other work and is the only reading that
+  answers "is the engine already busy". The power row is torque times shaft speed against capacity
+  times the shaft ceiling: a drive line at high torque and low power is slow - starting, climbing, or
+  held by something that is not the rating - while low torque and high power is running light at
+  speed, and the two figures together are what distinguishes a weak engine from a loaded one. The
+  third row is the speed the driveline can reach, computed from two config values rather than
+  guessed.
+- **The console's rated speed is now computed from the driveline by default.** Speed is commanded as
+  a shaft speed - SimuRail sets an axle's target speed to the shaft speed times a fixed factor - so
+  the top speed of a locomotive is a property of the driveline and owes nothing to the engine's
+  stress: stress is torque, and torque buys acceleration, gradient climbing and the ability to start
+  at all, but never a higher top speed. The rating is therefore the shaft ceiling times that factor,
+  clamped to the panel's range; with Create's 256 RPM and SimuRail's 0.25 m/s per RPM it reads
+  230 km/h, where the old default of 216 was simply a round number. Dragging the slider writes a
+  manual figure and the word at the start of the row reports which is in force; pressing it hands the
+  plate back. A world saved before this change adopts the computed rating on load, because the old
+  number never matched its engine either.
+- **A dispatch wall: screens that join into one panel and run the railway from it.** The desk
+  answered one device at a time; a dispatcher needs the whole railway at once. Screen cells placed
+  side by side and on top of each other now join into one panel with no controller block, the
+  bottom-left cell of the rectangle owning the picture and every other cell drawing its own slice of
+  it - which is the only arrangement that survives a wall wider than a chunk section, because the
+  cell holding the picture would otherwise be culled while its neighbours were still on screen.
+  The panel draws the railway nearest to it as a track diagram rather than a map: the network's own
+  geometry is projected onto its principal axis and straightened into rows, so parallel roads are
+  rows and a crossover is the diagonal between them, the way an interlocking panel has always been
+  drawn. Track is coloured by what its block is doing - pale free, red occupied, amber reserved for
+  a granted route - and switches are drawn at their machines as numbered points, coloured by which
+  road they hold.
+  Trains are bars with their numbers, and the footer names the selected one and its state. A click
+  is answered on the picture itself: a train selects, a switch is thrown, a station name plans a
+  route there and starts the run, and the two buttons start and stop the automatic side. Deleting
+  the corner cell re-elects it, so the wall repairs itself. The picture is sent when the track
+  changes, the moving part four times a second.
+- **A route is granted whole or refused whole, to one train at a time.** Block sections answered "is
+  the track ahead occupied", a braking distance at a time - which is right for safety and wrong for
+  ownership: two trains meeting on a single line each claimed the piece the other needed and neither
+  moved. A plan is now offered to a route table before the run starts, as the two things a route
+  actually is: the chain of blocks it runs over, and the position each switch on it has to hold. The
+  answer is all or nothing. A granted route writes the train down for every one of its blocks at once,
+  so the next train is held at the entrance of its own line rather than in the middle of the argument;
+  a refused one names the block that stood in the way and does not start the run at all. The switches
+  are driven to the road the plan needs, by comparing the plan's direction at each machine with the
+  three roads the switch really has. A route is a lease, renewed from the unit's tick loop and given
+  back when the run ends, so a railway whose owner has gone is free again in five seconds. The window
+  prints "line held" or "blocked at S7" beside the plan, the unit's goggles print the same,
+  and a new `routes` probe lists every granted route and its blocks.
+- **The railway is cut into block sections, and each one is given to one train at a time.** Point
+  machines answered half of the question a train must have settled before it moves - is the switch
+  set for me - and nothing answered the other half, so two trains that agreed about every switch
+  still met head-on in the middle of a single track. The line is now partitioned the way a railway
+  has always partitioned it: between junctions, and at every landmark lying on the rails (a signal
+  boundary, a station, an observer, a stop marker). Nothing has to be placed to get this; it is read
+  off the track graph. Occupancy is read from the wheels, so it holds for a train with no schedule
+  and no driver, and a claim is a lease renewed every four ticks and dropped by itself - a train
+  that stops or unloads stops holding the line without anything having to notice. A train under an
+  automatic unit claims only as far as it could still stop at its present speed, which is what keeps
+  a moving authority from seizing a whole single track, and treats a section that is somebody else's
+  exactly like a switch set against it: brakes to a stand in `HELD`, without ending the run. The
+  unit's goggles name the block under the train and say whether it is clear, held by this train or
+  occupied by another, and a new probe prints the partition under the caller for a bug report.
 - **A point machine holds a switch where a route put it.** A SimuRail switch is a block: a player can
   throw it, redstone can throw it, and neither is prevented while a train is approaching - there is
   no lock for a switch in this game. The machine beside it does the next best thing. Told which road
@@ -160,6 +257,25 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Changed
 
+- **The train list says what an engine is doing, and separately what a click would do to it.**
+  Both used to share one slot at the right of the row, so the word "Cut out" - the label of the
+  button that cuts - stood where the state "cut out" would stand, and an engine that was pulling
+  read as one already switched out; the 27% beside it then looked like a switched-out engine still
+  producing power. The row now carries four columns: the car's name, the load, the state it is in
+  (lead, in service, cut out, no drive) in that state's own colour, and - only where a click does
+  anything - a switch labelled with the action instead.
+- **The item descriptions use the terms the trade uses.** The blocks were described as they look
+  rather than by the names their railway counterparts are defined by, which left the retarder's one
+  defining number unnamed, the track circuit's boundary called a joint between two devices, and the
+  point machine's two positions called left and right. They now follow the published definitions:
+  the retarder's **critical speed** as the boundary between braking work and resistance work
+  (TB/T 2460), the **track section** as the unit carrying occupancy detection for interlocking and
+  blocking logic, bounded by **insulated joints** and shunted by the wheelsets (railway signalling
+  vocabulary), the **point machine's** normal and reverse positions with locking and indication, the
+  weighbridge's **bogie weighing** and the eccentric load it exposes (GB/T 11885), the **locomotive
+  stopping mark** as one of the signal signs, and **lead**, **helper** and **double heading** as the
+  regulations define them for a consist. Nothing about the equipment changed; only what it calls
+  itself.
 - **The automatic unit's icon is a lit console, not a black box.** Its item used the block model
   unchanged, and every surface that model shows in the inventory - the display glass, the map plate,
   the panel - is a texture with a brightness around fourteen out of two hundred and fifty-five. The
@@ -241,6 +357,88 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A rake with no call sign can be told from the next one.** Cutting a train in two leaves the
+  back half unnamed, which is correct - a standing rake is not a service - but every screen that
+  named it then looked the same on both halves: the panel said "no number", the window's title said
+  "unnamed train", and the strip printed "?" for each engine and then folded the repeats away, so
+  two unnamed rakes standing in one yard read as one. All three now name the rake by the lead
+  engine's locomotive number, which is unique in the save and never reissued, drawn dim so it is not
+  mistaken for a call sign; the strip no longer deduplicates it, because that deduplication is for a
+  call sign that belongs to a train and would hide a machine that has its own.
+- **A train number belongs to the train, not to the engine.** The number was derived per cab from
+  that engine's own number, so two coupled locomotives each announced a different train - one rake,
+  two call signs, on the plate outside the cab, on the unit's strip and in the window's title. The
+  lead now hands its number round the consist exactly as it hands its name round, which is what the
+  number always meant. Cutting a train in two follows the same rule and the railway's: the half with
+  the lead in it carries on under the old number, because a pick-up goods works its stations all day
+  under one number however many wagons it drops, and the half behind it is a standing rake with no
+  number at all until a desk takes it - it then settles one from its own locomotive, and reads on the
+  panel as "no number" until something gives it a real one. Nothing invents a temporary number: on a
+  railway "temporary" is a designation issued against a path in the timetable, not a string a system
+  makes up to fill a field.
+- **A dispatch panel no longer turns shutdown into an endless chunk churn.** The cell rescan on
+  removal read its neighbours with `Level.getBlockState`, and that read runs from
+  `LevelChunk.clearAllBlockEntities` inside `ServerLevel.unload`, reached from the shutdown drain on
+  the server thread. A neighbour in a chunk that was not loaded made the server thread ask itself
+  for that chunk; loading it evicted another one, whose unload asked for the neighbour again, so the
+  process spent minutes loading and unloading chunks at full CPU while the log stood still at
+  "Saving worlds". Every such read - the wall scan, its corner and facing lookups, and the removal
+  rescan - now goes through the chunk source and returns "no cell here" instead of loading a chunk.
+  The unload guard added earlier is still there for the queue itself, but it was only ever half the
+  story: this was the loop underneath it.
+- **"Save and Quit to Title" can no longer hang on a stuck chunk unload.** Vanilla ticks the chunk
+  source during shutdown with a supplier hard-coded to "there is time", and the unload drain then
+  polls its queue without a limit; a task whose chunk is not yet ready for saving re-queues itself,
+  and because the holder's save future is already complete the re-queue runs inline - poll, not
+  ready, poll again - on the same thread that the chunk needs in order to become ready. One such
+  chunk stopped the shutdown dead at "Saving worlds", before `saveAllChunks` (which runs after the
+  drain) had written anything, and the process had to be killed. The drain now handles a bounded
+  number of tasks per call, so the tick returns and chunk work progresses between passes, and if it
+  stays saturated the remaining queue is abandoned with a warning so the shutdown reaches the save.
+- **The map no longer draws a road along its own frame.** Every coordinate was clamped to 256
+  blocks, a leftover from the byte-per-coordinate layout that predated the signed-short one. A window
+  that asks for a 664-block view has segments out to 332, so a quarter of the picture collapsed onto
+  the line at 256 and was drawn as one long straight line running down the edge of the map,
+  connecting nothing. The clamp is gone - the picture's own reach bounds the values and a short holds
+  them - and the layout version is bumped so a picture saved with the bad positions is not read back.
+- **A consist is listed from the locomotive back, as a train list is.** The order came from whichever
+  end the desk's facing happened to point at, so a locomotive at the head of its train could appear
+  on the last row, under the wagons it was pulling. The working locomotive belongs at the head of a
+  train and, with two working, the first one is the one in charge, so the walk now starts at the lead
+  whenever the lead has at most one car coupled to it - in that case its end is the head by
+  construction and no facing needs to be trusted. A lead coupled in the middle of its rake still
+  falls back to the geometric order.
+- **A wall with a picture on it no longer takes the game down.** The renderer took the quad batch's
+  vertex writer once and kept it for the whole cell, but a label has to be drawn after the shapes it
+  sits on, which means ending that batch mid-frame. The writer is dead from then on, and the next
+  shape drawn with it - the AUTO button, always the first thing after the footer text - threw
+  `Not building!` straight out of the block entity renderer, which is fatal to the frame. Each shape
+  now asks the buffer for the writer it is holding and appends to that, so ending a batch only costs
+  the shapes already drawn.
+- **A double-headed train can change which engine is the lead.** The automatic unit on the trailing
+  engine refused to take the train - "a box that could promote itself would be a second driver" - and
+  yet the button was lit on exactly the units that could never act on it, so the only visible way to
+  promote an engine was the one way that did not work. Nothing here decides anything: the press is a
+  player standing at the unit, and the key on that same console has always been allowed to take the
+  train. The refusal is gone and the unit now asks the console's own checked path, as its own
+  documentation always claimed it did - including the key, so a console registered to somebody answers
+  only to that player here as well. Taking the train over also stops demanding a centred reverser: a
+  helper's reverser is a mirror of the lead's, sign and all, so centring it meant walking back to the
+  engine that already had the train. Power off and standing are still required, and the refusals now
+  say so instead of talking about changing ends. The key itself goes through the same path, so turning
+  it is no longer the one way of taking a train that asked no questions at all. A new `lead` probe
+  prints the consist as it was resolved - which desk carries the claim, which end has the authority,
+  which car each desk stands on, the coupling graph itself, and per engine the load, the stress and
+  the capacity the load is a percentage of, because the window's one percentage per engine cannot say
+  whether two engines differ in force or in what their sources can give.
+- **A train coupled with copycat couplers is coupled in the window too.** SimuRail ships a
+  disguised automatic coupler whose block entity is a *sibling* of the plain one - same interface,
+  same fields, different superclass - and the coupling graph read the partner field off the plain
+  class. Handed the disguised coupler, that field answered "object is not an instance of the
+  declaring class", the exception was swallowed one coupler at a time, and the train looked
+  uncoupled while the cars were physically joined. The interface is now what recognises a coupler and
+  the field is looked up on the instance's own class; releasing a joint from the window went through
+  the same wrong class and is fixed with it.
 - **A point machine finds the points it is standing next to.** It looked four blocks out from its own
   corner, at the same height plus two, and only accepted a block entity whose class name matched
   SimuRail's exactly. A box placed beside the sleepers - the normal way to place one - is five or six

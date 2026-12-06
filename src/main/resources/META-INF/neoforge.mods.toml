@@ -64,3 +64,9 @@ type = "optional"
 versionRange = "[19,)"
 ordering = "AFTER"
 side = "BOTH"
+
+# One vanilla loop is patched: ChunkMap's unload drain can spin forever when a chunk never becomes
+# ready for saving, which wedges "Save and Quit to Title" before saveAllChunks runs. The mixin is
+# bounded and gives up after a stall, so it only ever turns a hang into a finished shutdown.
+[[mixins]]
+config = "create_railway_engineering.mixins.json"

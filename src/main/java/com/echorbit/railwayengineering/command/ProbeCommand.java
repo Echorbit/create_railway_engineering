@@ -11,10 +11,17 @@ import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity;
+import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.DriveControls;
 import com.echorbit.railwayengineering.logic.ProbeReport;
 import com.echorbit.railwayengineering.logic.SableBogeys;
+import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
+import com.echorbit.railwayengineering.logic.rail.BlockSection;
+import com.echorbit.railwayengineering.logic.rail.RouteTable;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -65,7 +72,13 @@ public final class ProbeCommand {
                                         .executes(ctx -> cabProbe(ctx.getSource())))
                                 .then(Commands.literal("swap")
                                         .requires(source -> source.hasPermission(2))
-                                        .executes(ctx -> cabSwap(ctx.getSource())))));
+                                        .executes(ctx -> cabSwap(ctx.getSource()))))
+                        .then(Commands.literal("sections")
+                                .executes(ctx -> sections(ctx.getSource())))
+                        .then(Commands.literal("lead")
+                                .executes(ctx -> lead(ctx.getSource())))
+                        .then(Commands.literal("routes")
+                                .executes(ctx -> routes(ctx.getSource()))));
     }
 
     private static int probe(CommandSourceStack src) {
@@ -215,6 +228,122 @@ public final class ProbeCommand {
         src.sendSuccess(() -> Component.translatable(CAB + "swap.done",
                 found.displayName(), DriveControls.endName(found.endIndex())), true);
         return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering sections}: the block partition around the caller.
+     *
+     * <p>A partition is derived from the graph, so a wrong answer here is a wrong answer about the
+     * railway rather than about a block somebody placed - and it is invisible: two trains that stop
+     * for no reason look exactly like two trains with a bug. The dump is a literal on purpose, like
+     * the gearbox's: numbers for a bug report, not prose for a player.
+     */
+    private static int sections(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        var at = src.getPosition();
+        int count = BlockNetwork.count(level);
+        src.sendSuccess(() -> Component.literal("blocks: " + count), false);
+        BlockSection section = BlockNetwork.at(level, at.x, at.y, at.z);
+        if (section == null) {
+            src.sendSuccess(() -> Component.literal("here: none - not on a track this dimension knows"),
+                    false);
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                "here: %s len=%.1f edges=%d ends=%d/%d loop=%s", section.name(), section.length(),
+                section.edges(), section.endA(), section.endB(), section.loop())), false);
+        BlockNetwork.State state = BlockNetwork.state(level, section.id(), Set.of());
+        src.sendSuccess(() -> Component.literal("occupants: " + state.cars()
+                + " foreign=" + state.foreign()), false);
+        return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering lead}: who drives the train this desk stands on, and why.
+     *
+     * <p>The one question a double-headed train can get wrong in total silence. Three different
+     * things decide it - which desk carries the claim, how the coupling graph groups the cars, and
+     * which end the authority was left at - and from the cab all three look alike: a helper that
+     * refuses to take the train. The dump prints each of them, so a report can name the one that is
+     * wrong instead of the symptom. Literals on purpose, like the sections dump.
+     */
+    private static int lead(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        UUID car = carOf(src);
+        DriverCabBlockEntity found = car != null
+                ? firstInCar(level, car, DriverCabBlockEntity.class)
+                : nearestAround(level, BlockPos.containing(src.getPosition()),
+                        DriverCabBlock.class, DriverCabBlockEntity.class);
+        if (found == null) {
+            if (car != null) {
+                src.sendFailure(Component.translatable(CAB + "car.none", shortId(car)));
+            } else {
+                src.sendFailure(Component.translatable(CAB + "none", RADIUS));
+            }
+            return 0;
+        }
+        Consist.Info info = Consist.of(level, found);
+        src.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                "consist: %d engine(s), %d desk(s), %d car(s)", info.size(),
+                info.cabs().size(), info.subLevels().size())), false);
+        DriverCabBlockEntity lead = info.lead();
+        src.sendSuccess(() -> Component.literal("lead: " + (lead == null ? "none"
+                : lead.displayName() + " " + lead.getBlockPos().toShortString()
+                        + " end=" + lead.endIndex() + " active=" + lead.isActiveEnd())), false);
+        for (DriverCabBlockEntity cab : info.cabs()) {
+            UUID at = info.cars().get(cab);
+            src.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                    "  %s %s car=%s end=%d claim=%s active=%s drives=%s",
+                    cab.displayName(), cab.getBlockPos().toShortString(),
+                    at == null ? "none" : shortId(at), cab.endIndex(),
+                    cab.claimsLead() ? "yes" : "no", cab.isActiveEnd() ? "yes" : "no",
+                    info.isLead(cab) ? "yes" : "no")), false);
+        }
+        // What each engine's drive line is doing. The window prints one percentage per engine, and a
+        // percentage alone cannot say whether two of them differ because the forces differ or
+        // because the sources do.
+        for (DriverCabBlockEntity engine : info.engines()) {
+            src.sendSuccess(() -> Component.literal("  engine " + engine.displayName() + " "
+                    + engine.driveReport()), false);
+        }
+        // The graph the grouping was read from. A car that is coupled in the world but absent here
+        // is the case nothing else can report: the coupling itself is what the consist is.
+        Map<UUID, Set<UUID>> links = SableBogeys.couplerLinks(level);
+        for (UUID one : info.subLevels()) {
+            StringBuilder text = new StringBuilder();
+            for (UUID other : links.getOrDefault(one, Set.of())) {
+                text.append(text.isEmpty() ? "" : ",").append(shortId(other));
+            }
+            src.sendSuccess(() -> Component.literal("  car " + shortId(one) + " coupled to "
+                    + (text.isEmpty() ? "nothing" : text)), false);
+        }
+        return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering routes}: the route table, as it stands.
+     *
+     * <p>A route is the one thing on this railway whose owner is invisible: a held line and a closed
+     * line look exactly alike from the cab, and the difference is "wait" versus "go and find out
+     * who has it". The dump names the unit that holds each route and the blocks it was given, so a
+     * train that will not start can be told apart from a train that cannot.
+     */
+    private static int routes(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        src.sendSuccess(() -> Component.literal(RouteTable.summary(level)), false);
+        Map<BlockPos, List<Integer>> held = RouteTable.held(level);
+        for (Map.Entry<BlockPos, List<Integer>> entry : held.entrySet()) {
+            StringBuilder ids = new StringBuilder();
+            for (int id : entry.getValue()) {
+                if (!ids.isEmpty()) {
+                    ids.append(',');
+                }
+                ids.append('S').append(id);
+            }
+            src.sendSuccess(() -> Component.literal(entry.getKey().toShortString() + " -> "
+                    + (ids.isEmpty() ? "no blocks" : ids)), false);
+        }
+        return held.isEmpty() ? 0 : 1;
     }
 
     /** The sub-level the command source is standing on, or null in the world. */

@@ -112,6 +112,10 @@ public class DriverCabMenu extends AbstractContainerMenu {
     private int clientReverser;
     private boolean clientStepped;
     private float clientMax = (float) DriveControls.DEFAULT_MAX_MPS;
+    /** Whether the rating follows the driveline; the button on the rating row shows this. */
+    private boolean clientMaxAuto = true;
+    /** What the driveline can reach, so the panel can offer it even while the plate is manual. */
+    private float clientRated = (float) DriveControls.DEFAULT_MAX_MPS;
     private int clientSwitchOn;
     /** One bit per cap: whether it ignores the link range. */
     private int clientFar;
@@ -144,8 +148,9 @@ public class DriverCabMenu extends AbstractContainerMenu {
     private ItemStack keyB = ItemStack.EMPTY;
     private int viewCap = -2;
 
-   private String clientCab = "";
+    private String clientCab = "";
     private String clientTrain = "";
+    private String clientLocomotive = "";
     private boolean clientLead = true;
     private String clientLeadNumber = "";
     private int clientConsistSize = 1;
@@ -175,6 +180,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
     private int sentEnd = 1;
     private int sentEndCount = 1;
     private boolean sentActiveEnd = true;
+    private boolean sentMaxAuto = true;
     private int syncTicks;
 
     public DriverCabMenu(int id, Inventory inventory, BlockPos pos, DriverCabBlockEntity cab, Player player) {
@@ -191,6 +197,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
             this.clientReverser = cab.reverser();
             this.clientStepped = cab.stepped();
             this.clientMax = (float) cab.maxMps();
+            this.clientMaxAuto = cab.maxAuto();
+            this.clientRated = (float) cab.ratedMaxMps();
             this.clientSwitchOn = packOn(cab);
             this.clientFar = packFar(cab);
             this.clientAuth = cab.authEnabled();
@@ -204,6 +212,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
             }
             this.clientCab = cab.displayName();
             this.clientTrain = cab.displayTrainName();
+            this.clientLocomotive = cab.cabNumber();
             this.clientLead = cab.shownLead();
             this.clientLeadNumber = cab.shownLeadNumber();
             this.clientConsistSize = cab.shownConsistSize();
@@ -362,6 +371,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
         int reverser = buf.readVarInt();
         boolean stepped = buf.readBoolean();
         float max = buf.readFloat();
+        boolean maxAuto = buf.readBoolean();
+        float rated = buf.readFloat();
         int mask = 0;
         for (int i = 0; i < CabPanel.SWITCHES; i++) {
             if (buf.readBoolean()) {
@@ -388,6 +399,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
         menu.clientReverser = Integer.compare(reverser, 0);
         menu.clientStepped = stepped;
         menu.clientMax = max;
+        menu.clientMaxAuto = maxAuto;
+        menu.clientRated = rated;
         menu.clientSwitchOn = mask;
         menu.clientAuth = auth;
         menu.clientKeyName = keyName;
@@ -427,6 +440,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
         sentEnd = clientEnd;
         sentEndCount = clientEndCount;
         sentActiveEnd = clientActiveEnd;
+        sentMaxAuto = clientMaxAuto;
     }
 
     public BlockPos pos() {
@@ -453,6 +467,16 @@ public class DriverCabMenu extends AbstractContainerMenu {
 
     public float maxMps() {
         return serverCab != null ? (float) serverCab.maxMps() : clientMax;
+    }
+
+    /** Whether the rating on the plate is computed from the driveline. */
+    public boolean maxAuto() {
+        return serverCab != null ? serverCab.maxAuto() : clientMaxAuto;
+    }
+
+    /** What the driveline can reach, metres per second. */
+    public float ratedMps() {
+        return serverCab != null ? (float) serverCab.ratedMaxMps() : clientRated;
     }
 
     public boolean switchOn(int index) {
@@ -632,6 +656,19 @@ public class DriverCabMenu extends AbstractContainerMenu {
         return serverCab != null ? serverCab.displayTrainName() : clientTrain;
     }
 
+    /**
+     * The locomotive's own number, which is not the train's.
+     *
+     * <p><b>What a rake with no call sign is called.</b> A consist cut off a train has no number
+     * until a desk takes it, but the engine in it is still a numbered machine - unique in the save
+     * and never reissued. That number is the only thing that can tell two unnamed rakes standing in
+     * one yard apart, so the panel shows it beside the word "no number" rather than leaving the row
+     * identical on both.
+     */
+    public String cabNumber() {
+        return serverCab != null ? serverCab.cabNumber() : clientLocomotive;
+    }
+
     public boolean isLead() {
         return serverCab != null ? serverCab.shownLead() : clientLead;
     }
@@ -679,7 +716,23 @@ public class DriverCabMenu extends AbstractContainerMenu {
     /** Move the rating slider's value; sent when the hand lets go. */
     public void requestMax(double value) {
         clientMax = (float) DriveControls.clampMax(value);
+        clientMaxAuto = false;
         CabControlPayload.sendToServer(pos, CabControl.MAX_SPEED_SET, 0, clientMax);
+    }
+
+    /**
+     * Hand the rating back to the driveline, or take it away again.
+     *
+     * <p>Both directions are the same request with a flag, and the value is the computed one when
+     * turning it on - the client is told that figure on opening the panel, so the number appears
+     * immediately rather than after a round trip.
+     */
+    public void requestMaxAuto(boolean value) {
+        clientMaxAuto = value;
+        if (value) {
+            clientMax = clientRated;
+        }
+        CabControlPayload.sendToServer(pos, CabControl.MAX_SPEED_AUTO, 0, value ? 1f : 0f);
     }
 
     /** Switch the throttle between nine detents and continuously variable. */
@@ -841,6 +894,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
         clientReverser = Integer.compare(state.reverser(), 0);
         clientStepped = state.stepped();
         clientMax = state.maxMps();
+        clientMaxAuto = state.maxAuto();
+        clientRated = state.ratedMps();
         clientSwitchOn = state.switchOn();
         clientFar = state.switchFar();
         String[] labels = unpackNames(state.switchNames());
@@ -856,6 +911,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
         clientActual = state.actual();
         clientCab = state.cabNumber();
         clientTrain = state.trainNumber();
+        clientLocomotive = state.locomotiveNumber();
         clientLead = state.lead();
         clientLeadNumber = state.leadNumber();
         clientConsistSize = state.consistSize();
@@ -907,6 +963,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
         int end = serverCab.endIndex();
         int endCount = serverCab.endCount();
         boolean activeEnd = serverCab.isActiveEnd();
+        boolean maxAuto = serverCab.maxAuto();
+        float rated = (float) serverCab.ratedMaxMps();
         boolean moved = Math.abs(power - sentPower) > 1.0e-4f
                 || Math.abs(brake - sentBrake) > 1.0e-4f
                 || reverser != sentReverser
@@ -926,7 +984,8 @@ public class DriverCabMenu extends AbstractContainerMenu {
                 || size != sentConsistSize
                 || end != sentEnd
                 || endCount != sentEndCount
-                || activeEnd != sentActiveEnd;
+                || activeEnd != sentActiveEnd
+                || maxAuto != sentMaxAuto;
         // A big change goes out at once so a brake application is seen as it happens; the speed is a
         // continuous reading and waits for the period, since sending it every tick would cost twenty
         // packets a second for a number the eye cannot resolve at that rate.
@@ -957,10 +1016,12 @@ public class DriverCabMenu extends AbstractContainerMenu {
         sentEnd = end;
         sentEndCount = endCount;
         sentActiveEnd = activeEnd;
+        sentMaxAuto = maxAuto;
         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(owner,
                 new DriverCabStatePayload(containerId, power, brake, reverser, stepped, max,
                         mask, far, packedNames, auth, keyName, permitted, held, actual,
-                        cab, train, lead, leadNumber, size, end, endCount, activeEnd));
+                        cab, train, lead, leadNumber, size, end, endCount, activeEnd,
+                        maxAuto, rated, serverCab.cabNumber()));
     }
 
     @Override

@@ -386,13 +386,30 @@ public final class Consist {
                     ? Double.NEGATIVE_INFINITY : centre[0] * faceX + centre[1] * faceZ);
         }
         Map<UUID, Set<UUID>> links = SableBogeys.couplerLinks(level);
+        // Bracketed before a mast is attached. A locomotive that is the front of its train is the
+        // front whatever the desk's facing says: one end of the rake is the head, and a desk cannot
+        // vouch for which. Reading the coupling graph instead of the block's facing is the same
+        // reasoning as the rest of this class - the couplers are what the train is.
+        boolean leadAtEnd = leadAtEnd(links, info, leadCar);
         List<UUID> ordered = new ArrayList<>(all.size());
         Set<UUID> seen = new HashSet<>();
+        boolean anchorPending = leadAtEnd && leadCar != null;
         while (ordered.size() < all.size()) {
-            UUID start = null;
-            for (UUID car : all) {
-                if (!seen.contains(car) && (start == null || along.get(car) > along.get(start))) {
-                    start = car;
+            UUID start;
+            if (anchorPending) {
+                // The lead's end is the head of the train, whatever the desk faces. From here the
+                // walk follows the couplers and cannot start at the wrong end.
+                anchorPending = false;
+                start = leadCar;
+            } else {
+                start = null;
+                for (UUID car : all) {
+                    if (!seen.contains(car) && (start == null || along.get(car) > along.get(start))) {
+                        start = car;
+                    }
+                }
+                if (start == null) {
+                    break;
                 }
             }
             UUID at = start;
@@ -411,6 +428,29 @@ public final class Consist {
             }
         }
         return ordered;
+    }
+
+    /**
+     * Whether the lead locomotive stands at one end of its rake.
+     *
+     * <p><b>Why this is asked of the couplers and not of the desk.</b> The order this class returns is
+     * the marshalling order of a real train: number one is the engine's end and the tail is last,
+     * which is what a yard reads off a train list. The head of a train in traction is where the lead
+     * is, so when the lead has at most one car coupled to it there is nothing to decide and no facing
+     * to trust - it is the front by construction. Only a lead in the middle of its rake needs the
+     * desk's own facing, and that is the case this returns false for.
+     */
+    private static boolean leadAtEnd(Map<UUID, Set<UUID>> links, Info info, UUID leadCar) {
+        if (leadCar == null) {
+            return false;
+        }
+        int joined = 0;
+        for (UUID other : links.getOrDefault(leadCar, Set.of())) {
+            if (info.subLevels().contains(other)) {
+                joined++;
+            }
+        }
+        return joined <= 1;
     }
 
     /** Middle of a car's bogeys, in world blocks; null for a car with no bogeys anybody can see. */

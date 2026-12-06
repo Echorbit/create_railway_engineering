@@ -5,6 +5,7 @@ import com.echorbit.railwayengineering.logic.NameRules;
 import com.echorbit.railwayengineering.logic.DriveControls;
 import com.echorbit.railwayengineering.logic.channel.ChannelPorts;
 import com.echorbit.railwayengineering.menu.DriverCabMenu;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -276,8 +277,26 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
 
     private Component trainLabel() {
         String train = this.menu.trainName();
-        return Component.translatable("create_railway_engineering.cab.train",
-                train.isEmpty() ? "-" : train);
+        // A rake cut off the back of a train has no number until a desk takes it. A dash reads as a
+        // panel that failed to look the answer up; saying the rake is waiting for one says what
+        // actually happened, and it is the same fact the unit's window calls "unnamed".
+        //
+        // It also has to say *which* rake. Two unnamed rakes in one yard were indistinguishable on
+        // this row, so a dispatcher reading the plates had nothing to tell them apart by. The
+        // locomotive number does the job: it is unique in the save, never reissued, and it is what
+        // the yard would write on the standing-wagon list. It is drawn dim, because it is a
+        // locomotive's number standing in for a train's call sign, not a call sign.
+        Component shown;
+        if (!train.isEmpty()) {
+            shown = Component.literal(train);
+        } else {
+            String number = this.menu.cabNumber();
+            shown = number.isEmpty()
+                    ? Component.translatable("create_railway_engineering.cab.train.pending")
+                    : Component.translatable("create_railway_engineering.cab.train.pending.with",
+                            Component.literal(number).withStyle(ChatFormatting.DARK_GRAY));
+        }
+        return Component.translatable("create_railway_engineering.cab.train", shown);
     }
 
     private void role(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -341,11 +360,30 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                 live ? (over ? ACTION_HOVER : ACTION) : NO_ACTION, false);
 
         int ry = DriverCabMenu.ROW_MAX_Y;
-        graphics.drawString(this.font, Component.translatable(
-                "create_railway_engineering.cab.max"), DriverCabMenu.MARGIN, ry, TEXT, false);
+        Component caption = Component.translatable("create_railway_engineering.cab.max");
+        graphics.drawString(this.font, caption, DriverCabMenu.MARGIN, ry, TEXT, false);
+        // The rating's mode, between the caption and the plate: a word that doubles as the button.
+        // "Auto" is the driveline's own top speed; "Manual" means the number on the plate is the
+        // driver's, which is what a hand on the slider makes it. Placed after the caption rather
+        // than at a fixed x, because "构造速度" and "Rated speed" are two very different widths.
+        boolean auto = this.menu.maxAuto();
+        Component rate = Component.translatable(auto
+                ? "create_railway_engineering.cab.max.auto"
+                : "create_railway_engineering.cab.max.manual");
+        int rateX = rateModeX();
+        boolean hotRate = live && isOver(ax(rateX), ay(ry - 1), this.font.width(rate), 11,
+                mouseX, mouseY);
+        graphics.drawString(this.font, rate, rateX, ry,
+                live ? (hotRate ? ACTION_HOVER : ACTION) : NO_ACTION, false);
         Component value = Component.translatable("create_railway_engineering.cab.max.kmh",
                 String.format(java.util.Locale.ROOT, "%.0f", dragValue() * 3.6));
         plateValue(graphics, value, ry);
+    }
+
+    /** Where the rating's mode word starts, panel-relative: just past the caption. */
+    private int rateModeX() {
+        return DriverCabMenu.MARGIN
+                + this.font.width(Component.translatable("create_railway_engineering.cab.max")) + 6;
     }
 
     /** The brake: one line, its percentage, and whether it is holding the throttle down. */
@@ -609,10 +647,16 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
             return true;
         }
 
-        // The slider takes the press and is followed by the drag, so it is tested first: its knob
-        // overhangs the row above by six pixels.
+        // The slider takes the press and is followed by the drag. Its grab area reaches up over the
+        // rating's row, so the mode button is tested first - otherwise the knob would swallow the
+        // press and the button would look broken on its lower half.
         int sx = ax(DriverCabMenu.SLIDER_X);
         int sy = ay(DriverCabMenu.SLIDER_Y - 8);
+        if (this.menu.permitted()
+                && isOver(ax(rateModeX()), ay(DriverCabMenu.ROW_MAX_Y - 1), 48, 11, mx, my)) {
+            this.menu.requestMaxAuto(!this.menu.maxAuto());
+            return true;
+        }
         if (this.menu.permitted() && isOver(sx - 3, sy, DriverCabMenu.SLIDER_W + 6, 24, mx, my)) {
             draggingMax = true;
             dragTo(mouseX);

@@ -1,11 +1,16 @@
 package com.echorbit.railwayengineering.logic.rail;
 
 import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 /**
  * Every point machine in a dimension, so a running train can ask about the railway ahead without
@@ -73,12 +78,100 @@ public final class PointMachineIndex {
     }
 
     /**
+     * Every machine in this dimension, by position, for a panel that draws them all.
+     *
+     * <p>A copy rather than the live map: a panel iterates it while a machine may be broken
+     * elsewhere, and a concurrent map's iterator is not a snapshot.
+     */
+    public static Map<BlockPos, PointMachineBlockEntity> all(Level level) {
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        if (machines == null || machines.isEmpty()) {
+            return Map.of();
+        }
+        return Map.copyOf(machines);
+    }
+
+    /**
+     * One machine beside the plan, and the direction the plan runs where it passes.
+     *
+     * <p>Carried together because the question a caller asks is about the pair: "the machine here,
+     * with the train going that way". A route wants it to know which of the switch's roads to hold;
+     * a running train wants it to ask whether the rails agree.
+     */
+    public record Sample(BlockPos pos, double dirX, double dirZ) {
+    }
+
+    /**
+     * Every machine the plan passes between two mileages, once each, with the plan's direction there.
+     *
+     * <p>Sampled rather than exhaustive, and the sampling rule lives here so that a route being
+     * locked and a train being driven are looking at the same switches: the samples are sixteen
+     * blocks apart and each covers ten either side, so no stretch of the route between {@code from}
+     * and {@code to} is unasked.
+     *
+     * <p>The horizon is the caller's, because the two callers want different things from it. A
+     * running train cares about the switches it could still stop for, which is the braking curve's
+     * reach; a route being granted cares about every switch it will ever pass, because a route that
+     * left half its points for later would be a route that hauls up at the first one it could not
+     * preset.
+     *
+     * @param from the mileage to start looking ahead from, in blocks along the plan
+     * @param to   the mileage to stop at, in blocks along the plan
+     */
+    public static List<Sample> onPlan(Level level, AutoPilot pilot, double from, double to) {
+        if (level == null || pilot == null || !(to > from)) {
+            return List.of();
+        }
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        if (machines == null || machines.isEmpty()) {
+            return List.of();
+        }
+        List<Sample> found = new ArrayList<>();
+        Set<BlockPos> seen = new HashSet<>();
+        for (double ahead = FIRST; ahead <= to - from; ahead += STEP) {
+            TrackRoute.Point at = pilot.pointAt(from + ahead);
+            if (at == null) {
+                // Past the end of the plan: there is no railway ahead to be asked about.
+                break;
+            }
+            double[] dir = pilot.tangent(from + ahead);
+            if (dir[0] == 0 && dir[1] == 0) {
+                continue;
+            }
+            for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : machines.entrySet()) {
+                BlockPos pos = entry.getKey();
+                // A machine whose chunk has unloaded is skipped rather than looked at: asking the
+                // level about a block outside the loaded world is how a stray lookup generates a
+                // chunk under a running train.
+                if (!level.isLoaded(pos)) {
+                    continue;
+                }
+                double dx = pos.getX() + 0.5 - at.x();
+                double dz = pos.getZ() + 0.5 - at.z();
+                if (dx * dx + dz * dz > REACH * REACH || entry.getValue().isRemoved()) {
+                    continue;
+                }
+                // One entry per machine: a long switch beside a curve can be inside several samples,
+                // and the first of them is the one whose direction is measured closest to it.
+                if (!seen.add(pos)) {
+                    continue;
+                }
+                found.add(new Sample(pos, dir[0], dir[1]));
+            }
+        }
+        return List.copyOf(found);
+    }
+
+    /** Every machine within the braking horizon of a running train. */
+    public static List<Sample> onPlan(Level level, AutoPilot pilot, double from) {
+        return onPlan(level, pilot, from, from + HORIZON);
+    }
+
+    /**
      * Whether every machine along the plan from the train to the horizon agrees with the plan.
      *
-     * <p>Sampled rather than exhaustive: the samples are sixteen blocks apart and each covers ten
-     * either side, so no stretch of the route between here and the horizon is unasked. A machine
-     * whose block has been removed since it registered answers "open" - it is not a block any more,
-     * and the train is not going to hit it.
+     * <p>A machine whose block has been removed since it registered answers "open" - it is not a
+     * block any more, and the train is not going to hit it.
      *
      * @param level the level the train is in
      * @param pilot the plan being followed; its mileage and geometry are read, not changed
@@ -88,35 +181,16 @@ public final class PointMachineIndex {
         if (level == null || pilot == null) {
             return true;
         }
-        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
-        if (machines == null || machines.isEmpty()) {
-            return true;
-        }
-        double from = pilot.along();
-        for (double ahead = FIRST; ahead <= HORIZON; ahead += STEP) {
-            TrackRoute.Point at = pilot.pointAt(from + ahead);
-            if (at == null) {
-                // Past the end of the plan: there is no railway ahead to be closed.
-                return true;
-            }
-            double[] dir = pilot.tangent(from + ahead);
-            if (dir[0] == 0 && dir[1] == 0) {
+        for (Sample sample : onPlan(level, pilot, pilot.along())) {
+            if (!level.isLoaded(sample.pos())) {
                 continue;
             }
-            for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : machines.entrySet()) {
-                BlockPos pos = entry.getKey();
-                double dx = pos.getX() + 0.5 - at.x();
-                double dz = pos.getZ() + 0.5 - at.z();
-                if (dx * dx + dz * dz > REACH * REACH) {
-                    continue;
-                }
-                PointMachineBlockEntity machine = entry.getValue();
-                if (machine.isRemoved()) {
-                    continue;
-                }
-                if (!machine.openFor(dir[0], dir[1])) {
-                    return false;
-                }
+            BlockEntity block = level.getBlockEntity(sample.pos());
+            if (!(block instanceof PointMachineBlockEntity machine) || machine.isRemoved()) {
+                continue;
+            }
+            if (!machine.openFor(sample.dirX(), sample.dirZ())) {
+                return false;
             }
         }
         return true;

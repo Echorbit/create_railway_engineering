@@ -20,9 +20,11 @@ import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import net.createmod.catnip.data.Couple;
 import net.minecraft.ChatFormatting;
@@ -84,6 +86,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private static final String TAG_REVERSER = "reverser";
     private static final String TAG_STEPPED = "stepped";
     private static final String TAG_MAX = "maxMps";
+    /** Whether the rating is computed from the driveline instead of being a plate value. */
+    private static final String TAG_MAX_AUTO = "maxAuto";
     private static final String TAG_SW_ON = "swOn";
     /** Six names, one per cap, keyed {@code swName0} .. {@code swName5}. */
     private static final String TAG_SW_NAME = "swName";
@@ -126,6 +130,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** Whether this locomotive's traction is switched out; see {@link #tractionCut}. */
     private static final String TAG_TRACTION_CUT = "tractionCut";
+
+    /** Whether this locomotive is cut out of the train pipe; see {@link #brakeCut}. */
+    private static final String TAG_BRAKE_CUT = "brakeCut";
 
     /**
      * Which end of the locomotive holds the authority, kept on <b>one</b> desk only.
@@ -174,6 +181,17 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** Speed the throttle's far end asks for, blocks per second. */
     private double maxMps = DriveControls.DEFAULT_MAX_MPS;
+
+    /**
+     * Whether {@link #maxMps} is computed from the driveline rather than being a plate value.
+     *
+     * <p><b>Automatic is the default, and the honest reading.</b> Speed is commanded as a shaft
+     * speed, so the top speed of a locomotive is a property of the driveline, not of the driver: the
+     * rating should be the speed the machine can actually reach, and a round number typed in by hand
+     * is usually wrong in one direction or the other. Dragging the slider means "no, I am limiting
+     * this engine", which turns the computation off until the plate is handed back.
+     */
+    private boolean maxAuto = true;
 
     /** Whether each cap is switched on. */
     private final boolean[] switchOn = new boolean[CabPanel.SWITCHES];
@@ -434,6 +452,26 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      */
     private boolean tractionCut;
 
+    /**
+     * Whether this locomotive is cut out of the train pipe, so the brake never reaches it.
+     *
+     * <p><b>The second half of the same idea as {@link #tractionCut}, and a separate switch.</b>
+     * Traction isolation makes an engine a wagon; brake isolation makes it a <i>trailing</i> wagon
+     * whose wheels are not braked by the train at all. The two are independent on a real locomotive
+     * - a unit with seized brakes wants its brake cut and may still be wanted for power, and a dead
+     * unit being ferried wants both cut - so they are two switches in the same list rather than one
+     * three-state control.
+     *
+     * <p><b>What it means here.</b> The lead's brake handle is a demand applied to every bogey of
+     * the consist through SimuRail's remote override, refreshed every tick. A car cut out of the
+     * pipe is skipped by that sweep, its override expires, and its wheels stop being braked. Its
+     * own brake cylinder is what is being isolated: nothing else about the car changes.
+     *
+     * <p><b>Saved and copied with the cab, like the traction switch</b>, and for the same reason:
+     * whether a unit is cut out is how the machine is set up, not who is allowed to drive it.
+     */
+    private boolean brakeCut;
+
     /** Ticks until the neighbour sweep runs again. */
     private int linkTimer;
 
@@ -478,6 +516,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** The throttle's far end, blocks per second. */
     public double maxMps() {
         return maxMps;
+    }
+
+    /** Whether that far end is computed from the driveline rather than set by hand. */
+    public boolean maxAuto() {
+        return maxAuto;
+    }
+
+    /** What the driveline can reach, whether or not this desk is following it. */
+    public double ratedMaxMps() {
+        return DriveControls.theoreticalMaxMps();
     }
 
     /** The detent the throttle is standing at, 0..8, whichever mode it is in. */
@@ -551,6 +599,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Whether this locomotive is cut out of the train pipe.
+     *
+     * <p>Read by the lead when it hands the brake round, and by the window that shows a dispatcher
+     * which cars will actually stop the train.
+     */
+    public boolean brakeCut() {
+        return brakeCut;
+    }
+
+    /**
      * Whether this locomotive can pull: a source, a gearbox, wheels, and the switch in.
      *
      * <p><b>Asked of the drive line rather than of the cab.</b> A cab is a promise; the gearbox
@@ -599,6 +657,58 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         sendData();
         if (value && gearbox != null && !gearbox.isRemoved()) {
             gearbox.requestDrive(0, 0);
+        }
+    }
+
+    /**
+     * Cut this locomotive out of the train pipe, or put it back in.
+     *
+     * <p><b>No interlock here, on purpose.</b> The traction switch zeroes the drive because a
+     * switched-out engine that went on pulling would be a lie; a brake has no such request to
+     * cancel. What the caller must decide is whether cutting a live brake is safe, and that is a
+     * question about the train, not about this car - so it is asked by the console that can see the
+     * whole rake, and this method only does what it is told.
+     */
+    public void applyBrakeCut(boolean value) {
+        if (brakeCut == value) {
+            return;
+        }
+        brakeCut = value;
+        setChanged();
+        notifyUpdate();
+        sendData();
+        // The override for this car is refreshed every tick; releasing it now rather than letting it
+        // expire keeps "cut" and "the wheels are free" the same event.
+        if (value) {
+            releaseBrake();
+        }
+    }
+
+    /**
+     * Let go of this locomotive's brake for one moment, so a cut-out car stops being braked at once.
+     *
+     * <p>An override is timestamped and refreshed per tick, which is what makes cutting work at all;
+     * but the last refresh is still in force, so a car would keep its brake for the remainder of the
+     * refresh window. One zero demand per bogey closes that window now.
+     */
+    private void releaseBrake() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        UUID car = SableBogeys.subLevelOf(level, this);
+        if (car == null) {
+            return;
+        }
+        // The brake is applied by the lead's desk, not by this one, and SimuRail keys an override by
+        // the controller that wrote it: releasing with the wrong position would remove nothing.
+        BlockPos controller = worldPosition;
+        DriverCabBlockEntity lead = consist().lead();
+        if (lead != null) {
+            controller = lead.getBlockPos();
+        }
+        for (SableBogeys.Bogey bogey : SableBogeys.inCar(level, car)) {
+            SimuRailBridge.release(bogey.entity(), controller);
         }
     }
 
@@ -1566,24 +1676,30 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /**
      * Make this locomotive the driving one and put the authority at this end, or say why not.
      *
-     * <p>The one path for "this machine should be in charge". {@link #takeLead} itself has no
-     * interlock because its only caller used to be the key, which checks first; a caller that is not
-     * a hand on the panel - the automatic unit - has to go through here instead of reaching for
-     * {@code takeLead} directly.
+     * <p>The one path for "this machine should be in charge". Both callers that are not a hand on
+     * the panel - the automatic unit and the key - come through here, because the interlocks belong
+     * to the machine and not to the way it was asked.
+     *
+     * <p><b>Two acts, two interlocks.</b> Moving the authority between the ends of <i>one</i> engine
+     * is the reverser key's job and keeps the reverser key's conditions, centred handle included:
+     * that handle means the opposite direction at the other end, so it has to be moved deliberately
+     * rather than reinterpreted underneath a driver's hand. Another engine taking the train is a
+     * different act - the reverser on a helper is a mirror of the lead's, sign and all, and is not
+     * this desk's to centre - so there only power and motion are asked about.
      *
      * @return a refusal key, or null when the authority moved
      */
     public String takeLeadChecked() {
-        if (power > DriveControls.ZERO || reverser != 0) {
-            return "create_railway_engineering.cab.refused.not_zero";
-        }
-        if (!settledForAuthority()) {
-            return "create_railway_engineering.cab.refused.moving";
-        }
-        if (busyOtherEnd() != null) {
-            return "create_railway_engineering.cab.refused.busy";
-        }
         if (onLeadLocomotive()) {
+            if (power > DriveControls.ZERO || reverser != 0) {
+                return "create_railway_engineering.cab.refused.not_zero";
+            }
+            if (!settledForAuthority()) {
+                return "create_railway_engineering.cab.refused.moving";
+            }
+            if (busyOtherEnd() != null) {
+                return "create_railway_engineering.cab.refused.busy";
+            }
             if (isActiveEnd()) {
                 return "create_railway_engineering.cab.refused.already";
             }
@@ -1591,7 +1707,32 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             assignAuthority(this);
             return null;
         }
+        String refusal = takeoverInterlock();
+        if (refusal != null) {
+            return refusal;
+        }
+        if (busyOtherEnd() != null) {
+            return "create_railway_engineering.cab.refused.busy";
+        }
         return takeLead() ? null : "create_railway_engineering.cab.refused.already";
+    }
+
+    /**
+     * Whether another engine may take the train right now, as a refusal key or null.
+     *
+     * <p>Power off and standing: taking a running train over is how a consist ends up with a driver
+     * who did not agree to drive it. The reverser is deliberately not part of this - see
+     * {@link #takeLeadChecked}.
+     */
+    private String takeoverInterlock() {
+        if (power > DriveControls.ZERO) {
+            return "create_railway_engineering.cab.refused.takeover.power";
+        }
+        double speed = actualMps();
+        if (!Double.isNaN(speed) && Math.abs(speed) > DriveControls.STANDSTILL) {
+            return "create_railway_engineering.cab.refused.takeover.moving";
+        }
+        return null;
     }
 
     private void applyLeadClaim(boolean value) {
@@ -1721,6 +1862,48 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Take this consist's call sign, as the lead hands it round.
+     *
+     * <p><b>The number belongs to the train, not to the engine.</b> A consist runs under one call
+     * sign however many locomotives are in it, and the number is worked out per cab - so without
+     * this, two coupled engines each kept the number derived from their own locomotive number and
+     * the strip, the plate and the unit announced two trains on one rake. The lead is the authority
+     * for the same reason it is the authority for the name: one desk has to be, and it is the desk
+     * the dispatcher already talks to.
+     */
+    public void applyTrainNumber(String value) {
+        if (trainNumber.equals(value)) {
+            return;
+        }
+        trainNumber = value;
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
+     * Give up this consist's call sign, because it is no longer that consist.
+     *
+     * <p><b>Called when the train is cut in two.</b> The front half goes on as the train it was and
+     * keeps both the name and the number; the back half is a different rake, and leaving the old
+     * call sign on it would put one train number on two trains - the plate outside the cab, the
+     * unit's strip and the window's title would all name a train that is somewhere else.
+     *
+     * <p><b>The name goes too, not just the number.</b> The name is what the panel shows first, so
+     * clearing only the number would change nothing a player could see. And the name was the whole
+     * train's, given once to the whole consist; a portion that no longer belongs to it has no claim
+     * on it.
+     */
+    public void forgetTrainIdentity() {
+        if (trainName.isEmpty() && trainNumber.isEmpty()) {
+            return;
+        }
+        trainName = "";
+        trainNumber = "";
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
      * Allocate the locomotive number, once - and take it back when it is not this car's.
      *
      * <p><b>A stored number is a claim, not a fact.</b> The number is written into the cab's
@@ -1783,6 +1966,35 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         }
         numberVerified = true;
         notifyUpdate();
+    }
+
+    /**
+     * Take a call sign for this consist, if it has none.
+     *
+     * <p><b>When a rake is cut, one of the two halves is a new train.</b> The front half carries on
+     * under the old number, because that is what happens on a railway: a pick-up goods works its
+     * stations all day under one number however many wagons it drops. The back half is a rake
+     * nobody is working yet - in the yard that is a set of standing wagons, not a train - so it has
+     * no number at all until a desk takes it.
+     *
+     * <p><b>The number it then gets is the one this locomotive would carry alone</b> - its own
+     * number with the train prefix. That is a placeholder, and it is deliberately not dressed up as
+     * anything else: it is not a temporary number in the 临客 sense (a real designation, issued
+     * against a path in the timetable) and it is not invented from a counter nobody owns. When a
+     * dispatcher names the service with a tag, the name takes over the panel and the placeholder
+     * stops being what anybody reads.
+     *
+     * <p>Only the engine at the head of the train settles one: a helper has no rake of its own to
+     * name, and two desks settling at once would race for the same string.
+     */
+    private void settleTrainNumber() {
+        if (!trainNumber.isEmpty() || cabNumber.isEmpty()) {
+            return;
+        }
+        String next = "T" + cabNumber.substring(1);
+        for (DriverCabBlockEntity cab : consist().cabs()) {
+            cab.applyTrainNumber(next);
+        }
     }
 
     /** The other desks on this same physical structure. */
@@ -1867,6 +2079,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             case ESTOP -> emergencyZero(actor);
             case MODE_SET -> setStepped(value > 0.5f, actor);
             case MAX_SPEED_SET -> setMaxMps(value, actor);
+            case MAX_SPEED_AUTO -> setMaxAuto(value > 0.5f, actor);
             case AUTH_SET -> setAuth(value > 0.5f, actor);
             case BIND_KEY -> bindKey(actor);
             case CLEAR_KEY -> clearKey(actor);
@@ -2114,7 +2327,20 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         sendData();
     }
 
-    /** The key: take the consist, subject to the registered driver. */
+    /**
+     * The key: take the consist, subject to the registered driver.
+     *
+     * <p><b>Through the checked path, like every other way of taking a train.</b> The key used to
+     * reach {@link #takeLead} directly, which meant the one act a player performs most casually -
+     * turning the key at a console - was the only one with no interlock at all: a train under power
+     * could be handed to another engine between two ticks. It now asks the same questions the
+     * automatic unit asks and reports the same refusals.
+     *
+     * <p>The two cases above that are not a takeover are silent and unchanged: turning the key at the
+     * end that is already driving says nothing (the key is already in that lock), and turning it at
+     * the far end of the engine that has the train is refused as an end, not as a locomotive - that
+     * one wants the reverser key, which is what puts the handle in the middle on the way past.
+     */
     public String takeKey(Player actor) {
         Level level = getLevel();
         if (level == null || level.isClientSide) {
@@ -2127,13 +2353,13 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             return null;
         }
         if (onLeadLocomotive()) {
-            // The consist is already this engine's; the key only hands the desk to this end, and only
-            // after the authority has been moved here with the reverser.
             return "create_railway_engineering.cab.refused.end";
         }
-        takeLead();
-        click(1.2f);
-        return null;
+        String result = takeLeadChecked();
+        if (result == null) {
+            click(1.2f);
+        }
+        return result;
     }
 
     /**
@@ -2191,13 +2417,64 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             return lock;
         }
         double next = DriveControls.clampMax(value);
-        if (Math.abs(next - maxMps) < 1.0e-6) {
+        if (!maxAuto && Math.abs(next - maxMps) < 1.0e-6) {
             return null;
         }
-        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
-            cab.applyMaxMps(next);
-        }
+        // A hand on the slider is a driver deciding what the plate says: from here the number stands
+        // until it is handed back, because a value that the tick loop keeps overwriting would make
+        // the slider unusable.
+        applyRating(false, next);
         return null;
+    }
+
+    /**
+     * Hand the plate back to the clock, or take it.
+     *
+     * <p>Handing it back recomputes at once rather than waiting for the next tick, so the number a
+     * player sees after pressing the button is the number the machine will run at.
+     */
+    public String setMaxAuto(boolean value, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (maxAuto == value) {
+            return null;
+        }
+        applyRating(value, value ? DriveControls.theoreticalMaxMps() : maxMps);
+        return null;
+    }
+
+    /**
+     * Write one rating and one mode to the whole consist, skipping any desk already showing it.
+     *
+     * <p>This desk first, then the others: {@code cabsOf} is expected to include it, but a console
+     * whose grouping could not be read comes back as a list of one, and a rating that only landed on
+     * the other engine would be a plate that never changes under the hand that set it.
+     */
+    private void applyRating(boolean auto, double mps) {
+        applyMaxAuto(auto);
+        if (Math.abs(maxMps - mps) > 1.0e-6) {
+            applyMaxMps(mps);
+        }
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            if (cab == this) {
+                continue;
+            }
+            cab.applyMaxAuto(auto);
+            if (Math.abs(cab.maxMps - mps) > 1.0e-6) {
+                cab.applyMaxMps(mps);
+            }
+        }
+    }
+
+    private void applyMaxAuto(boolean value) {
+        if (maxAuto == value) {
+            return;
+        }
+        maxAuto = value;
+        notifyUpdate();
+        sendData();
     }
 
     private void applyMaxMps(double value) {
@@ -2532,7 +2809,29 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (strength <= 0) {
             return;
         }
-        for (UUID car : consist().subLevels()) {
+        Consist.Info info = consist();
+        // A locomotive cut out of the train pipe is skipped, and its override is left to lapse: it is
+        // timestamped and refreshed per tick, so not refreshing it is what "not braked" means here.
+        // Only engines are asked, and one desk answers for each machine, so a double-ended unit is
+        // cut or coupled as a whole.
+        Set<UUID> cutOut = null;
+        for (DriverCabBlockEntity engine : info.engines()) {
+            if (!engine.brakeCut()) {
+                continue;
+            }
+            UUID car = info.cars().get(engine);
+            if (car == null) {
+                continue;
+            }
+            if (cutOut == null) {
+                cutOut = new HashSet<>(2);
+            }
+            cutOut.add(car);
+        }
+        for (UUID car : info.subLevels()) {
+            if (cutOut != null && cutOut.contains(car)) {
+                continue;
+            }
             for (SableBogeys.Bogey bogey : SableBogeys.inCar(level, car)) {
                 SimuRailBridge.brake(bogey.entity(), worldPosition, strength);
             }
@@ -2704,12 +3003,38 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         reassertFar();
         pushSpeed();
         maintainConsist();
+        autoRate();
         applyBrake();
         pushApproach(level);
         // Repeated, not only on change: the gearbox may have been replaced by a fresh block entity
         // since the last sweep, and a desk that stopped writing its handle would leave the train
         // running at whatever the new gearbox had saved.
         pushToGearbox();
+    }
+
+    /**
+     * Keep the rating on the plate equal to what the driveline can actually do.
+     *
+     * <p><b>Why this is a tick loop and not a one-off at placement.</b> The figure depends on two
+     * settings that live outside the console - Create's shaft ceiling and SimuRail's RPM-to-speed
+     * factor - and a pack that changes either changes every locomotive's top speed at once. Doing it
+     * here means a world that was built under different configs corrects itself on load instead of
+     * carrying a rating that no longer means anything.
+     *
+     * <p>Nothing happens while a driver has taken the plate by hand: {@code maxAuto} is false from
+     * the moment the slider is moved until the panel hands it back.
+     */
+    private void autoRate() {
+        if (!maxAuto) {
+            return;
+        }
+        double next = DriveControls.theoreticalMaxMps();
+        if (Math.abs(next - maxMps) < 1.0e-6) {
+            return;
+        }
+        // The whole consist, not just this desk: the rating is one of the shared facts, and a
+        // helper left on the old number would answer its own throttle against a different top end.
+        applyRating(true, next);
     }
 
     /**
@@ -2757,6 +3082,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             if (Math.abs(maxMps - lead.maxMps) > 1.0e-6) {
                 applyMaxMps(lead.maxMps);
             }
+            if (maxAuto != lead.maxAuto) {
+                applyMaxAuto(lead.maxAuto);
+            }
             if (authEnabled != lead.authEnabled || !Objects.equals(keyOwner, lead.keyOwner)
                     || !keyOwnerName.equals(lead.keyOwnerName)) {
                 applyAuth(lead.authEnabled, lead.keyOwner, lead.keyOwnerName);
@@ -2770,6 +3098,24 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             }
         } else if (lead != null && !lead.trainName.equals(trainName)) {
             applyTrainName(lead.trainName);
+        }
+
+        // The number travels with the name, from the same desk, for the same reason: one consist is
+        // one train, and a helper that answered to a different number than its lead would be a
+        // second train as far as every plate and glass in the world is concerned.
+        if (info.isLead(this)) {
+            for (DriverCabBlockEntity cab : info.cabs()) {
+                if (cab != this && !trainNumber.equals(cab.trainNumber)) {
+                    cab.applyTrainNumber(trainNumber);
+                }
+            }
+        } else if (lead != null && !lead.trainNumber.equals(trainNumber)) {
+            applyTrainNumber(lead.trainNumber);
+        }
+        // A rake that has just been cut off the back of another has no number: the front half kept
+        // it. The engine at the head settles one, and only once somebody is on it.
+        if (info.onLeadLocomotive(this)) {
+            settleTrainNumber();
         }
 
         // Publish the verdict for the client: the goggles are drawn there and cannot work it out.
@@ -2941,6 +3287,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putInt(TAG_REVERSER, reverser);
         tag.putBoolean(TAG_STEPPED, stepped);
         tag.putDouble(TAG_MAX, maxMps);
+        tag.putBoolean(TAG_MAX_AUTO, maxAuto);
         int mask = 0;
         for (int i = 0; i < switchOn.length; i++) {
             if (switchOn[i]) {
@@ -2977,6 +3324,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putBoolean(TAG_LEAD, leadClaim);
         tag.putBoolean(TAG_ACTIVE_END, activeEnd);
         tag.putBoolean(TAG_TRACTION_CUT, tractionCut);
+        tag.putBoolean(TAG_BRAKE_CUT, brakeCut);
         // The record itself, on the book end only; the other desk writes zero, which it never reads.
         tag.putInt(TAG_AUTHORITY_END, authorityEnd);
         // The client needs the end number itself: the panel's header is drawn there and the menu
@@ -3002,6 +3350,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         stepped = tag.getBoolean(TAG_STEPPED);
         maxMps = DriveControls.clampMax(tag.contains(TAG_MAX)
                 ? tag.getDouble(TAG_MAX) : DriveControls.DEFAULT_MAX_MPS);
+        // A console saved before the rating was computed has no flag: it gets the automatic one,
+        // because the alternative is every old world keeping a number that never matched its engine.
+        maxAuto = !tag.contains(TAG_MAX_AUTO) || tag.getBoolean(TAG_MAX_AUTO);
         for (int i = 0; i < switchName.length; i++) {
             switchName[i] = tag.contains(TAG_SW_NAME + i) ? tag.getString(TAG_SW_NAME + i) : "";
             switchFar[i] = tag.getBoolean(TAG_SW_FAR + i);
@@ -3034,6 +3385,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         leadClaim = tag.getBoolean(TAG_LEAD);
         activeEnd = tag.getBoolean(TAG_ACTIVE_END);
         tractionCut = tag.getBoolean(TAG_TRACTION_CUT);
+        brakeCut = tag.getBoolean(TAG_BRAKE_CUT);
         // A save written before the authority was one number has no record: zero, which resolves to
         // the Ⅰ end on the first tick - the same end the old repair would have chosen.
         authorityEnd = Math.max(0, tag.getInt(TAG_AUTHORITY_END));
@@ -3082,6 +3434,27 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /**
+     * What this engine's drive line is doing, as one line for the probe.
+     *
+     * <p><b>Three numbers, because the panel shows one.</b> The window prints "出力" as a percentage
+     * and a percentage cannot answer "why is this engine pulling harder than that one": the same
+     * force reads differently on a bigger source, and the same percentage can be a different force.
+     * Stress is what the bogeys are asking of the shaft, capacity is what the source can give, and
+     * the ratio is the number on the panel - printing all three is what turns "27% against 11%" into
+     * one question with an answer.
+     */
+    public String driveReport() {
+        if (gearbox == null || gearbox.isRemoved()) {
+            return "no gearbox";
+        }
+        return String.format(Locale.ROOT,
+                "load=%d%% power=%d%% stress=%.0f capacity=%.0f supply=%.0f traction=%s bogeys=%d rated=%.1fm/s",
+                gearbox.outputLoad(), gearbox.powerLoad(), gearbox.outputStress(),
+                gearbox.capacity(), gearbox.supplyStress(),
+                hasTraction() ? "in" : "out", gearbox.bogeyCount(), ratedMaxMps());
     }
 
     /** Diagnostic string for the probe command. */
