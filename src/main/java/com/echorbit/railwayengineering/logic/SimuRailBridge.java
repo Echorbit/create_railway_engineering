@@ -45,11 +45,15 @@ public final class SimuRailBridge {
     private static String lastCallError = "";
 
     private static boolean switchResolved;
+    private static Class<?> switchBeClass;
     private static Class<?> switchStateClass;
     private static Method readSwitch;
     private static Method writeSwitch;
     private static Method hasLeftExit;
     private static Method hasRightExit;
+    private static Method hasStraightExit;
+    private static Method getTrackSwitch;
+    private static Method getCurrentExit;
 
     private SimuRailBridge() {
     }
@@ -310,15 +314,41 @@ public final class SimuRailBridge {
             return;
         }
         try {
+            switchBeClass = Class.forName(SWITCH_BE_CLASS);
             switchStateClass = Class.forName(SWITCH_STATE_CLASS);
-            Class<?> be = Class.forName(SWITCH_BE_CLASS);
-            readSwitch = be.getMethod("getState");
-            writeSwitch = be.getMethod("trySetState", switchStateClass);
-            hasLeftExit = be.getMethod("hasLeftExit");
-            hasRightExit = be.getMethod("hasRightExit");
         } catch (Throwable t) {
-            readSwitch = null;
-            writeSwitch = null;
+            switchBeClass = null;
+            switchStateClass = null;
+            return;
+        }
+        // Every lookup is guarded on its own. One missing method used to null the whole set, which
+        // took reading and writing with it: a machine would have shown "unreadable" for ever because
+        // an unrelated helper such as getCurrentExit had been renamed.
+        Class<?> be = switchBeClass;
+        readSwitch = methodOrNull(be, "getState");
+        writeSwitch = switchStateClass == null ? null : methodOrNull(be, "trySetState", switchStateClass);
+        hasStraightExit = methodOrNull(be, "hasStraightExit");
+        hasLeftExit = methodOrNull(be, "hasLeftExit");
+        hasRightExit = methodOrNull(be, "hasRightExit");
+        // The switch's own edge point, which is where its chosen exit is recorded. Reached
+        // through the block entity rather than the graph because the machine stands next to the
+        // block and asks about that block, not about a point id it would have to keep in step.
+        getTrackSwitch = methodOrNull(be, "getTrackSwitch");
+        getCurrentExit = null;
+        try {
+            Class<?> edgePoint = Class.forName(
+                    "com.crystaelix.simurail.content.track_switch.TrackSwitch");
+            getCurrentExit = methodOrNull(edgePoint, "getCurrentExit");
+        } catch (Throwable ignored) {
+            // No edge point class means no direction to report; reading the position still works.
+        }
+    }
+
+    private static Method methodOrNull(Class<?> owner, String name, Class<?>... args) {
+        try {
+            return owner.getMethod(name, args);
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -328,7 +358,17 @@ public final class SimuRailBridge {
             return false;
         }
         net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
-        return be != null && SWITCH_BE_CLASS.equals(be.getClass().getName());
+        if (be == null) {
+            return false;
+        }
+        resolveSwitch();
+        // Assignable rather than equal: a mod update that adds a subclass of the switch for a
+        // different kind of turnout must not make every machine in the world lose its points, and
+        // the class name is only a fallback for the case where the class could not be loaded.
+        if (switchBeClass != null) {
+            return switchBeClass.isInstance(be);
+        }
+        return SWITCH_BE_CLASS.equals(be.getClass().getName());
     }
 
     /**
@@ -344,7 +384,7 @@ public final class SimuRailBridge {
             return -1;
         }
         net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
-        if (be == null || !SWITCH_BE_CLASS.equals(be.getClass().getName())) {
+        if (be == null || !isSwitchAt(level, pos)) {
             return -1;
         }
         try {
@@ -373,7 +413,7 @@ public final class SimuRailBridge {
             return false;
         }
         net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
-        if (be == null || !SWITCH_BE_CLASS.equals(be.getClass().getName())) {
+        if (be == null || !isSwitchAt(level, pos)) {
             return false;
         }
         try {
@@ -401,6 +441,132 @@ public final class SimuRailBridge {
             return hasLeftExit == null || (Boolean) hasLeftExit.invoke(be);
         } catch (Throwable t) {
             return true;
+        }
+    }
+
+    /**
+     * Command one named position: 0 = straight, 1 = left, 2 = right.
+     *
+     * <p><b>Different from {@link #setSwitchState}</b>, which is the retarder's helper and only ever
+     * wants "the road I am on" or "the other one". A point machine is told exactly which of the three
+     * roads a route requires, and a switch whose right-hand exit does not exist must be seen to fail
+     * rather than be quietly given the left one.
+     *
+     * <p><b>The return value is not a verdict.</b> SimuRail's {@code trySetState} assigns the value
+     * and then calls {@code validateState()}, which may correct it - so this reports that the call
+     * was made, and the caller has to read the position back to learn what happened. That is exactly
+     * what a point machine does every few ticks anyway.
+     */
+    public static boolean setSwitchPosition(net.minecraft.world.level.Level level,
+                                            net.minecraft.core.BlockPos pos, int target) {
+        if (!present() || pos == null || level == null) {
+            return false;
+        }
+        resolveSwitch();
+        if (writeSwitch == null || switchStateClass == null) {
+            return false;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return false;
+        }
+        Object value = enumByName(positionName(target));
+        if (value == null) {
+            return false;
+        }
+        try {
+            writeSwitch.invoke(be, value);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The enum constant's name for a position number; "" when the number is not one. */
+    private static String positionName(int target) {
+        return switch (target) {
+            case 0 -> "STRAIGHT";
+            case 1 -> "LEFT";
+            case 2 -> "RIGHT";
+            default -> "";
+        };
+    }
+
+    /**
+     * Whether the switch has an exit in the asked direction at all.
+     *
+     * <p>A machine told to set a road that was never laid would otherwise report "not in position"
+     * for ever with nothing to say about why. Asking first separates "the switch will not move" from
+     * "there is no such road", and the second is a route that has to be planned differently.
+     */
+    public static boolean switchHasExit(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos, int target) {
+        if (!present() || pos == null || level == null) {
+            return false;
+        }
+        resolveSwitch();
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return false;
+        }
+        Method ask = switch (target) {
+            case 0 -> hasStraightExit;
+            case 1 -> hasLeftExit;
+            case 2 -> hasRightExit;
+            default -> null;
+        };
+        if (ask == null) {
+            return false;
+        }
+        try {
+            return (Boolean) ask.invoke(be);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * The horizontal direction the switch's chosen road leaves in, as a unit vector {@code {x, z}},
+     * or null when the switch has no edge point yet.
+     *
+     * <p>This is the "indication" a driver reads: not which position the machine is in, but which
+     * way the rails in front of the train actually go. It is the only thing that can be compared
+     * with a planned line, and comparing the two is what tells an automatic train that a switch has
+     * been thrown under it.
+     *
+     * <p>The vector is measured from the switch's own block to the far end of the road it has
+     * selected - the same two ends Create joins - so on a curve it points along the chord rather
+     * than along the rail. Chord enough: the question is which of three roads, and they are far
+     * enough apart that a chord cannot be mistaken for the wrong one.
+     */
+    public static double[] switchExitDirection(net.minecraft.world.level.Level level,
+                                               net.minecraft.core.BlockPos pos) {
+        if (!present() || pos == null || level == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || getCurrentExit == null) {
+            return null;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        try {
+            Object edgePoint = getTrackSwitch.invoke(be);
+            if (edgePoint == null) {
+                return null;
+            }
+            Object exit = getCurrentExit.invoke(edgePoint);
+            if (!(exit instanceof net.minecraft.core.Vec3i at)) {
+                return null;
+            }
+            double dx = (double) at.getX() - pos.getX();
+            double dz = (double) at.getZ() - pos.getZ();
+            double span = Math.hypot(dx, dz);
+            return span < 1.0e-3 ? null : new double[]{dx / span, dz / span};
+        } catch (Throwable t) {
+            return null;
         }
     }
 

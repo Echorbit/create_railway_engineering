@@ -1,0 +1,124 @@
+package com.echorbit.railwayengineering.logic.rail;
+
+import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+
+/**
+ * Every point machine in a dimension, so a running train can ask about the railway ahead without
+ * walking the world.
+ *
+ * <p><b>Why a register and not a block scan.</b> A train asks its question every few ticks and the
+ * answer has to be cheap: a scan of a thirty-two block radius is thousands of block lookups per
+ * tick, per train, and it would be answering about blocks that are almost never machines. The boxes
+ * know where they are the moment they are loaded, so they say so once and the question becomes a
+ * walk over a handful of positions.
+ *
+ * <p><b>Held weakly by position, per dimension.</b> A block entity that has been removed takes
+ * itself out; one whose chunk unloaded leaves a stale entry, which is filtered on the way past. A
+ * stale entry is not a correctness problem - it only costs a distance - and the alternative, a
+ * chunk-load hook, is a lot of machinery for a list that is usually shorter than ten.
+ *
+ * <p><b>The question is asked along the plan, not around the train.</b> {@link #openAhead} samples
+ * the route where the train is going to be, not a circle around where it is: a switch forty blocks
+ * ahead on a curve is one this train must already be braking for, while a switch ten blocks away on
+ * a line it is not on is somebody else's problem.
+ */
+public final class PointMachineIndex {
+
+    /** How far apart the samples are taken along the plan, in blocks. */
+    private static final double STEP = 16.0;
+
+    /** How close a machine must stand to a sample to be the machine that sample is about. */
+    private static final double REACH = 10.0;
+
+    /**
+     * How far ahead the plan is sampled, in blocks.
+     *
+     * <p>Set by the braking curve rather than by convenience: at line speed the automatic side needs
+     * some three hundred and sixty blocks to stop, and a check that only looked twenty blocks ahead
+     * would report "open" for the whole of it and then close the road with no room left. Beyond this
+     * the curve is not yet asking for anything, and a switch that far away will be seen next tick.
+     */
+    private static final double HORIZON = 384.0;
+
+    /** The first sample, far enough out that the train is not asked about the points under it. */
+    private static final double FIRST = 8.0;
+
+    private static final Map<ResourceKey<Level>, Map<BlockPos, PointMachineBlockEntity>> BY_LEVEL =
+            new ConcurrentHashMap<>();
+
+    private PointMachineIndex() {
+    }
+
+    public static void add(Level level, PointMachineBlockEntity machine) {
+        BY_LEVEL.computeIfAbsent(level.dimension(), key -> new ConcurrentHashMap<>())
+                .put(machine.getBlockPos(), machine);
+    }
+
+    public static void remove(Level level, BlockPos pos) {
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        if (machines != null) {
+            machines.remove(pos);
+        }
+    }
+
+    /** How many machines this dimension knows about; for the probe command. */
+    public static int size(Level level) {
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        return machines == null ? 0 : machines.size();
+    }
+
+    /**
+     * Whether every machine along the plan from the train to the horizon agrees with the plan.
+     *
+     * <p>Sampled rather than exhaustive: the samples are sixteen blocks apart and each covers ten
+     * either side, so no stretch of the route between here and the horizon is unasked. A machine
+     * whose block has been removed since it registered answers "open" - it is not a block any more,
+     * and the train is not going to hit it.
+     *
+     * @param level the level the train is in
+     * @param pilot the plan being followed; its mileage and geometry are read, not changed
+     * @return false as soon as one machine reports the rails set against the plan
+     */
+    public static boolean openAhead(Level level, AutoPilot pilot) {
+        if (level == null || pilot == null) {
+            return true;
+        }
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        if (machines == null || machines.isEmpty()) {
+            return true;
+        }
+        double from = pilot.along();
+        for (double ahead = FIRST; ahead <= HORIZON; ahead += STEP) {
+            TrackRoute.Point at = pilot.pointAt(from + ahead);
+            if (at == null) {
+                // Past the end of the plan: there is no railway ahead to be closed.
+                return true;
+            }
+            double[] dir = pilot.tangent(from + ahead);
+            if (dir[0] == 0 && dir[1] == 0) {
+                continue;
+            }
+            for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : machines.entrySet()) {
+                BlockPos pos = entry.getKey();
+                double dx = pos.getX() + 0.5 - at.x();
+                double dz = pos.getZ() + 0.5 - at.z();
+                if (dx * dx + dz * dz > REACH * REACH) {
+                    continue;
+                }
+                PointMachineBlockEntity machine = entry.getValue();
+                if (machine.isRemoved()) {
+                    continue;
+                }
+                if (!machine.openFor(dir[0], dir[1])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}

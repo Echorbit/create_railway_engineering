@@ -1,0 +1,6 @@
+{
+  "parent": "create_railway_engineering:block/point_machine",
+  "textures": {
+    "lamp": "create_railway_engineering:block/point_machine_lamp_clear"
+  }
+}

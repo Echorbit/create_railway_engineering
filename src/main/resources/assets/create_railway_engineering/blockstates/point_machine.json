@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north,lamp=0": { "model": "create_railway_engineering:block/point_machine" },
+    "facing=north,lamp=1": { "model": "create_railway_engineering:block/point_machine_clear" },
+    "facing=north,lamp=2": { "model": "create_railway_engineering:block/point_machine_fault" },
+    "facing=east,lamp=0": { "model": "create_railway_engineering:block/point_machine", "y": 90 },
+    "facing=east,lamp=1": { "model": "create_railway_engineering:block/point_machine_clear", "y": 90 },
+    "facing=east,lamp=2": { "model": "create_railway_engineering:block/point_machine_fault", "y": 90 },
+    "facing=south,lamp=0": { "model": "create_railway_engineering:block/point_machine", "y": 180 },
+    "facing=south,lamp=1": { "model": "create_railway_engineering:block/point_machine_clear", "y": 180 },
+    "facing=south,lamp=2": { "model": "create_railway_engineering:block/point_machine_fault", "y": 180 },
+    "facing=west,lamp=0": { "model": "create_railway_engineering:block/point_machine", "y": 270 },
+    "facing=west,lamp=1": { "model": "create_railway_engineering:block/point_machine_clear", "y": 270 },
+    "facing=west,lamp=2": { "model": "create_railway_engineering:block/point_machine_fault", "y": 270 }
+  }
+}

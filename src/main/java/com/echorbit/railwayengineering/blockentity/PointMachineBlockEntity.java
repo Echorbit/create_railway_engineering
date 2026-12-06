@@ -1,0 +1,433 @@
+package com.echorbit.railwayengineering.blockentity;
+
+import com.echorbit.railwayengineering.block.PointMachineBlock;
+import com.echorbit.railwayengineering.logic.GogglePanel;
+import com.echorbit.railwayengineering.logic.SimuRailBridge;
+import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
+import com.echorbit.railwayengineering.registry.ModBlockEntities;
+import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
+import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * The trackside half of automatic working: hold a switch in the road a route asked for, and say
+ * whether the rails agree.
+ *
+ * <p><b>What it can and cannot do.</b> It cannot stop a player throwing the points - the game has no
+ * lock for that. It can put them back, every few ticks, for as long as it is told to; and it can
+ * report, in its lamp and in the window of numbers a passing train asks for, that the switch is not
+ * where it should be. Together those are a soft lock, and a soft lock plus a train that checks the
+ * indication before it commits is the strongest thing this game permits. See
+ * {@link PointMachineBlock} for why the redstone route is not used.
+ *
+ * <p><b>Binding is by position, not by id.</b> A switch's edge point has an id, but the id lives on
+ * the track graph and only after the switch has been initialised; the block position is there the
+ * moment the block is placed and survives a save. A machine that finds no switch keeps looking once
+ * a second, because the usual order is "place the box, then lay the points" and a box that gave up
+ * on the first look would be a box that has to be broken and replaced.
+ *
+ * <p><b>The road is asked for in one of three names</b>, not "straight or the other one": a route
+ * through a trailing turnout needs a particular side, and a machine that picked whichever reverse
+ * road happened to exist could set the train onto the wrong branch without ever reporting a fault.
+ */
+public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleInformation {
+
+    private static final String TAG_SWITCH = "switchPos";
+    private static final String TAG_TARGET = "target";
+
+    /**
+     * How far from the machine a switch may stand and still be adopted, in blocks.
+     *
+     * <p>Eight rather than four. A machine is placed by eye, from a player's viewpoint, beside the
+     * points - and the points are the plate lying <i>on the sleepers</i>, half a block lower and
+     * often a few blocks along the track from where the box fits. Four blocks measured from the box
+     * to the switch block, straight through the air, is a reach that a correctly placed machine
+     * misses by one block and a player cannot see the reason for. The nearest switch wins, so a
+     * generous reach cannot make a machine drive the wrong points unless there is another switch
+     * closer than the one the player meant - which is the same switch they were looking at.
+     */
+    private static final double REACH = 8.0;
+
+    /**
+     * How far above or below the machine a switch may stand, in blocks.
+     *
+     * <p>Separate from {@link #REACH} because the two distances mean different things: along the
+     * track a machine may be well away from its points and still be the right machine, but a switch
+     * is never several storeys under the box that drives it.
+     */
+    private static final int REACH_UP = 3;
+
+    /** Ticks between looks for the switch this machine drives. */
+    private static final int LOOK_PERIOD = 20;
+
+    /**
+     * Ticks between reading the switch back and driving it again.
+     *
+     * <p>Four times a second is far quicker than a player can throw points and be somewhere else, and
+     * slow enough that an idle machine costs one block lookup a quarter second. The reading is what
+     * matters: the write only happens when the reading disagrees.
+     */
+    private static final int SERVE_PERIOD = 5;
+
+    /** The road asked for: -1 nothing, 0 straight, 1 left, 2 right. */
+    public static final int TARGET_NONE = -1;
+
+    /** Cosine of forty-five degrees: a road more than this far off the route is not the route. */
+    private static final double SAME_ROAD = Math.cos(Math.toRadians(45));
+
+    /** Where the switch this machine drives stands; null until one has been found. */
+    private BlockPos switchPos;
+
+    private int target = TARGET_NONE;
+
+    private int timer;
+
+    public PointMachineBlockEntity(BlockPos pos, BlockState state) {
+        super(ModBlockEntities.POINT_MACHINE.get(), pos, state);
+    }
+
+    // ------------------------------------------------------------------- the switch
+
+    /** The road the machine has been told to hold, or {@link #TARGET_NONE}. */
+    public int target() {
+        return target;
+    }
+
+    /** The switch this machine drives; null when it has not found one. */
+    public BlockPos switchPos() {
+        return switchPos;
+    }
+
+    /**
+     * Walk the target one step: nothing, straight, left, right, nothing.
+     *
+     * <p>Nothing first, because that is the state a freshly placed machine is in and the one a player
+     * most often wants back: a box that has to be cycled four times to stop holding points is a box
+     * that gets broken instead.
+     */
+    public int cycleTarget() {
+        int next = nextRoad(target);
+        setTarget(next);
+        return next;
+    }
+
+    /** Stop holding the points; returns the state now in force. */
+    public int clearTarget() {
+        setTarget(TARGET_NONE);
+        return target;
+    }
+
+    private static int nextRoad(int target) {
+        return switch (target) {
+            case TARGET_NONE -> 0;
+            case 0 -> 1;
+            case 1 -> 2;
+            default -> TARGET_NONE;
+        };
+    }
+
+    public void setTarget(int next) {
+        int kept = next < 0 ? TARGET_NONE : Math.min(2, next);
+        if (kept == target) {
+            return;
+        }
+        target = kept;
+        setChanged();
+        Level level = getLevel();
+        if (level != null && !level.isClientSide) {
+            // The window and the goggles read these; the lamp is written by the next serve.
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
+                    Block.UPDATE_CLIENTS);
+            serve(level);
+        }
+    }
+
+    /** The road, as a word, for the action bar. */
+    public Component targetLine(int value) {
+        return Component.translatable("create_railway_engineering.point_machine.set",
+                Component.translatable(roadKey(value)));
+    }
+
+    static String roadKey(int road) {
+        return switch (road) {
+            case 0 -> "create_railway_engineering.point_machine.road.straight";
+            case 1 -> "create_railway_engineering.point_machine.road.left";
+            case 2 -> "create_railway_engineering.point_machine.road.right";
+            default -> "create_railway_engineering.point_machine.road.none";
+        };
+    }
+
+    /**
+     * Whether the rails in front of a train heading this way actually go that way.
+     *
+     * <p><b>Asked of the switch, not of the machine.</b> The machine's own idea of where it is is the
+     * thing a player may have just invalidated; the switch's chosen exit is the thing the rails are
+     * doing. So the comparison is between the route's direction and the exit the switch is actually
+     * on - and a switch whose exit cannot be read counts as closed, because "cannot tell" is not a
+     * reason to let a train through.
+     *
+     * <p>This is what {@code PointMachineIndex} polls for a train that is running itself. It says
+     * nothing about a switch nobody has put a machine beside, which is deliberate: this mod cannot
+     * know about points it was never told to watch, and pretending otherwise would be a check that
+     * always passes on the railway it is meant to protect.
+     */
+    public boolean openFor(double dirX, double dirZ) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || switchPos == null || !near(switchPos)) {
+            // No switch this machine actually stands beside means no points it can speak for; a
+            // switch across the map is not this train's problem.
+            return true;
+        }
+        if (!SimuRailBridge.isSwitchAt(level, switchPos)) {
+            return true;
+        }
+        double[] exit = SimuRailBridge.switchExitDirection(level, switchPos);
+        if (exit == null) {
+            return false;
+        }
+        return dirX * exit[0] + dirZ * exit[1] >= SAME_ROAD;
+    }
+
+    // ------------------------------------------------------------------- the loop
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        Level level = getLevel();
+        if (level != null && !level.isClientSide) {
+            PointMachineIndex.add(level, this);
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        Level level = getLevel();
+        if (level != null && !level.isClientSide) {
+            PointMachineIndex.remove(level, worldPosition);
+        }
+        super.setRemoved();
+    }
+
+    public void tick() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        timer++;
+        // Offset by one so the first tick after loading a world is a look: a machine that has just
+        // been placed should light up as soon as it is placed, not up to a second later.
+        if (timer % LOOK_PERIOD == 1) {
+            bind(level);
+        }
+        if (timer % SERVE_PERIOD == 0) {
+            serve(level);
+        }
+    }
+
+    /**
+     * Find the switch to drive, or notice that the one we had has gone.
+     *
+     * <p>Looked for again after a break as well: laying or cutting track rebuilds the graph and the
+     * switch block survives that, but a player who picks up the points and puts them back one block
+     * over has left this machine pointing at air. A second's delay in finding them again is the
+     * point of looking on a timer rather than on every tick.
+     */
+    private void bind(Level level) {
+        // The stored switch has to be re-checked for reach, not only for existence. A machine copied
+        // with a blueprint arrives carrying the original's position, and that switch still exists -
+        // it is simply on the other side of the map. Without the reach test two machines would drive
+        // one switch, and the one further away would win whenever it served last.
+        if (switchPos != null && near(switchPos) && SimuRailBridge.isSwitchAt(level, switchPos)) {
+            return;
+        }
+        if (switchPos != null && !near(switchPos)) {
+            switchPos = null;
+        }
+        BlockPos found = findSwitch(level);
+        if (found == null) {
+            switchPos = null;
+            setChanged();
+            return;
+        }
+        switchPos = found;
+        setChanged();
+        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
+                Block.UPDATE_CLIENTS);
+    }
+
+    /** Whether a switch at this position is within this machine's reach, at all three axes. */
+    private boolean near(BlockPos pos) {
+        double dx = pos.getX() - worldPosition.getX();
+        double dz = pos.getZ() - worldPosition.getZ();
+        if (Math.sqrt(dx * dx + dz * dz) > REACH) {
+            return false;
+        }
+        return Math.abs(pos.getY() - worldPosition.getY()) <= REACH_UP;
+    }
+
+    /** The nearest switch within {@link #REACH}, or null. */
+    private BlockPos findSwitch(Level level) {
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        int span = (int) Math.ceil(REACH);
+        for (int dx = -span; dx <= span; dx++) {
+            for (int dz = -span; dz <= span; dz++) {
+                double plan = Math.sqrt(dx * dx + dz * dz);
+                if (plan >= bestDistance || plan > REACH) {
+                    continue;
+                }
+                // Height is searched separately from distance: the switch lies on the sleepers and
+                // the box stands on whatever surface was handy beside them, so a machine can be two
+                // or three blocks above its points and still be "right next to them" to a player.
+                for (int dy = -REACH_UP; dy <= REACH_UP; dy++) {
+                    BlockPos at = worldPosition.offset(dx, dy, dz);
+                    if (SimuRailBridge.isSwitchAt(level, at)) {
+                        bestDistance = plan;
+                        best = at;
+                        break;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Read the switch, drive it where it should be, read it again, and show the answer.
+     *
+     * <p><b>Read first, write only on a disagreement.</b> A machine that wrote its target every
+     * quarter second would be calling {@code validateState()} on a switch a train is sitting on for
+     * no reason; a switch already in position is left alone. The write is not believed either: the
+     * position is read back, because SimuRail corrects a state whose exit does not exist rather than
+     * refusing it.
+     */
+    private void serve(Level level) {
+        if (switchPos == null || !SimuRailBridge.isSwitchAt(level, switchPos)) {
+            setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
+                    : PointMachineBlock.LAMP_FAULT);
+            return;
+        }
+        // A switch out of reach is forgotten rather than merely skipped: the look that follows picks
+        // the one this machine actually stands beside.
+        if (!near(switchPos)) {
+            switchPos = null;
+            setChanged();
+            setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
+                    : PointMachineBlock.LAMP_FAULT);
+            return;
+        }
+        if (target == TARGET_NONE) {
+            setLamp(level, PointMachineBlock.LAMP_OFF);
+            return;
+        }
+        int actual = SimuRailBridge.readSwitchState(level, switchPos);
+        if (actual != target) {
+            if (!SimuRailBridge.switchHasExit(level, switchPos, target)) {
+                // The road asked for was never laid. Driving the switch would be corrected back
+                // anyway; saying so is the useful part.
+                setLamp(level, PointMachineBlock.LAMP_FAULT);
+                return;
+            }
+            SimuRailBridge.setSwitchPosition(level, switchPos, target);
+            actual = SimuRailBridge.readSwitchState(level, switchPos);
+        }
+        setLamp(level, actual == target ? PointMachineBlock.LAMP_CLEAR
+                : PointMachineBlock.LAMP_FAULT);
+    }
+
+    /**
+     * Write the indication into the blockstate, only when it changes.
+     *
+     * <p>Read from the level rather than from a field of this block entity: the blockstate is what
+     * the model draws, it survives a save, and a cached copy would start out disagreeing with what a
+     * reloaded world shows. The comparison is what keeps a machine that is already right from
+     * touching its own block four times a second.
+     */
+    private void setLamp(Level level, int want) {
+        BlockState state = level.getBlockState(worldPosition);
+        if (!(state.getBlock() instanceof PointMachineBlock)) {
+            return;
+        }
+        if (state.getValue(PointMachineBlock.LAMP) == want) {
+            return;
+        }
+        // A display, and only a display: UPDATE_ALL would ask every neighbour to re-examine a block
+        // whose shape has not moved.
+        level.setBlock(worldPosition, state.setValue(PointMachineBlock.LAMP, want),
+                Block.UPDATE_CLIENTS);
+    }
+
+    // ---------------------------------------------------------------- the goggle panel
+
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        if (!(getBlockState().getBlock() instanceof PointMachineBlock)) {
+            return false;
+        }
+        tooltip.add(GogglePanel.row(Component.translatable(
+                "create_railway_engineering.goggles.point_machine.title")));
+        tooltip.add(GogglePanel.row(Component.translatable(
+                        "create_railway_engineering.goggles.point_machine.target",
+                        Component.translatable(roadKey(target)))
+                .withStyle(target == TARGET_NONE ? ChatFormatting.DARK_GRAY : ChatFormatting.RESET)));
+        tooltip.add(GogglePanel.row(actualRow()));
+        tooltip.add(GogglePanel.row(switchRow()));
+        return true;
+    }
+
+    /** What the switch is actually on, or why there is nothing to report. */
+    private Component actualRow() {
+        Level level = getLevel();
+        if (switchPos == null || level == null) {
+            return Component.translatable(
+                    "create_railway_engineering.goggles.point_machine.unbound")
+                    .withStyle(ChatFormatting.DARK_GRAY);
+        }
+        int actual = SimuRailBridge.readSwitchState(level, switchPos);
+        String key = switch (actual) {
+            case 0 -> "create_railway_engineering.point_machine.road.straight";
+            case 1 -> "create_railway_engineering.point_machine.road.left";
+            case 2 -> "create_railway_engineering.point_machine.road.right";
+            default -> "create_railway_engineering.goggles.point_machine.unknown";
+        };
+        return Component.translatable("create_railway_engineering.goggles.point_machine.actual",
+                Component.translatable(key));
+    }
+
+    private Component switchRow() {
+        if (switchPos == null) {
+            return Component.translatable("create_railway_engineering.goggles.point_machine.lost")
+                    .withStyle(ChatFormatting.DARK_GRAY);
+        }
+        BlockPos delta = switchPos.subtract(worldPosition);
+        return Component.translatable("create_railway_engineering.goggles.point_machine.switch",
+                        delta.getX(), delta.getY(), delta.getZ())
+                .withStyle(ChatFormatting.DARK_GRAY);
+    }
+
+    // ------------------------------------------------------------------ persistence
+
+    @Override
+    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.saveAdditional(tag, registries);
+        tag.putInt(TAG_TARGET, target);
+        if (switchPos != null) {
+            tag.putLong(TAG_SWITCH, switchPos.asLong());
+        }
+    }
+
+    @Override
+    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.loadAdditional(tag, registries);
+        target = tag.contains(TAG_TARGET) ? tag.getInt(TAG_TARGET) : TARGET_NONE;
+        switchPos = tag.contains(TAG_SWITCH) ? BlockPos.of(tag.getLong(TAG_SWITCH)) : null;
+    }
+}
