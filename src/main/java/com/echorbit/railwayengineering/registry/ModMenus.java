@@ -54,6 +54,15 @@ public final class ModMenus {
                     () -> IMenuTypeExtension.create(
                             com.echorbit.railwayengineering.menu.AtcMenu::fromNetwork));
 
+    /**
+     * A stop marker's settings: one field, the station's name. Same open-packet contract as the
+     * frequency editor - position and current name, because the client has no block entity.
+     */
+    public static final DeferredHolder<MenuType<?>, MenuType<com.echorbit.railwayengineering.menu.StopMarkerMenu>> STOP_MARKER =
+            MENUS.register("stop_marker",
+                    () -> IMenuTypeExtension.create(
+                            com.echorbit.railwayengineering.menu.StopMarkerMenu::fromNetwork));
+
     private ModMenus() {
     }
 }

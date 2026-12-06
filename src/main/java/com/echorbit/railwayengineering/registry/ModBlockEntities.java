@@ -5,6 +5,7 @@ import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.blockentity.ControlledRetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DispatchDeskBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
+import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.SectionSensorBlockEntity;
@@ -97,6 +98,15 @@ public final class ModBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<TrainGearboxBlockEntity>> TRAIN_GEARBOX =
             TYPES.register("train_gearbox", () -> BlockEntityType.Builder
                     .of(TrainGearboxBlockEntity::new, ModBlocks.TRAIN_GEARBOX.get())
+                    .build(null));
+
+    /**
+     * Point machine. An ordinary block entity: the switch it drives belongs to SimuRail and is
+     * reached through that mod's own API, so there is nothing of Create's for it to extend.
+     */
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<PointMachineBlockEntity>> POINT_MACHINE =
+            TYPES.register("point_machine", () -> BlockEntityType.Builder
+                    .of(PointMachineBlockEntity::new, ModBlocks.POINT_MACHINE.get())
                     .build(null));
 
     private ModBlockEntities() {

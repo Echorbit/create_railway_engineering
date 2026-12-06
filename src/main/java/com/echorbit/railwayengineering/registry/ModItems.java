@@ -93,6 +93,19 @@ public final class ModItems {
             ITEMS.register("train_gearbox", () -> new DescribedBlockItem(
                     ModBlocks.TRAIN_GEARBOX.get(), new Item.Properties()));
 
+    /**
+     * Point machine.
+     *
+     * <p>Described more carefully than most, because everything about it is invisible from the
+     * model: it must stand within a few blocks of a SimuRail switch, it does nothing until it is
+     * given a road, and "given a road" is a click rather than a redstone signal - SimuRail's own
+     * redstone input is edge-triggered and lets go immediately, which is the opposite of what a
+     * route needs.
+     */
+    public static final DeferredHolder<Item, BlockItem> POINT_MACHINE =
+            ITEMS.register("point_machine", () -> new DescribedBlockItem(
+                    ModBlocks.POINT_MACHINE.get(), new Item.Properties()));
+
     private ModItems() {
     }
 }

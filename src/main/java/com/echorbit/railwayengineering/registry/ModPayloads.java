@@ -1,5 +1,13 @@
 package com.echorbit.railwayengineering.registry;
 
+import com.echorbit.railwayengineering.network.AtcCommandPayload;
+import com.echorbit.railwayengineering.network.AtcMapPayload;
+import com.echorbit.railwayengineering.network.AtcMotionPayload;
+import com.echorbit.railwayengineering.network.AtcPlanPayload;
+import com.echorbit.railwayengineering.network.AtcRoutePayload;
+import com.echorbit.railwayengineering.network.AtcScreenPayload;
+import com.echorbit.railwayengineering.network.AtcMapRadiusPayload;
+import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
 import com.echorbit.railwayengineering.network.CabCommandPayload;
 import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
 import com.echorbit.railwayengineering.network.CabControlPayload;
@@ -8,6 +16,8 @@ import com.echorbit.railwayengineering.network.GearboxStatePayload;
 import com.echorbit.railwayengineering.network.SetCruisePayload;
 import com.echorbit.railwayengineering.network.SetFrequencyPayload;
 import com.echorbit.railwayengineering.network.SetRangePayload;
+import com.echorbit.railwayengineering.network.StationApproachPayload;
+import com.echorbit.railwayengineering.network.StopMarkerNamePayload;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
@@ -40,14 +50,32 @@ public final class ModPayloads {
                 CabControlPayload::handle);
         registrar.playToServer(CabCommandPayload.TYPE, CabCommandPayload.CODEC,
                 CabCommandPayload::handle);
+        registrar.playToServer(AtcCommandPayload.TYPE, AtcCommandPayload.CODEC,
+                AtcCommandPayload::handle);
+        registrar.playToServer(AtcPlanPayload.TYPE, AtcPlanPayload.CODEC, AtcPlanPayload::handle);
+        registrar.playToServer(AtcTrainNamePayload.TYPE, AtcTrainNamePayload.CODEC,
+                AtcTrainNamePayload::handle);
+        registrar.playToServer(AtcScreenPayload.TYPE, AtcScreenPayload.CODEC,
+                AtcScreenPayload::handle);
+        registrar.playToServer(AtcMapRadiusPayload.TYPE, AtcMapRadiusPayload.CODEC,
+                AtcMapRadiusPayload::handle);
+        registrar.playToServer(StopMarkerNamePayload.TYPE, StopMarkerNamePayload.CODEC,
+                StopMarkerNamePayload::handle);
         registrar.playToServer(SetCruisePayload.TYPE, SetCruisePayload.CODEC,
                 SetCruisePayload::handle);
+        registrar.playToClient(AtcMapPayload.TYPE, AtcMapPayload.CODEC, AtcMapPayload::handle);
+        registrar.playToClient(AtcMotionPayload.TYPE, AtcMotionPayload.CODEC,
+                AtcMotionPayload::handle);
+        registrar.playToClient(AtcRoutePayload.TYPE, AtcRoutePayload.CODEC,
+                AtcRoutePayload::handle);
         registrar.playToClient(DriverCabStatePayload.TYPE, DriverCabStatePayload.CODEC,
                 DriverCabStatePayload::handle);
         registrar.playToClient(GearboxStatePayload.TYPE, GearboxStatePayload.CODEC,
                 GearboxStatePayload::handle);
         registrar.playToClient(CabSwitchKeyPayload.TYPE, CabSwitchKeyPayload.CODEC,
                 CabSwitchKeyPayload::handle);
+        registrar.playToClient(StationApproachPayload.TYPE, StationApproachPayload.CODEC,
+                StationApproachPayload::handle);
     }
 
     private ModPayloads() {

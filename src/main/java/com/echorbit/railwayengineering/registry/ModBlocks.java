@@ -5,6 +5,7 @@ import com.echorbit.railwayengineering.block.AtcUnitBlock;
 import com.echorbit.railwayengineering.block.ControlledRetarderTrackBlock;
 import com.echorbit.railwayengineering.block.DispatchDeskBlock;
 import com.echorbit.railwayengineering.block.DriverCabBlock;
+import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.block.RetarderPotBlock;
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
 import com.echorbit.railwayengineering.block.SensorTrackBlock;
@@ -112,6 +113,16 @@ public final class ModBlocks {
      */
     public static final DeferredHolder<Block, TrainGearboxBlock> TRAIN_GEARBOX =
             BLOCKS.register("train_gearbox", () -> new TrainGearboxBlock(props()));
+
+    /**
+     * Point machine: the trackside box that holds a switch in the road a route asked for.
+     *
+     * <p>Beside the track, not on it - the switch it drives is a SimuRail block with its own
+     * placement rules, and the machine only needs to be within a few blocks of it. See
+     * {@link com.echorbit.railwayengineering.block.PointMachineBlock}.
+     */
+    public static final DeferredHolder<Block, PointMachineBlock> POINT_MACHINE =
+            BLOCKS.register("point_machine", () -> new PointMachineBlock(props()));
 
     private static BlockBehaviour.Properties props() {
         return BlockBehaviour.Properties.of()
