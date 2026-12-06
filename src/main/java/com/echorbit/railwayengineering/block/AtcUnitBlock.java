@@ -274,6 +274,26 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
         return null;
     }
 
+    /**
+     * Hand back what the unit was holding for its run.
+     *
+     * <p>Only on a real removal: the ticket that keeps the train loaded makes breaking this block
+     * the one event that has to release it, and a chunk unloading is not that event - Sable unloads
+     * and reloads cars as a matter of course, and a unit that let go on every unload would be a unit
+     * that could never keep anything loaded in the first place.
+     */
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState,
+                            boolean movedByPiston) {
+        if (!state.is(newState.getBlock()) && !level.isClientSide) {
+            AtcUnitBlockEntity unit = at(level, pos);
+            if (unit != null) {
+                unit.keepRelease();
+            }
+        }
+        super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+
     @Override
     public Class<AtcUnitBlockEntity> getBlockEntityClass() {
         return AtcUnitBlockEntity.class;

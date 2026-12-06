@@ -72,7 +72,8 @@ public class AtcMenu extends AbstractContainerMenu {
     public static final int DATA_ROUTE_STATE = 12;
     public static final int DATA_ROUTE_BLOCK = 13;
     public static final int DATA_ROUTE_SECTIONS = 14;
-    public static final int DATA_COUNT = 15;
+    public static final int DATA_KEEP = 15;
+    public static final int DATA_COUNT = 16;
 
     /** Scale of the heading slots: a unit vector, to three places. */
     private static final int HEADING_FIXED = 1000;
@@ -203,6 +204,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_ROUTE_STATE, unit.routeStateIndex());
             data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
             data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
+            data.set(DATA_KEEP, unit.keptChunkCount());
         }
     }
 
@@ -403,6 +405,11 @@ public class AtcMenu extends AbstractContainerMenu {
     /** How many blocks the held route covers. */
     public int routeSections() {
         return data.get(DATA_ROUTE_SECTIONS);
+    }
+
+    /** How many world chunks the unit is keeping loaded; 0 when it is keeping none. */
+    public int keptChunks() {
+        return data.get(DATA_KEEP);
     }
 
     /**
@@ -630,6 +637,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_ROUTE_STATE, unit.routeStateIndex());
             data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
             data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
+            data.set(DATA_KEEP, unit.keptChunkCount());
             if (unit.mapEpoch() != mapEpoch && owner instanceof ServerPlayer server) {
                 // A new capture: the railway has moved under the window, or new track was laid near
                 // it. Sent only to this player, and only while their window is open, because the

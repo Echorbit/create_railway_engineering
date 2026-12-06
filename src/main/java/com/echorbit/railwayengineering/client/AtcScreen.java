@@ -1656,7 +1656,23 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                         .getString();
             }
         }
-        graphics.drawString(font, text, MARGIN, y, colour, true);
+        graphics.drawString(font, keepNote(text), MARGIN, y, colour, true);
+    }
+
+    /**
+     * The line's second half: the ground the unit is holding for the run.
+     *
+     * <p>On the automatic line rather than on a row of its own, because it is the automatic side
+     * that keeps it: a dispatcher who walks away reads one line to know both that the train is
+     * running and that it will still be running when he is out of sight.
+     */
+    private String keepNote(String text) {
+        int kept = menu.keptChunks();
+        if (kept <= 0) {
+            return text;
+        }
+        return text + " · " + Component.translatable(
+                "create_railway_engineering.atc.auto.keep", kept).getString();
     }
 
     /** The translation key for a stop that came from outside the controller. */

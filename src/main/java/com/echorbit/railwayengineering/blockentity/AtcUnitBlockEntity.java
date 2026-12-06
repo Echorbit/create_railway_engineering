@@ -8,6 +8,7 @@ import com.echorbit.railwayengineering.logic.SableBogeys;
 import com.echorbit.railwayengineering.logic.rail.AutoPilot;
 import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
 import com.echorbit.railwayengineering.logic.rail.BlockSection;
+import com.echorbit.railwayengineering.logic.rail.KeepLoaded;
 import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
@@ -35,6 +36,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -560,6 +562,57 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** Consecutive ticks the console has been out of reach while this unit believes it commands. */
     private int failStreak;
 
+    // ------------------------------------------------------------ keeping the run loaded
+
+    /**
+     * The key this unit's keep-alive tickets are filed under, or null while it holds none.
+     *
+     * <p>The unit's own position, which is the one identifier a car cannot take away: a sub-level
+     * rebuilt from a blueprint, uncoupled or replaced arrives with a new id, and a ticket remembered
+     * by car id would be left behind on a car nobody owns.
+     */
+    private String keepKey;
+
+    /** The world chunks currently held by this unit, packed {@code ChunkPos} longs. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet keptChunks =
+            new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /** Where the kept area was last cut from, so it is only re-cut when that matters. */
+    private double keepX = Double.NaN;
+    private double keepZ = Double.NaN;
+
+    /** Ticks since the kept area was last renewed. */
+    private int keepTimer;
+
+    /** How often the kept area is renewed regardless of movement, in ticks. */
+    private static final int KEEP_PERIOD = 20;
+
+    /** How far the train may move before the kept area is re-cut, in blocks. */
+    private static final double KEEP_STEP = 12.0;
+
+    /**
+     * How far ahead of the train its chunks are loaded, in blocks, at rest.
+     *
+     * <p>Loading only what is under the wheels means the chunk the train is about to enter is
+     * generated while the bogey is already there, which stalls a tick and reads as a stutter. Two
+     * seconds of travel is enough slack for generation and costs four chunks at most; it grows with
+     * speed, because a fast train leaves that slack behind in a moment.
+     */
+    private static final double KEEP_AHEAD_MIN = 32.0;
+    private static final double KEEP_AHEAD_MAX = 64.0;
+
+    /** Room added around the consist footprint before its chunks are taken, in blocks. */
+    private static final double KEEP_MARGIN = 8.0;
+
+    /**
+     * How far from the train's own chunk the footprint may reach, in chunks.
+     *
+     * <p>A bound, not a design: any consist that fits a platform fits inside four chunks of its
+     * middle. It exists so a corrupted offset - a blueprint pasted across a plot edge, a car whose
+     * bogeys report a number from another space - cannot make one unit hold a few thousand chunks.
+     */
+    private static final int KEEP_REACH = 4;
+
     /** The last position and heading broadcast to clients; NaN until the first packet. */
     private double motionX = Double.NaN;
     private double motionZ = Double.NaN;
@@ -687,6 +740,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             check(level);
             samplePosition(level);
             maintainMap(true);
+            // <b>A ticket outlives the session that placed it.</b> Sable saves it and re-loads the
+            // car from it, so a unit that comes back from a restart is already being kept loaded -
+            // and a run, which is deliberately not saved, is not. What is left is a loaded train
+            // going nowhere, which is a chunk loader nobody asked for: it is handed back here, and
+            // picked up again the moment somebody starts a run.
+            if (level instanceof ServerLevel server) {
+                KeepLoaded.releaseCars(server, KeepLoaded.keyFor(worldPosition));
+            }
         }
     }
 
@@ -706,6 +767,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             checkTimer = 0;
             check(level);
         }
+        // Before the driving step, so the ground the train is about to run onto is already loaded
+        // when the controller asks for it. A held train renews on the timer; a moving one on distance.
+        keepTick(level);
         // Every tick, not on the position's clock: the throttle has to be able to come off between
         // two samples of where the train is, and a braking curve evaluated ten times a second is a
         // curve with corners.
@@ -1579,6 +1643,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // set against it must not take up the slack first and ask afterwards.
         roadTimer = 0;
         roadOpen = PointMachineIndex.openAhead(level, pilot);
+        // The train is about to go somewhere nobody may be standing: take the ground with it.
+        keepBegin(level);
         check(level);
         return null;
     }
@@ -1728,6 +1794,155 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         routeSections = 0;
         holdTimer = 0;
         pilot.reset();
+        keepEnd(getLevel());
+    }
+
+    /**
+     * Hold this train in memory for as long as the unit is driving it.
+     *
+     * <p><b>Why the automatic side and not the block.</b> A unit standing on a parked locomotive is
+     * not a reason to keep a dimension's worth of chunks warm; a unit working the handles of a train
+     * that is meant to arrive somewhere is. The two are already the same fact to the unit - it only
+     * drives while {@code autoRunning} - so no second switch is offered, and a run that ends hands
+     * the ground back on its way out.
+     *
+     * <p>The tickets are placed before the first handle moves: a train that started and then had to
+     * wait for its own chunks to be generated has already taken up its slack for nothing.
+     */
+    private void keepBegin(Level level) {
+        if (!(level instanceof ServerLevel server)) {
+            return;
+        }
+        if (keepKey == null) {
+            keepKey = KeepLoaded.keyFor(worldPosition);
+        }
+        keepX = Double.NaN;
+        keepTimer = KEEP_PERIOD;
+        keepTick(server);
+    }
+
+    /**
+     * Renew the tickets: the cars of the consist, and the chunks the train stands on.
+     *
+     * <p>On a timer or on movement, whichever comes first. A standing train needs nothing renewed
+     * until somebody couples to it, and a moving one leaves a chunk every second at line speed -
+     * which is why the distance, not only the clock, is the trigger.
+     */
+    private void keepTick(Level level) {
+        if (keepKey == null || !(level instanceof ServerLevel server)) {
+            return;
+        }
+        keepTimer++;
+        boolean moved = Double.isNaN(keepX) || Double.isNaN(trainX)
+                || Math.abs(trainX - keepX) + Math.abs(trainZ - keepZ) >= KEEP_STEP;
+        if (keepTimer < KEEP_PERIOD && !moved) {
+            return;
+        }
+        keepTimer = 0;
+        keepX = trainX;
+        keepZ = trainZ;
+        // The cars first: a consist that gained a helper while the run was going has a sub-level
+        // this unit has never held, and holding it is what keeps the new car's bogeys turning.
+        DriverCabBlockEntity cab = adjacentCab(server);
+        Set<UUID> cars = cab == null ? Set.of() : Consist.of(server, cab).subLevels();
+        if (cars.isEmpty()) {
+            UUID self = SableBogeys.subLevelOf(server, this);
+            cars = self == null ? Set.of() : Set.of(self);
+        }
+        KeepLoaded.holdCars(server, keepKey, cars);
+        KeepLoaded.cover(server, keptChunks, wantedChunks());
+    }
+
+    /**
+     * Set the train down again: every ticket placed under this unit's key, and every world chunk.
+     *
+     * <p>Called when the run ends, when the unit is broken off, and when a loaded unit finds itself
+     * with no run to keep - the last case is the one that matters after a restart, because a ticket
+     * outlives the session that placed it and a unit that no longer drives is a unit with nothing
+     * to keep loaded.
+     */
+    private void keepEnd(Level level) {
+        if (keepKey == null) {
+            keptChunks.clear();
+            return;
+        }
+        String key = keepKey;
+        keepKey = null;
+        keepX = Double.NaN;
+        keepZ = Double.NaN;
+        keepTimer = 0;
+        if (level instanceof ServerLevel server) {
+            KeepLoaded.releaseCars(server, key);
+            KeepLoaded.releaseWorld(server, keptChunks);
+        }
+        keptChunks.clear();
+    }
+
+    /**
+     * The chunks this train's wheels are on, plus the ones just ahead of it.
+     *
+     * <p><b>From the consist's footprint, not from a radius.</b> The footprint is already known - it
+     * is what the desk's map draws - and it is the exact set of chunks something has to be loaded
+     * under. The box is clamped to a few chunks around the train's own middle, so a consist with a
+     * nonsense offset in it cannot turn one unit into a loader for half a dimension.
+     */
+    private it.unimi.dsi.fastutil.longs.LongOpenHashSet wantedChunks() {
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet wanted =
+                new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        if (Double.isNaN(trainX) || Double.isNaN(trainZ)) {
+            // No sample yet: stand on the block's own position. On a car that is a plot coordinate,
+            // so it keeps the plot's chunk and nothing else - which is the honest answer until the
+            // bogeys report.
+            ChunkPos own = new ChunkPos(worldPosition);
+            wanted.add(own.toLong());
+            return wanted;
+        }
+        double minX = trainX - KEEP_MARGIN;
+        double maxX = trainX + KEEP_MARGIN;
+        double minZ = trainZ - KEEP_MARGIN;
+        double maxZ = trainZ + KEEP_MARGIN;
+        for (RouteMap.Car car : cars) {
+            minX = Math.min(minX, trainX + Math.min(car.dx0(), car.dx1()));
+            maxX = Math.max(maxX, trainX + Math.max(car.dx0(), car.dx1()));
+            minZ = Math.min(minZ, trainZ + Math.min(car.dz0(), car.dz1()));
+            maxZ = Math.max(maxZ, trainZ + Math.max(car.dz0(), car.dz1()));
+        }
+        int centreX = net.minecraft.util.Mth.floor(trainX) >> 4;
+        int centreZ = net.minecraft.util.Mth.floor(trainZ) >> 4;
+        int fromX = Math.max(net.minecraft.util.Mth.floor(minX) >> 4, centreX - KEEP_REACH);
+        int toX = Math.min(net.minecraft.util.Mth.floor(maxX) >> 4, centreX + KEEP_REACH);
+        int fromZ = Math.max(net.minecraft.util.Mth.floor(minZ) >> 4, centreZ - KEEP_REACH);
+        int toZ = Math.min(net.minecraft.util.Mth.floor(maxZ) >> 4, centreZ + KEEP_REACH);
+        for (int cx = fromX; cx <= toX; cx++) {
+            for (int cz = fromZ; cz <= toZ; cz++) {
+                wanted.add(ChunkPos.asLong(cx, cz));
+            }
+        }
+        // And the stretch it is about to run onto. Sampled along the heading rather than along the
+        // plan: a heading is one vector the unit already has, and the plan bends by a few blocks
+        // inside one chunk, which is the resolution asked for here.
+        if (headingKnown()) {
+            double speed = Double.isNaN(shownSpeed) ? 0 : Math.abs(shownSpeed);
+            double ahead = Math.min(KEEP_AHEAD_MAX, Math.max(KEEP_AHEAD_MIN, speed * 3.0));
+            for (double d = 16; d <= ahead; d += 16) {
+                int cx = net.minecraft.util.Mth.floor(trainX + headX * d) >> 4;
+                int cz = net.minecraft.util.Mth.floor(trainZ + headZ * d) >> 4;
+                if (Math.abs(cx - centreX) <= KEEP_REACH && Math.abs(cz - centreZ) <= KEEP_REACH) {
+                    wanted.add(ChunkPos.asLong(cx, cz));
+                }
+            }
+        }
+        return wanted;
+    }
+
+    /** How many world chunks this unit currently holds; 0 when it holds none. */
+    public int keptChunkCount() {
+        return keptChunks.size();
+    }
+
+    /** Hand back every ticket; called when the block is broken off. */
+    public void keepRelease() {
+        keepEnd(getLevel());
     }
 
     /**
@@ -2142,6 +2357,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             tooltip.add(GogglePanel.row(Component.translatable(
                     "create_railway_engineering.goggles.atc.route", routeKey())));
         }
+        // And what the unit is holding for the run, because a driver who walks away has no other way
+        // to find out whether the train will still be there when he comes back.
+        if (!keptChunks.isEmpty()) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.atc.keep", keptChunks.size())));
+        }
         return true;
     }
 
@@ -2310,7 +2531,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                         : "off(" + AUTO_STOP_KEYS[autoStop] + ")")
                 + " route=" + (routeState == ROUTE_HELD ? "held:" + routeSections
                         : routeState == ROUTE_BLOCKED ? "blocked:S" + routeBlock
-                        : "none");
+                        : "none")
+                + " keep=" + (keepKey == null ? "off" : keptChunks.size() + "chunks");
     }
 
     private String stateName() {

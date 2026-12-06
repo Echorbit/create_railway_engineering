@@ -17,6 +17,22 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A running train keeps its own ground loaded.** Automatic operation no longer stops the moment
+  the last player walks out of sight: while the unit is driving it holds two kinds of ticket - a
+  Sable keep-alive ticket for every car of the consist, and a chunk ticket for the world under the
+  wheels - and hands both back when the run ends, when the block is broken off, or when a unit
+  comes back from a restart with no run to keep. Without this, a car unloaded when its chunk left
+  the simulation distance, and the controller went with it: the train stopped wherever it was and
+  waited for somebody to come back.
+
+  The world tickets are placed chunk by chunk over the consist's own footprint plus a short stretch
+  ahead of the direction of travel - the stretch growing with speed - because the alternative, one
+  square ticket sized for the longest train, loads several times the area a train needs and still
+  leaves the ends of a long one in unloaded chunks. Sable's ticket is the one that survives a
+  restart: it is saved with the level and re-loads the car from it, and the unit lets it go on its
+  next initialise if there is nothing driving. What the unit is holding is printed on the automatic
+  line of its window, on the goggles, and in the probe.
+
 - **The unit's map shows the points and the block sections.** A cross marks every point machine
   inside the picture, in the three colours of the machine's own lamp - green where the points stand
   where they were asked to, red where they do not, quiet grey where nothing is held - so a driver

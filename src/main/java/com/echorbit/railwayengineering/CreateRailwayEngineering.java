@@ -58,6 +58,13 @@ public class CreateRailwayEngineering {
         // stations.
         StationPoint.init();
 
+        // Sable's keep-alive tickets, resolved and registered before any level exists: a ticket is
+        // looked up by name while the level is being read, and one registered later is dropped. Not
+        // in the constructor - a soft dependency's classes may not be loadable until every mod has
+        // been constructed, and this call is the one that must not be lost to a class-loading race.
+        modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event)
+                -> event.enqueueWork(com.echorbit.railwayengineering.logic.rail.KeepLoaded::init));
+
         // One payload, to the server: a JEI ingredient dropped into the frequency editor. Registered
         // unconditionally so a pack without JEI still handshakes with one that has it.
         modBus.addListener(ModPayloads::register);
