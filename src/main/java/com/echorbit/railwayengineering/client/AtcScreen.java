@@ -1,96 +1,472 @@
 package com.echorbit.railwayengineering.client;
 
+import com.echorbit.railwayengineering.logic.rail.AutoPilot;
+import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
+import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.menu.AtcMenu;
+import com.echorbit.railwayengineering.network.AtcCommandPayload;
+import com.echorbit.railwayengineering.network.AtcPlanPayload;
+import com.echorbit.railwayengineering.network.AtcScreenPayload;
+import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import org.joml.Matrix4f;
+import org.lwjgl.glfw.GLFW;
 
 /**
- * The ATC window: the track around the train, the places on it, and where the train is now.
+ * The ATC window: the map is the display, with the controls laid over its edges.
  *
- * <p><b>The picture arrives with the window.</b> The client has no track graph, so everything drawn
- * here comes from the packet that opened the window: flat segments in blocks relative to a known
- * origin, and a short list of stations in the same coordinates. Nothing here walks a graph or asks a
- * block entity for anything - the window is a reader, and the server is the only writer.
+ * <p><b>Full screen, the way a world map is.</b> There is no panel and no frame: the railway runs
+ * off all four edges and the only furniture is the text and the buttons floating on top of it. A
+ * dispatcher reads this window to answer one question - where does the track go - and a frame around
+ * the picture would only take pixels away from the answer.
  *
- * <p><b>The dot moves, the picture does not.</b> The picture was taken where the unit stood when the
- * window opened; the train keeps going. The origin and the train's current block travel in data
- * slots, so the marker slides across a picture that stays put until the map itself is rebuilt. That
- * is the difference between a map and a camera, and it is the one a driver wants: the line ahead is
- * in the same place from frame to frame.
+ * <p><b>A camera on the railway, like a world map's.</b> The train is the anchor: with the camera
+ * following, the cross sits in the middle and the railway slides underneath it. Dragging the picture
+ * lets the camera off the leash and panning reaches track beyond the next curve; the recentre button
+ * puts it back on the train. Zooming follows the cursor when the camera is loose and the train when
+ * it is not, which is the behaviour of every map a player has already used and therefore the one that
+ * needs no explaining.
  *
- * <p><b>Square, because the ground is.</b> The map is drawn one pixel per block over a square of
- * ground, with east to the right and south down. Stretching it to fill a wider panel would put a
- * curve where there is a corner.
+ * <p><b>The picture is a window onto a moving train.</b> The server re-cuts it as the train runs and
+ * sends it while this window is open, so the map is cut from a series of origins. Everything here is
+ * therefore held in <b>world coordinates</b>: a segment is the origin plus its offset, a station is
+ * the origin plus its offset, the camera is a point on the same sheet, and the grid is drawn at
+ * multiples of 32 in the world. When a new picture arrives from a new origin, nothing on screen moves
+ * - which is the test that the accounting is right.
+ *
+ * <p><b>Railway only.</b> Line and station, no ground: this is a control panel, and the questions it
+ * answers are "which track leads where" and "which stop is next", not "is that a hill".
+ *
+ * <p><b>One pixel is one measure in both directions.</b> East to the right, south down, the same
+ * number of pixels per block each way, so a curve is a curve and a length read off the picture is a
+ * length. A wide display therefore shows more track sideways rather than magnifying it: the short
+ * side is what the zoom is measured against.
+ *
+ * <p><b>No JEI list.</b> The window has no slots and the picture needs the whole display, so the
+ * ingredient list would be an overlay of unrelated items on top of the railway. The plugin reports
+ * this screen as having no GUI at all, which is how JEI is told to stay away (see
+ * {@code compat/jei/FrequencyGuiHandlers}).
  */
 public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     private static final int OUTLINE = 0xFF04090D;
     private static final int FACE = 0xFF16232E;
     private static final int FACE_LIGHT = 0xFF1E3040;
+    private static final int FACE_DEEP = 0xFF111D26;
     private static final int EDGE = 0xFF2C4257;
     private static final int TEXT = 0xFFD9E6F2;
     private static final int QUIET = 0xFF8FA6BC;
     private static final int ACCENT = 0xFF6FA8FF;
-    private static final int TRACK = 0xFF5B93B8;
+    private static final int TRACK = 0xFF3B5F78;
+    private static final int TRACK_OWN = 0xFF9BD6F2;
     private static final int GRID = 0xFF1B2C3A;
+    private static final int GRID_STRONG = 0xFF24384A;
     private static final int STATION = 0xFFFFD24A;
     private static final int STATION_OWN = 0xFF8FD2E8;
-    private static final int TRAIN = 0xFFDCEBFF;
+    /**
+     * The train is red, and nothing else on the picture is.
+     *
+     * <p>A near-white marker was the wrong colour to lend a moving thing on this map: the line the
+     * engine stands on is drawn pale blue, so the marker dissolved into it exactly where a reader
+     * most needs it - at the head of the train. Red is the one hue the drawing has left over:
+     * stations are amber (Create) or pale blue (the unit's own), the planned route is amber, and the
+     * track is blue at two weights. It also carries the right meaning without a legend, which is
+     * what a dispatcher's map wants.
+     */
+    private static final int TRAIN = 0xFFFF3B30;
+    private static final int OCCUPIED = 0x66DCEBFF;
+    private static final int ROUTE = 0xFFFFB347;
+    private static final int ROUTE_CASE = 0x99101820;
     private static final int MAP_BACK = 0xFF0B1620;
 
-    /** Which station row the pointer picked, or -1. */
-    private int picked = -1;
+    /**
+     * The chrome is translucent, because it sits on the picture rather than beside it.
+     *
+     * <p>A button with an opaque face would read as a hole punched in the map. At four-fifths alpha
+     * the face is dark enough to separate the glyph from the track underneath and light enough that
+     * the track still shows through, which is what a map overlay looks like.
+     */
+    private static final int CHROME = 0xC8101C26;
+    private static final int CHROME_HOVER = 0xE61E3040;
+    private static final int SHADE_DARK = 0xD80A141C;
+    private static final int SHADE_CLEAR = 0x000A141C;
+
+    /**
+     * Bands along the top and bottom, in pixels: the height the shading covers, and the text sits in.
+     *
+     * <p>Four rows at the foot now: where the train is, what the plan is, what is picked, and what
+     * the automatic side is doing. The last of them is the one a dispatcher reads while a run is in
+     * progress, so it gets its own line rather than being crammed beside the scale.
+     */
+    private static final int TOP_BAR = 22;
+    private static final int BOTTOM_BAR = 50;
+    private static final int SHADE_TOP = 36;
+    private static final int SHADE_BOTTOM = 58;
+
+    private static final int BTN = 16;
+    private static final int BTN_STEP = 21;
+    private static final int MARGIN = 8;
+
+    /** Row height in the station list. */
+    private static final int LIST_STEP = 11;
+
+    private static final int ICON_LEAD = 0;    private static final int ICON_LIST = 1;
+    private static final int ICON_ROUTE = 2;
+    private static final int ICON_DRIVE = 3;
+    private static final int ICON_IN = 4;
+    private static final int ICON_OUT = 5;
+    private static final int ICON_FIT = 6;
+    private static final int ICON_GLASS = 7;
+
+    private static final String[] ICON_KEYS = {
+            "create_railway_engineering.atc.window.lead",
+            "create_railway_engineering.atc.window.list",
+            "create_railway_engineering.atc.window.route",
+            "create_railway_engineering.atc.window.auto",
+            "create_railway_engineering.atc.window.zoom.in",
+            "create_railway_engineering.atc.window.zoom.out",
+            "create_railway_engineering.atc.window.recentre",
+            "create_railway_engineering.atc.window.glass"};
+
+    /**
+     * The pass times the glass panel cycles through, in milliseconds; 0 holds the text still.
+     *
+     * <p>Steps rather than a typed number: this is a value a player tunes by looking at a screen two
+     * units tall, and four named steps are quicker to walk through than a field that has to be read
+     * while the text runs away.
+     */
+    private static final int[] SCROLL_STEPS = {0, 30000, 14000, 8000, 4000};
+
+    /** The colours the panel offers, in the order they are painted. */
+    private static final int[] GLASS_COLORS = {
+            0xFF9FD4E8, 0xFFFFD24A, 0xFFE8EFF7, 0xFFFF7A5C, 0xFF6FA8FF};
+
+    /** The glass settings panel: its size, and how tall one row of it is. */
+    private static final int GLASS_W = 232;
+    private static final int GLASS_H = 116;
+    private static final int GLASS_ROW = 18;
+    private static final int SWATCH = 14;
+
+    /** The controller's modes, in ordinal order: the data slot carries the index. */
+    private static final AutoPilot.Mode[] AUTO_MODES = AutoPilot.Mode.values();
+
+    /**
+     * Zoom range, in multiples of "the short side shows the whole captured radius".
+     *
+     * <p><b>The lower end is set by the picture, and the picture now follows the window.</b> It used
+     * to stop at 1.0 because the bytes stopped there: zooming out past the whole picture framed an
+     * empty ring around a full disc, which reads as a broken map rather than as a wider view. The
+     * window now asks the server for a picture as wide as it can show, so the floor is a genuine
+     * limit - a thousand-block reach is the widest picture the format carries, and half a zoom step
+     * inside that is where the frame stops being worth cutting. The upper end is a few pixels per
+     * block, which is as close as a byte-quantised picture is worth looking at.
+     */
+    private static final float ZOOM_MIN = 0.5f;
+    private static final float ZOOM_MAX = 6.0f;
+
+    /**
+     * How much wider than the window's diagonal the picture is cut.
+     *
+     * <p>Spare picture behind the frame is what makes a track that continues look like a track that
+     * continues, rather than one that ends at the edge of the glass.
+     */
+    private static final double RADIUS_MARGIN = 1.15;
+
+    /**
+     * The zoom the window opens at: tighter than the whole picture, so the next minute of track is
+     * readable rather than the whole radius being legible at once.
+     */
+    private static final float ZOOM_START = 1.6f;
+
+    /** How far a press may travel before it is a drag rather than a click, in pixels. */
+    private static final double DRAG_SLOP = 3.0;
+
+    /** Pixels per block at 1.0; zoom multiplies it. */
+    private float zoom = ZOOM_START;
+
+    /** The reach last asked of the server, so a zoom step does not repeat a request it already made. */
+    private int requestedRadius = -1;
+
+    /** The camera's centre, in world blocks. Only read while {@link #follow} is off. */
+    private double camX;
+    private double camZ;
+
+    /** Whether the camera is pinned to the train, which is the state the window opens in. */
+    private boolean follow = true;
+
+    /** Set once the camera has been placed, so a resize does not throw away where the reader was. */
+    private boolean placed;
+
+    private boolean dragging;
+    private boolean dragMoved;
+    private double dragStartX;
+    private double dragStartY;
+    private double dragCamX;
+    private double dragCamZ;
+
+    /** Whether the station list is laid over the picture. */
+    private boolean listOpen;
+
+    /**
+     * The station the reader last selected, by name.
+     *
+     * <p>By name rather than by row number: the list is rebuilt whenever the picture is re-cut or the
+     * train moves, and an index into it points at whatever slide of the network now holds that place.
+     * A name is the one thing that does not move when the list underneath it does.
+     */
+    private String pickedName = "";
+
+    /** The plan whose extent the camera was last fitted to; compared by identity. */
+    private TrackRoute shownRoute = TrackRoute.NONE;
+
+    /**
+     * The train's name as the title row shows it, and the field that edits it.
+     *
+     * <p>Kept here rather than read back from the menu: the menu's copy is the value the window
+     * opened with, and a rename has to show up immediately rather than at the next open. What the
+     * server stored is the same string - the panel applies the same rule the server does - so the
+     * two agree unless the write was refused, and a refusal is announced in chat.
+     */
+    private String trainShown = "";
+    private EditBox trainField;
+    private boolean editingTrain;
+
+    /** The glass panel: open or not, its field, and the two settings the field does not carry. */
+    private boolean glassOpen;
+    private EditBox glassField;
+    private int glassScroll;
+    private int glassColor;
 
     public AtcScreen(AtcMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
+        // Placeholders until init(), which is where the display size is known: the screen is not
+        // sized yet while a screen is being constructed.
         this.imageWidth = AtcMenu.WIDTH;
         this.imageHeight = AtcMenu.HEIGHT;
     }
 
+    /**
+     * The window is the display.
+     *
+     * <p>Written before {@code super.init()} because that is what centres the window from these two
+     * fields, and a window exactly as large as the screen is centred at the origin - so every
+     * coordinate in this class is a screen coordinate and no offset has to be added to the mouse.
+     */
     @Override
-    protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
-        int x0 = leftPos;
-        int y0 = topPos;
-        graphics.fill(x0 - 1, y0 - 1, x0 + imageWidth + 1, y0 + imageHeight + 1, OUTLINE);
-        graphics.fill(x0, y0, x0 + imageWidth, y0 + imageHeight, FACE);
-        graphics.fill(x0, y0, x0 + imageWidth, y0 + 22, FACE_LIGHT);
-        graphics.fill(x0, y0 + 22, x0 + imageWidth, y0 + 23, EDGE);
+    protected void init() {
+        imageWidth = this.width;
+        imageHeight = this.height;
+        super.init();
+        if (!placed) {
+            camX = menu.trainX();
+            camZ = menu.trainZ();
+            placed = true;
+        }
 
-        // The picture's own frame, sunk into the panel.
-        graphics.fill(ax(AtcMenu.MAP_X) - 1, ay(AtcMenu.MAP_Y) - 1,
-                ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE + 1,
-                ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE + 1, EDGE);
-        graphics.fill(ax(AtcMenu.MAP_X), ay(AtcMenu.MAP_Y),
-                ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE,
-                ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE, MAP_BACK);
-        grid(graphics);
-        track(graphics);
-        stations(graphics);
-        train(graphics);
+        trainShown = menu.trainName();
+        trainField = new EditBox(font, MARGIN, 11, 200, 12, Component.empty());
+        trainField.setMaxLength(48);
+        trainField.setValue(trainShown);
+        trainField.setVisible(false);
+        addRenderableWidget(trainField);
 
-        graphics.fill(ax(AtcMenu.MAP_X), ay(AtcMenu.FOOT_Y) - 6,
-                ax(AtcMenu.WIDTH - AtcMenu.MAP_X), ay(AtcMenu.FOOT_Y) - 5, EDGE);
+        glassScroll = menu.screenScroll();
+        glassColor = menu.screenColor();
+        glassField = new EditBox(font, MARGIN + 44, 0, GLASS_W - 52, 12, Component.empty());
+        glassField.setMaxLength(120);
+        glassField.setValue(menu.screenText());
+        glassField.setVisible(false);
+        addRenderableWidget(glassField);
+        // Ask for a picture as wide as this window can show, before the first frame is drawn. A
+        // window that opened on the unit's default reach showed the railway ending a third of the
+        // way across until the reader touched the zoom.
+        syncRadius();
     }
 
-    /** One faint line every 32 blocks, so the scale is readable without a ruler. */
-    private void grid(GuiGraphics graphics) {
-        for (int blocks = -96; blocks <= 96; blocks += 32) {
-            int x = Math.round(px(blocks));
-            int y = Math.round(py(blocks));
-            if (x > ax(AtcMenu.MAP_X) && x < ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE) {
-                graphics.fill(x, ay(AtcMenu.MAP_Y), x + 1,
-                        ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE, GRID);
+    /**
+     * A flat ground rather than the world behind a blur.
+     *
+     * <p>The picture covers the display, so a blurred backdrop would be computed every frame and then
+     * painted over. It would also flash at the edges while the window is being resized.
+     */
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.fill(0, 0, this.width, this.height, MAP_BACK);
+        // <b>The picture hangs off this method, not off render().</b> In 1.21 the container screen
+        // draws its background by calling renderBackground, and renderBackground is what calls
+        // renderBg - after renderTransparentBackground, which is the blur. Overriding
+        // renderBackground to fill the screen and returning therefore removed the only call site of
+        // renderBg: the window opened on a flat field with the chrome around it and nothing in the
+        // middle, and no amount of asking the server for a fresh picture could change that. Calling
+        // it here directly keeps the intent - one flat colour instead of a blur nobody would see -
+        // and puts the railway back on the display.
+        renderBg(graphics, partialTick, mouseX, mouseY);
+        // The bands go on here, not in render(): render() runs the widget pass first and this used
+        // to be painted over it, which dimmed the name field as it was being typed into. Behind the
+        // widgets and over the map is the only order that is right for both.
+        shade(graphics);
+    }
+
+    @Override
+    protected void renderBg(GuiGraphics graphics, float partialTick, int mouseX, int mouseY) {
+        followCamera();
+
+        // A new plan is a new question: "where does this go". Fitting the camera to it answers that
+        // before the reader has touched anything, and it is what every map does after a search.
+        if (menu.route() != shownRoute) {
+            boolean had = !shownRoute.empty();
+            shownRoute = menu.route();
+            if (!shownRoute.empty()) {
+                fitRoute();
+            } else if (had) {
+                // The route that justified zooming out is gone; the picture is all there is again,
+                // and at the zoom it was framed at there would be nothing but an empty ring around a
+                // small disc of railway.
+                zoom = Math.max(ZOOM_MIN, zoom);
             }
-            if (y > ay(AtcMenu.MAP_Y) && y < ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE) {
-                graphics.fill(ax(AtcMenu.MAP_X), y,
-                        ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE, y + 1, GRID);
+        }
+
+        grid(graphics);
+        track(graphics);
+        route(graphics);
+        stations(graphics);
+        train(graphics);
+    }
+
+    /** Pin the camera to the train, or hold it still where the reader dragged it. */
+    private void followCamera() {
+        if (follow) {
+            camX = menu.trainX();
+            camZ = menu.trainZ();
+            return;
+        }
+        // A new picture comes from a new origin, and the picture's coverage moves with it: a camera
+        // left outside the railway that is now captured would stare at an empty display.
+        clampCamera();
+    }
+
+    /**
+     * Keep the camera inside the captured picture, so panning always lands on railway.
+     *
+     * <p>Measured from the picture's origin, not from the train: the origin is what the bytes cover.
+     * The radius is the rim rather than the centre, so the far edge of the picture can be reached -
+     * a map that refuses to show its own boundary is a map with a lie in it. The frame is no longer
+     * square, so what has to stay inside the disc is its <i>diagonal</i>: at the corner the picture
+     * still has to be full, otherwise panning into a corner shows three empty quadrants.
+     */
+    private void clampCamera() {
+        double dx = camX - menu.originX();
+        double dz = camZ - menu.originZ();
+        double reachX = imageWidth / 2.0 / pxPerBlock();
+        double reachZ = imageHeight / 2.0 / pxPerBlock();
+        double limit = Math.max(0.0, RouteMap.RADIUS * 0.95 - Math.hypot(reachX, reachZ));
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        if (distance <= limit) {
+            return;
+        }
+        // A planned route can leave the captured picture - a station fifty blocks away is the whole
+        // point of planning - so while one exists the camera may also roam the route's own extent.
+        // The picture is missing out there and the route is not: the line is the answer, the track
+        // under it is detail.
+        TrackRoute plan = menu.route();
+        if (plan != null && !plan.empty()) {
+            double minX = plan.minX() - reachX;
+            double maxX = plan.maxX() + reachX;
+            double minZ = plan.minZ() - reachZ;
+            double maxZ = plan.maxZ() + reachZ;
+            if (camX >= minX && camX <= maxX && camZ >= minZ && camZ <= maxZ) {
+                return;
+            }
+            camX = Math.max(minX, Math.min(maxX, camX));
+            camZ = Math.max(minZ, Math.min(maxZ, camZ));
+            return;
+        }
+        if (distance > 1.0E-4) {
+            camX = menu.originX() + dx / distance * limit;
+            camZ = menu.originZ() + dz / distance * limit;
+        }
+    }
+
+    /**
+     * Frame the whole route, the way a map frames a search result.
+     *
+     * <p>The camera comes off the train, because a route that is not the train's own neighbourhood is
+     * not something a following camera can show. The zoom is what fits the route's box with a margin,
+     * and the floor is the whole picture - unless there is a route, in which case the floor has to
+     * drop below it, since a route longer than the captured radius cannot otherwise be framed at all.
+     */
+    private void fitRoute() {
+        TrackRoute plan = menu.route();
+        if (plan == null || plan.empty()) {
+            return;
+        }
+        double base = (double) Math.min(imageWidth, imageHeight) / (2.0 * RouteMap.RADIUS);
+        double pad = 56.0;
+        double spanX = Math.max(16.0, plan.maxX() - plan.minX());
+        double spanZ = Math.max(16.0, plan.maxZ() - plan.minZ());
+        double fitX = (imageWidth - 2 * pad) / spanX;
+        double fitZ = (imageHeight - 2 * pad - TOP_BAR - BOTTOM_BAR) / spanZ;
+        float target = (float) (Math.min(fitX, fitZ) / base);
+        zoom = Math.max(zoomMin(), Math.min(ZOOM_MAX, target));
+        camX = (plan.minX() + plan.maxX()) / 2.0;
+        camZ = (plan.minZ() + plan.maxZ()) / 2.0;
+        follow = false;
+        clampCamera();
+        syncRadius();
+    }
+
+    /** The narrowest zoom allowed: the whole picture, or less when a route has to be framed. */
+    /**
+     * How far out the reader may zoom.
+     *
+     * <p><b>One, and no further.</b> The bytes only cover the radius they were cut from; zooming out
+     * past the whole picture frames an empty ring around a full disc, which reads as a broken map
+     * rather than as a wider view. A plan that runs past the edge of the disc therefore cannot be
+     * framed edge to edge - the honest answer is to show as much of it as the picture holds, which is
+     * what clamping to one does.
+     *
+     * <p>There used to be a second, smaller floor for the case "a plan is loaded": it framed the
+     * whole plan by zooming out to a twelfth, which at the old radius meant a picture covering a
+     * fraction of what was on screen. That was the visible half of the "track stops in the middle of
+     * the window" complaint; the other half was the segment budget, and both are gone.
+     */
+    private float zoomMin() {
+        return ZOOM_MIN;
+    }
+
+    /**
+     * A line every 32 blocks, doubling to 64 when zoomed out far enough that 32 would be noise.
+     *
+     * <p>Drawn at world multiples rather than at offsets from the origin: the lines are what the
+     * reader measures distance against, so they must stay put on the ground while the picture and
+     * the camera both move.
+     */
+    private void grid(GuiGraphics graphics) {
+        double scale = pxPerBlock();
+        int step = 32 * scale >= 8.0 ? 32 : 64;
+        double halfX = imageWidth / 2.0 / scale;
+        double halfZ = imageHeight / 2.0 / scale;
+
+        long firstX = (long) Math.floor((camX - halfX) / step) * step;
+        for (long world = firstX; world <= camX + halfX; world += step) {
+            int x = Math.round(pxWorld(world));
+            if (x > 0 && x < imageWidth) {
+                graphics.fill(x, 0, x + 1, imageHeight, world == 0 ? GRID_STRONG : GRID);
+            }
+        }
+        long firstZ = (long) Math.floor((camZ - halfZ) / step) * step;
+        for (long world = firstZ; world <= camZ + halfZ; world += step) {
+            int y = Math.round(pyWorld(world));
+            if (y > 0 && y < imageHeight) {
+                graphics.fill(0, y, imageWidth, y + 1, world == 0 ? GRID_STRONG : GRID);
             }
         }
     }
@@ -101,6 +477,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * <p>Batched into the GUI's own render type rather than drawn with a fill per pixel: a picture
      * of a hundred and sixty segments redrawn twenty times a second is thousands of vertices either
      * way, and this way it is one pass instead of one draw call per square.
+     *
+     * <p>No scissor. The picture is the display, so a line that runs past an edge is off the screen
+     * by definition; the buttons are drawn afterwards and carry their own face.
      */
     private void track(GuiGraphics graphics) {
         byte[] picture = menu.map();
@@ -110,28 +489,91 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
         Matrix4f matrix = graphics.pose().last().pose();
         VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        float half = Math.max(0.5f, zoom * 0.75f);
+        // The train's own line is the question this screen exists to answer, so it is drawn bright
+        // and the rest of the yard dim: a station's four roads at one weight read as a hatch.
+        float trainX = menu.trainX() - menu.originX();
+        float trainZ = menu.trainZ() - menu.originZ();
         for (int i = 0; i < count; i++) {
-            float[] seg = RouteMap.segment(picture, 1 + i * 4);
-            float x0 = px(seg[0]);
-            float y0 = py(seg[1]);
-            float x1 = px(seg[2]);
-            float y1 = py(seg[3]);
-            strip(vertices, matrix, x0, y0, x1, y1, TRACK);
+            float[] seg = RouteMap.segment(picture, i);
+            boolean own = near(seg[0] - trainX, seg[1] - trainZ, seg[2] - trainX, seg[3] - trainZ);
+            strip(vertices, matrix, pxData(seg[0]), pyData(seg[1]), pxData(seg[2]), pyData(seg[3]),
+                    own ? TRACK_OWN : TRACK, own ? half * 1.7f : half);
         }
         graphics.flush();
     }
 
-    /** A one-pixel wide quad between two points, already in screen pixels. */
+    /** How near the train, in blocks, a piece must pass to count as the line it stands on. */
+    private static final float OWN_REACH = 2.5f;
+
+    /**
+     * The planned route: a dark casing, then the line itself, then a ring on each stop.
+     *
+     * <p><b>Amber on a blue map.</b> The track is slate and the reader's own line is pale cyan, so a
+     * route has to be neither of those to be read at a glance; amber is the one colour on this panel
+     * that is not already a meaning. The casing underneath is what keeps it legible where it runs
+     * along a bright line - a route that merges into the track it follows would be a route the reader
+     * cannot see the point of.
+     *
+     * <p><b>The stops are hollow.</b> A filled square would be indistinguishable from the map's own
+     * station marks; a ring says "the route calls here", which is a different fact from "there is a
+     * station here".
+     */
+    private void route(GuiGraphics graphics) {
+        TrackRoute plan = menu.route();
+        if (plan == null || plan.empty()) {
+            return;
+        }
+        List<TrackRoute.Point> line = plan.line();
+        Matrix4f matrix = graphics.pose().last().pose();
+        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        float core = Math.max(1.1f, 1.0f * zoom);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i + 1 < line.size(); i++) {
+                TrackRoute.Point from = line.get(i);
+                TrackRoute.Point to = line.get(i + 1);
+                strip(vertices, matrix, pxWorld(from.x()), pyWorld(from.z()),
+                        pxWorld(to.x()), pyWorld(to.z()),
+                        pass == 0 ? ROUTE_CASE : ROUTE, pass == 0 ? core * 2.6f : core);
+            }
+        }
+        graphics.flush();
+
+        int radius = Math.max(3, Math.round(3f * zoom));
+        for (TrackRoute.Stop stop : plan.stops()) {
+            int x = Math.round(pxWorld(stop.x()));
+            int y = Math.round(pyWorld(stop.z()));
+            if (x < -radius || x > imageWidth + radius || y < -radius || y > imageHeight + radius) {
+                continue;
+            }
+            graphics.fill(x - radius, y - radius, x + radius, y + radius, ROUTE);
+            graphics.fill(x - radius + 1, y - radius + 1, x + radius - 1, y + radius - 1,
+                    MAP_BACK);
+        }
+    }
+
+    private static boolean near(float ax, float az, float bx, float bz) {
+        float dx = bx - ax;
+        float dz = bz - az;
+        float length2 = dx * dx + dz * dz;
+        float t = length2 < 1e-6f ? 0f : -(ax * dx + az * dz) / length2;
+        t = Math.max(0f, Math.min(1f, t));
+        float px = ax + dx * t;
+        float pz = az + dz * t;
+        return px * px + pz * pz <= OWN_REACH * OWN_REACH;
+    }
+
+    /** A quad of the given half-width between two points, already in screen pixels. */
     private static void strip(VertexConsumer vertices, Matrix4f matrix, float x0, float y0,
-                              float x1, float y1, int argb) {
+                              float x1, float y1, int argb, float half) {
         float dx = x1 - x0;
         float dy = y1 - y0;
         float length = (float) Math.sqrt(dx * dx + dy * dy);
         if (length < 0.01f) {
             return;
         }
-        float nx = -dy / length * 0.5f;
-        float ny = dx / length * 0.5f;
+        float nx = -dy / length * half;
+        float ny = dx / length * half;
         int r = argb >> 16 & 0xFF;
         int g = argb >> 8 & 0xFF;
         int b = argb & 0xFF;
@@ -142,52 +584,350 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         vertices.addVertex(matrix, x0 - nx, y0 - ny, 0).setColor(r, g, b, a);
     }
 
-    /** Station markers: a small square, filled for this mod's stops and hollow for Create's. */
+    /** Station markers: a filled square for this mod's stops, hollow for Create's own. */
     private void stations(GuiGraphics graphics) {
         List<RouteMap.Station> list = menu.stations();
+        int half = Math.max(2, Math.round(2f * zoom));
         for (int i = 0; i < list.size(); i++) {
             RouteMap.Station station = list.get(i);
-            int x = Math.round(px(station.dx()));
-            int y = Math.round(py(station.dz()));
+            int x = Math.round(pxData(station.dx()));
+            int y = Math.round(pyData(station.dz()));
+            if (x < -half || x > imageWidth + half || y < -half || y > imageHeight + half) {
+                continue;
+            }
             int colour = station.own() ? STATION_OWN : STATION;
-            if (i == picked) {
-                graphics.fill(x - 4, y - 4, x + 4, y + 4, 0x44000000 | (colour & 0xFFFFFF));
-                graphics.fill(x - 3, y - 3, x + 3, y + 3, colour);
+            boolean selected = station.name().equals(pickedName);
+            if (selected) {
+                int halo = half + 3;
+                graphics.fill(x - halo, y - halo, x + halo, y + halo, colour & 0x44FFFFFF);
+                graphics.fill(x - half, y - half, x + half, y + half, colour);
             } else if (station.own()) {
-                graphics.fill(x - 2, y - 2, x + 2, y + 2, colour);
+                graphics.fill(x - half, y - half, x + half, y + half, colour);
             } else {
-                graphics.fill(x - 2, y - 2, x + 2, y + 2, colour);
-                graphics.fill(x - 1, y - 1, x + 1, y + 1, MAP_BACK);
+                graphics.fill(x - half, y - half, x + half, y + half, colour);
+                graphics.fill(x - half + 1, y - half + 1, x + half - 1, y + half - 1, MAP_BACK);
             }
         }
     }
 
-    /** The train: a cross, because a square at this scale is where the lines already are. */
+    /**
+     * The train: the stretch of line it stands on, then an arrow along its direction of travel.
+     *
+     * <p><b>Footprint before marker.</b> A train on a dispatcher's map is not a point - it is however
+     * much of the line it occupies, and a reader deciding whether two trains will meet needs that
+     * length rather than a dot. Each car is a rigid body, so each is drawn as the band between its two
+     * outer bogeys, and the run of bands is the rake exactly as it stands on the rails.
+     *
+     * <p><b>An arrow, not a cross.</b> A cross says where the engine is; it says nothing about where
+     * it is going, which is the next question anybody asks. The arrow points along the measured
+     * direction of travel and is drawn over a slightly larger dark copy so it stays legible where it
+     * crosses a bright line.
+     */
     private void train(GuiGraphics graphics) {
-        int x = Math.round(px(menu.trainX() - menu.originX()));
-        int y = Math.round(py(menu.trainZ() - menu.originZ()));
-        int inside = ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE;
-        int bottom = ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE;
-        if (x < ax(AtcMenu.MAP_X) - 3 || x > inside + 3 || y < ay(AtcMenu.MAP_Y) - 3
-                || y > bottom + 3) {
+        cars(graphics);
+        arrow(graphics);
+    }
+
+    /** One translucent band per car, in the consist's own offsets from the train's centre. */
+    private void cars(GuiGraphics graphics) {
+        List<RouteMap.Car> list = menu.cars();
+        if (list.isEmpty()) {
             return;
         }
-        graphics.fill(x - 4, y, x + 5, y + 1, TRAIN);
-        graphics.fill(x, y - 4, x + 1, y + 5, TRAIN);
+        Matrix4f matrix = graphics.pose().last().pose();
+        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        float half = Math.max(1.6f, 2.1f * zoom);
+        float centreX = menu.trainX();
+        float centreZ = menu.trainZ();
+        for (RouteMap.Car car : list) {
+            strip(vertices, matrix,
+                    pxWorld(centreX + car.dx0()), pyWorld(centreZ + car.dz0()),
+                    pxWorld(centreX + car.dx1()), pyWorld(centreZ + car.dz1()),
+                    OCCUPIED, half);
+        }
+        graphics.flush();
+    }
+
+    private void arrow(GuiGraphics graphics) {
+        float x = pxWorld(menu.trainX());
+        float y = pyWorld(menu.trainZ());
+        float hx = menu.headingX();
+        float hz = menu.headingZ();
+        float length = (float) Math.sqrt(hx * hx + hz * hz);
+        if (length < 0.3f) {
+            // No direction yet: a train that has never moved, and the world has nothing to say about
+            // which end is the front. A cross is the honest mark for "here, facing unknown".
+            int arm = Math.max(4, Math.round(4f * zoom));
+            graphics.fill(Math.round(x) - arm, Math.round(y), Math.round(x) + arm + 1,
+                    Math.round(y) + 1, TRAIN);
+            graphics.fill(Math.round(x), Math.round(y) - arm, Math.round(x) + 1,
+                    Math.round(y) + arm + 1, TRAIN);
+            return;
+        }
+        hx /= length;
+        hz /= length;
+        // Sized so it stays a readable arrow when the window is zoomed right out. The old floor was
+        // six pixels, which at four hundred blocks across is smaller than the white car band it sits
+        // on, so the direction was there and invisible - the complaint was not that it pointed the
+        // wrong way but that there was nothing to see.
+        float size = Math.max(10f, 7f * zoom);
+        // Screen axes are already east-right and south-down, so the heading vector is used as it is.
+        float tipX = x + hx * size * 1.35f;
+        float tipY = y + hz * size * 1.35f;
+        float backX = x - hx * size * 0.85f;
+        float backY = y - hz * size * 0.85f;
+        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f matrix = graphics.pose().last().pose();
+        // A dark copy underneath, a third larger, so the red arrow survives crossing a bright
+        // track, a station marker or its own white footprint band.
+        tri(vertices, matrix, x, y, tipX, tipY, backX, backY, hx, hz, size * 1.55f, 0xFF07121B);
+        tri(vertices, matrix, x, y, tipX, tipY, backX, backY, hx, hz, size, TRAIN);
+        graphics.flush();
+    }
+
+    /** A triangle whose base is a perpendicular of the given half-width across {@code (hx, hz)}. */
+    private static void tri(VertexConsumer vertices, Matrix4f matrix, float x, float y,
+                            float tipX, float tipY, float backX, float backY,
+                            float hx, float hz, float half, int argb) {
+        int r = argb >> 16 & 0xFF;
+        int g = argb >> 8 & 0xFF;
+        int b = argb & 0xFF;
+        int a = argb >>> 24;
+        vertices.addVertex(matrix, tipX, tipY, 0).setColor(r, g, b, a);
+        vertices.addVertex(matrix, backX - hz * half, backY + hx * half, 0).setColor(r, g, b, a);
+        vertices.addVertex(matrix, backX + hz * half, backY - hx * half, 0).setColor(r, g, b, a);
+        vertices.addVertex(matrix, backX + hz * half, backY - hx * half, 0).setColor(r, g, b, a);
+    }
+
+    /**
+     * The glass panel: what the machine's screen says, how fast it moves, and in what colour.
+     *
+     * <p><b>Why this is here rather than at the console.</b> The glass is part of the automatic unit
+     * - it is the unit's own name strip that shows there by default - so the settings for it belong
+     * on the unit's window. A dispatcher changing a train's display should not have to walk to the
+     * far end of the locomotive to find the desk that happens to own the field.
+     *
+     * <p>Laid over the picture at the lower left rather than in a separate window: the point of a
+     * full-screen map is that the map continues behind everything, and a modal would hide the
+     * railway while the colour was being chosen.
+     */
+    private void glassPanel(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        if (!glassOpen) {
+            return;
+        }
+        int x = MARGIN;
+        int y = imageHeight - BOTTOM_BAR - GLASS_H - 8;
+        graphics.fill(x - 1, y - 1, x + GLASS_W + 1, y + GLASS_H + 1, OUTLINE);
+        graphics.fill(x, y, x + GLASS_W, y + GLASS_H, FACE);
+        graphics.fill(x, y, x + GLASS_W, y + 18, FACE_LIGHT);
+        graphics.fill(x, y + 18, x + GLASS_W, y + 19, EDGE);
+
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.title"), x + 8, y + 5, TEXT, false);
+
+        // Row: what it says. The field is a widget and draws itself over this strip, so only the
+        // label and the floor of the row are painted here.
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.text"), x + 8, y + 23, QUIET, false);
+
+        // Row: how fast it moves. One control that walks the four steps plus "hold still", which is
+        // fewer things to explain than a slider and cannot land between two speeds.
+        int row = y + 41;
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.scroll"), x + 8, row + 2, QUIET, false);
+        int stepX = x + 44;
+        int stepW = 84;
+        boolean stepHover = over(mouseX, mouseY, stepX, row, stepW, 13);
+        graphics.fill(stepX, row, stepX + stepW, row + 13, stepHover ? FACE_LIGHT : FACE_DEEP);
+        graphics.fill(stepX, row, stepX + stepW, row + 1, stepHover ? ACCENT : EDGE);
+        String speed = glassScroll <= 0
+                ? Component.translatable("create_railway_engineering.atc.window.glass.hold")
+                        .getString()
+                : Component.translatable("create_railway_engineering.atc.window.glass.seconds",
+                        glassScroll / 1000).getString();
+        graphics.drawString(font, speed, stepX + 6, row + 3, stepHover ? TEXT : QUIET, false);
+
+        // Row: what colour. Five swatches, the chosen one ringed - a colour picker with eight
+        // million options is a worse control here than five that can be told apart at this size.
+        int colourRow = y + 59;
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.colour"), x + 8, colourRow + 2,
+                QUIET, false);
+        for (int i = 0; i < GLASS_COLORS.length; i++) {
+            int sx = x + 44 + i * (SWATCH + 4);
+            graphics.fill(sx, colourRow, sx + SWATCH, colourRow + SWATCH, GLASS_COLORS[i]);
+            boolean chosen = (glassColor | 0xFF000000) == (GLASS_COLORS[i] | 0xFF000000);
+            boolean hover = over(mouseX, mouseY, sx, colourRow, SWATCH, SWATCH);
+            if (chosen || hover) {
+                int ring = chosen ? ACCENT : EDGE;
+                graphics.fill(sx - 1, colourRow - 1, sx + SWATCH + 1, colourRow, ring);
+                graphics.fill(sx - 1, colourRow + SWATCH, sx + SWATCH + 1, colourRow + SWATCH + 1, ring);
+                graphics.fill(sx - 1, colourRow, sx, colourRow + SWATCH, ring);
+                graphics.fill(sx + SWATCH, colourRow, sx + SWATCH + 1, colourRow + SWATCH, ring);
+            }
+        }
+
+        // The note, and the button that sends it.
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.default"), x + 8, y + 82, 0xFF647A8C,
+                false);
+        int applyX = x + GLASS_W - 8 - 56;
+        int applyY = y + GLASS_H - 8 - 15;
+        boolean applyHover = over(mouseX, mouseY, applyX, applyY, 56, 15);
+        graphics.fill(applyX, applyY, applyX + 56, applyY + 15,
+                applyHover ? FACE_LIGHT : FACE_DEEP);
+        graphics.fill(applyX, applyY, applyX + 56, applyY + 1, applyHover ? ACCENT : EDGE);
+        String apply = Component.translatable(
+                "create_railway_engineering.atc.window.glass.apply").getString();
+        graphics.drawString(font, apply, applyX + (56 - font.width(apply)) / 2, applyY + 4,
+                applyHover ? TEXT : QUIET, false);
+
+        // The field again, after the panel's own fill: the widget pass ran before this panel was
+        // painted, so without this the box would be underneath it.
+        if (glassField.visible) {
+            glassField.render(graphics, mouseX, mouseY, partialTick);
+        }
+    }
+
+    private static boolean over(double mouseX, double mouseY, int x, int y, int w, int h) {
+        return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+    }
+
+    private void openGlass() {
+        glassOpen = true;
+        int y = imageHeight - BOTTOM_BAR - GLASS_H - 8;
+        glassField.setX(MARGIN + 44);
+        glassField.setY(y + 23);
+        glassField.setVisible(true);
+        setFocused(glassField);
+        glassField.setFocused(true);
+    }
+
+    private void closeGlass() {
+        glassOpen = false;
+        glassField.setVisible(false);
+        glassField.setFocused(false);
+        setFocused(null);
+    }
+
+    private void applyGlass() {
+        AtcScreenPayload.sendToServer(menu.pos(), glassField.getValue(), glassScroll, glassColor);
+        closeGlass();
+    }
+
+    /** A press inside the glass panel: returns whether it was one. */
+    private boolean glassClick(double mouseX, double mouseY) {
+        if (!glassOpen) {
+            return false;
+        }
+        int x = MARGIN;
+        int y = imageHeight - BOTTOM_BAR - GLASS_H - 8;
+        if (!over(mouseX, mouseY, x, y, GLASS_W, GLASS_H)) {
+            // A press on the picture closes the panel rather than panning: a panel that cannot be
+            // dismissed by clicking away is a panel a reader has to hunt for the way out of.
+            closeGlass();
+            return true;
+        }
+        int stepX = x + 44;
+        if (over(mouseX, mouseY, stepX, y + 41, 84, 13)) {
+            glassScroll = nextScroll(glassScroll);
+            return true;
+        }
+        int colourRow = y + 59;
+        for (int i = 0; i < GLASS_COLORS.length; i++) {
+            int sx = x + 44 + i * (SWATCH + 4);
+            if (over(mouseX, mouseY, sx, colourRow, SWATCH, SWATCH)) {
+                glassColor = GLASS_COLORS[i];
+                return true;
+            }
+        }
+        int applyX = x + GLASS_W - 8 - 56;
+        int applyY = y + GLASS_H - 8 - 15;
+        if (over(mouseX, mouseY, applyX, applyY, 56, 15)) {
+            applyGlass();
+            return true;
+        }
+        return true;
+    }
+
+    private static int nextScroll(int current) {
+        for (int i = 0; i < SCROLL_STEPS.length; i++) {
+            if (SCROLL_STEPS[i] == current) {
+                return SCROLL_STEPS[(i + 1) % SCROLL_STEPS.length];
+            }
+        }
+        return SCROLL_STEPS[2];
+    }
+
+    /**
+     * Darken the top and bottom bands so the readouts stay legible over the track.
+     *
+     * <p>Shading rather than a solid bar: the point of a full-screen map is that the map continues
+     * behind everything, and a gradient says "this is an overlay" where a bar would say "this is a
+     * panel edge".
+     */
+    private void shade(GuiGraphics graphics) {
+        graphics.fillGradient(0, 0, imageWidth, SHADE_TOP, SHADE_DARK, SHADE_CLEAR);
+        graphics.fillGradient(0, imageHeight - SHADE_BOTTOM, imageWidth, imageHeight, SHADE_CLEAR,
+                SHADE_DARK);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
+        // The bands were painted here until the name field arrived: super.render runs the widgets,
+        // and a gradient over the top of a text box being typed into is a text box the player cannot
+        // see. They now go on in renderBackground, which runs first.
+        compass(graphics);
         title(graphics);
-        heading(graphics);
-        list(graphics, mouseX, mouseY);
-        foot(graphics);
+        buttons(graphics, mouseX, mouseY);
+        foot(graphics, mouseX, mouseY);
+        if (listOpen) {
+            list(graphics, mouseX, mouseY);
+        }
+        tooltip(graphics, mouseX, mouseY);
+        // Last, and over everything: a panel that the map can draw across is a panel that cannot be
+        // read. It also has to be able to close on a press anywhere else, which the click order
+        // above gives it.
+        glassPanel(graphics, mouseX, mouseY, partialTick);
+    }
+
+    /**
+     * Keys, while either field has the keyboard.
+     *
+     * <p>The fields are the only two things in this window a player types into, and both commit on
+     * Enter and give up on Escape. Escape must not reach the screen's own handler while a field is
+     * open: closing the whole window because a player changed their mind about a train name is a
+     * gesture that loses a route.
+     */
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (editingTrain) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                commitTrain();
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                closeTrainField();
+                return true;
+            }
+        }
+        if (glassOpen) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                applyGlass();
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                closeGlass();
+                return true;
+            }
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private void title(GuiGraphics graphics) {
         graphics.drawString(font, Component.translatable(
-                "create_railway_engineering.atc.window.title"), ax(8), ay(6), TEXT, false);
+                "create_railway_engineering.atc.window.title"), MARGIN, 4, TEXT, true);
         String role = switch (menu.role()) {
             case 1 -> Component.translatable("create_railway_engineering.atc.window.role.lead")
                     .getString();
@@ -198,50 +938,198 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             default -> Component.translatable("create_railway_engineering.atc.window.role.none")
                     .getString();
         };
+        // Right-aligned, one compass width in from the edge so the two never collide.
         int width = font.width(role);
-        graphics.drawString(font, role, ax(imageWidth) - 8 - width, ay(6), ACCENT, false);
-    }
+        graphics.drawString(font, role, imageWidth - MARGIN - 22 - width, 4, ACCENT, true);
 
-    /** The train number, under the title: the same string the glass scrolls. */
-    private void heading(GuiGraphics graphics) {
-        String label = menu.label();
-        if (label.isEmpty()) {
+        // The second row is the train's own name, and it is also the control that changes it. The
+        // strip of car numbers moved out of here when the name arrived: the strip is on the machine's
+        // own glass two feet away, and a window that repeated it would be two places to read the same
+        // thing - while the name had no place at all until it moved here from the console.
+        if (editingTrain) {
+            // The field draws itself over this row; anything painted here would sit under its text.
             return;
         }
-        int room = imageWidth - 16;
-        if (font.width(label) > room) {
-            label = font.plainSubstrByWidth(label, room - font.width("...")) + "...";
+        String name = trainShown.isEmpty()
+                ? Component.translatable("create_railway_engineering.atc.window.train.none")
+                        .getString()
+                : trainShown;
+        int room = imageWidth - 2 * MARGIN - 40;
+        if (font.width(name) > room) {
+            name = font.plainSubstrByWidth(name, room - font.width("...")) + "...";
         }
-        graphics.drawString(font, label, ax(8), ay(12), QUIET, false);
+        graphics.drawString(font, name, MARGIN, 13, QUIET, true);
     }
 
-    private void list(GuiGraphics graphics, int mouseX, int mouseY) {
-        List<RouteMap.Station> list = menu.stations();
-        if (list.isEmpty()) {
-            graphics.drawString(font, Component.translatable(
-                            "create_railway_engineering.atc.window.noStations"),
-                    ax(AtcMenu.LIST_X), ay(AtcMenu.LIST_Y), QUIET, false);
-            return;
+    /** The box the title row's name occupies, for the click test. */
+    private boolean titleClick(double mouseX, double mouseY) {
+        if (editingTrain) {
+            return false;
         }
-        int room = imageWidth - AtcMenu.LIST_X - 8;
-        for (int i = 0; i < list.size() && i < AtcMenu.LIST_ROWS; i++) {
-            RouteMap.Station station = list.get(i);
-            int y = ay(AtcMenu.LIST_Y + i * AtcMenu.LIST_STEP);
-            boolean over = isOver(ax(AtcMenu.LIST_X) - 2, y - 1, room + 4,
-                    AtcMenu.LIST_STEP, mouseX, mouseY);
-            if (over) {
-                graphics.fill(ax(AtcMenu.LIST_X) - 2, y - 1,
-                        ax(AtcMenu.LIST_X) + room + 2, y + AtcMenu.LIST_STEP - 1, FACE_LIGHT);
+        String name = trainShown.isEmpty()
+                ? Component.translatable("create_railway_engineering.atc.window.train.none")
+                        .getString()
+                : trainShown;
+        int right = MARGIN + font.width(name) + 4;
+        return mouseX >= MARGIN - 2 && mouseX <= right && mouseY >= 11 && mouseY <= 23;
+    }
+
+    private void openTrainField() {
+        editingTrain = true;
+        trainField.setX(MARGIN);
+        trainField.setY(11);
+        trainField.setValue(trainShown);
+        trainField.setVisible(true);
+        setFocused(trainField);
+        trainField.setFocused(true);
+    }
+
+    private void commitTrain() {
+        String kept = com.echorbit.railwayengineering.logic.NameRules.clean(trainField.getValue());
+        trainShown = kept;
+        AtcTrainNamePayload.sendToServer(menu.pos(), kept);
+        closeTrainField();
+    }
+
+    private void closeTrainField() {
+        editingTrain = false;
+        trainField.setVisible(false);
+        trainField.setFocused(false);
+        setFocused(null);
+    }
+
+    /** North, under the title: the picture never turns, so one mark says which way is up. */
+    private void compass(GuiGraphics graphics) {
+        int cx = imageWidth - MARGIN - 9;
+        int cy = 10;
+        graphics.fill(cx, cy - 4, cx + 1, cy + 5, QUIET);
+        graphics.fill(cx - 2, cy - 3, cx - 1, cy - 2, QUIET);
+        graphics.fill(cx + 1, cy - 3, cx + 2, cy - 2, QUIET);
+        graphics.drawString(font, "N", cx + 3, cy - 4, QUIET, true);
+    }
+
+    /** The two columns of buttons, drawn and hovered, floating on the picture's edges. */
+    private void buttons(GuiGraphics graphics, int mouseX, int mouseY) {
+        for (int index = 0; index < ICON_KEYS.length; index++) {
+            int[] at = buttonPos(index);
+            boolean hover = isOver(at[0], at[1], BTN, BTN, mouseX, mouseY);
+            boolean lit = lit(index);
+            int outline = hover && lit ? ACCENT : EDGE;
+            graphics.fill(at[0], at[1], at[0] + BTN, at[1] + BTN,
+                    hover && lit ? CHROME_HOVER : CHROME);
+            graphics.fill(at[0], at[1], at[0] + BTN, at[1] + 1, outline);
+            graphics.fill(at[0], at[1] + BTN - 1, at[0] + BTN, at[1] + BTN, outline);
+            graphics.fill(at[0], at[1], at[0] + 1, at[1] + BTN, outline);
+            graphics.fill(at[0] + BTN - 1, at[1], at[0] + BTN, at[1] + BTN, outline);
+            icon(graphics, at[0] + BTN / 2, at[1] + BTN / 2, index, lit ? TEXT : QUIET);
+        }
+    }
+
+    /** Whether a button does anything in the state the window is in. */
+    private boolean lit(int index) {
+        return switch (index) {
+            case ICON_LEAD -> menu.status() == 0 && menu.role() != 1;
+            case ICON_LIST -> true;
+            case ICON_ROUTE -> !pickedName.isEmpty();
+            // A run in progress can always be stopped; a run not in progress needs a plan and the
+            // authority at this end, which is the same pair of answers starting it would need.
+            case ICON_DRIVE -> menu.autoRunning() || (!menu.route().empty() && menu.role() == 1);
+            case ICON_IN -> zoom < ZOOM_MAX - 0.001f;
+            case ICON_OUT -> zoom > zoomMin() + 0.001f;
+            default -> true;
+        };
+    }
+
+    /** Screen position of the button with this index: four down the left, three down the right. */
+    private int[] buttonPos(int index) {
+        boolean right = index >= ICON_IN;
+        int column = right ? imageWidth - MARGIN - BTN : MARGIN;
+        int row = right ? index - ICON_IN : index;
+        return new int[]{column, TOP_BAR + 8 + row * BTN_STEP};
+    }
+
+    /** The list's frame: against the right-hand buttons, and never wider than the display allows. */
+    private int[] listRect() {
+        int width = Math.min(150, Math.max(96, imageWidth / 4));
+        int height = Math.max(48, Math.min(320, imageHeight - TOP_BAR - BOTTOM_BAR - 14));
+        int x = Math.max(MARGIN, imageWidth - MARGIN - BTN - 8 - width);
+        return new int[]{x, TOP_BAR + 8, width, height};
+    }
+
+    /** A glyph eight pixels across, drawn from fills so it needs no font support. */
+    private void icon(GuiGraphics graphics, int cx, int cy, int index, int colour) {
+        switch (index) {
+            case ICON_LEAD -> {
+                for (int i = 0; i < 7; i++) {
+                    graphics.fill(cx - 3 + i, cy - 4 + i, cx - 2 + i, cy + 5 - i, colour);
+                }
             }
-            int dotX = ax(AtcMenu.LIST_X);
-            int colour = station.own() ? STATION_OWN : STATION;
-            graphics.fill(dotX, y + 3, dotX + 4, y + 7, colour);
-            String name = font.plainSubstrByWidth(station.name(), room - 8);
-            graphics.drawString(font, name, ax(AtcMenu.LIST_X + 7), y, over ? TEXT : QUIET, false);
+            case ICON_LIST -> {
+                for (int i = -1; i <= 1; i++) {
+                    graphics.fill(cx - 4, cy + i * 3, cx + 5, cy + i * 3 + 1, colour);
+                }
+            }
+            case ICON_ROUTE -> {
+                // A line leaving at a bend, with its head: the glyph for "a way there".
+                graphics.fill(cx - 4, cy + 4, cx - 2, cy + 5, colour);
+                graphics.fill(cx - 4, cy - 4, cx - 3, cy + 5, colour);
+                graphics.fill(cx - 4, cy - 4, cx + 4, cy - 3, colour);
+                graphics.fill(cx + 3, cy - 4, cx + 4, cy - 1, colour);
+            }
+            case ICON_DRIVE -> {
+                // One square, two readings: a filled block while the machine is driving ("stop
+                // this"), a triangle while it is not ("set it going"). A transport bar's play and
+                // pause occupy the same key, and so does this.
+                if (menu.autoRunning()) {
+                    graphics.fill(cx - 3, cy - 3, cx + 4, cy + 4, colour);
+                } else {
+                    for (int i = -4; i <= 4; i++) {
+                        int length = 4 - Math.abs(i) / 2;
+                        graphics.fill(cx - 3, cy + i, cx - 3 + Math.max(1, length), cy + i + 1,
+                                colour);
+                    }
+                }
+            }
+            case ICON_IN -> {
+                graphics.fill(cx - 4, cy, cx + 5, cy + 1, colour);
+                graphics.fill(cx, cy - 4, cx + 1, cy + 5, colour);
+            }
+            case ICON_OUT -> graphics.fill(cx - 4, cy, cx + 5, cy + 1, colour);
+            case ICON_GLASS -> {
+                // A bezel with a line of text running through it: the glyph for "what the screen
+                // shows".
+                graphics.fill(cx - 5, cy - 4, cx + 5, cy - 3, colour);
+                graphics.fill(cx - 5, cy + 3, cx + 5, cy + 4, colour);
+                graphics.fill(cx - 5, cy - 4, cx - 4, cy + 4, colour);
+                graphics.fill(cx + 4, cy - 4, cx + 5, cy + 4, colour);
+                graphics.fill(cx - 3, cy - 1, cx + 2, cy, colour);
+                graphics.fill(cx - 1, cy + 1, cx + 4, cy + 2, colour);
+            }
+            case ICON_FIT -> {
+                graphics.fill(cx - 4, cy - 4, cx + 5, cy - 3, colour);
+                graphics.fill(cx - 4, cy + 3, cx + 5, cy + 4, colour);
+                graphics.fill(cx - 4, cy - 4, cx - 3, cy + 4, colour);
+                graphics.fill(cx + 3, cy - 4, cx + 4, cy + 4, colour);
+                graphics.fill(cx - 1, cy - 1, cx + 2, cy + 2, colour);
+            }
+            default -> {
+            }
         }
     }
 
-    private void foot(GuiGraphics graphics) {
+    private void tooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        for (int index = 0; index < ICON_KEYS.length; index++) {
+            int[] at = buttonPos(index);
+            if (isOver(at[0], at[1], BTN, BTN, mouseX, mouseY)) {
+                graphics.renderTooltip(font, Component.translatable(ICON_KEYS[index]), mouseX,
+                        mouseY);
+                return;
+            }
+        }
+    }
+
+    private void foot(GuiGraphics graphics, int mouseX, int mouseY) {
+        int foot = imageHeight - BOTTOM_BAR + 4;
         double speed = menu.speedMps();
         String where = Component.translatable("create_railway_engineering.atc.window.position",
                 menu.trainX(), menu.trainZ()).getString();
@@ -250,88 +1138,472 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 : Component.translatable("create_railway_engineering.atc.window.speed",
                         String.format(java.util.Locale.ROOT, "%.1f", Math.abs(speed) * 3.6))
                 .getString();
-        graphics.drawString(font, where, ax(8), ay(AtcMenu.FOOT_Y), QUIET, false);
-        graphics.drawString(font, moving, ax(8) + 96, ay(AtcMenu.FOOT_Y), QUIET, false);
+        graphics.drawString(font, where, MARGIN, foot, QUIET, true);
+        graphics.drawString(font, moving, MARGIN + 96, foot, QUIET, true);
 
-        if (picked >= 0 && picked < menu.stations().size()) {
-            RouteMap.Station station = menu.stations().get(picked);
-            graphics.drawString(font, Component.translatable(
-                            "create_railway_engineering.atc.window.picked",
-                            station.name(),
-                            Math.round(station.distance())).getString(),
-                    ax(8), ay(AtcMenu.FOOT_Y + 11), TEXT, false);
+        planLine(graphics, foot + 11);
+        pickLine(graphics, foot + 22, mouseX, mouseY);
+        autoLine(graphics, foot + 33);
+
+        // The scale: how many blocks lie across the display, which is what a pixel is worth read
+        // the other way round. Reported at the width, because that is the long side of the view.
+        //
+        // Bottom right corner, on the last row. It sat on the position row, which put a lone figure a
+        // long way from the right edge with the whole of the rest of the foot empty to its left - a
+        // reference number belongs in the corner it is read from, not beside the coordinates.
+        String scale = Component.translatable("create_railway_engineering.atc.window.scale",
+                Math.round(imageWidth / pxPerBlock() / 8) * 8).getString();
+        graphics.drawString(font, scale, imageWidth - MARGIN - font.width(scale), foot + 33,
+                QUIET, true);
+    }
+
+    /**
+     * What the automatic side is doing: the run in progress with what is left, or why it stopped.
+     *
+     * <p>Four states share one line, and they are ordered by how much they matter: a run in
+     * progress is what a dispatcher watches, a stop that came from outside is what he has to act
+     * on, and the controller's own verdict - arrived, stalled, off the plan - is what he reads
+     * afterwards.
+     */
+    private void autoLine(GuiGraphics graphics, int y) {
+        AutoPilot.Mode mode = AUTO_MODES[Math.max(0, Math.min(menu.autoMode(), AUTO_MODES.length - 1))];
+        String text;
+        int colour = QUIET;
+        if (menu.autoRunning()) {
+            if (mode == AutoPilot.Mode.ALIGNING) {
+                text = Component.translatable("create_railway_engineering.atc.auto.aligning")
+                        .getString();
+            } else if (mode == AutoPilot.Mode.HELD) {
+                // Not a stop: the run is still on and the train moves off by itself. Amber rather
+                // than red, and its own line rather than the running one, because "0.0 blocks left
+                // at 0 km/h" is what a held train would print otherwise, and that reads as arrival.
+                text = Component.translatable("create_railway_engineering.atc.auto.held").getString();
+                colour = 0xFFFFC24A;
+            } else {
+                text = Component.translatable("create_railway_engineering.atc.auto.running",
+                        String.format(java.util.Locale.ROOT, "%.1f",
+                                menu.autoRemainTenths() / 10.0),
+                        Math.round(menu.autoTargetTenths() / 10.0 * 3.6)).getString();
+            }
+            colour = ACCENT;
+        } else if (menu.autoStop() > 0) {
+            text = Component.translatable(stopKey(menu.autoStop())).getString();
+            colour = 0xFFFF8A8A;
         } else {
+            switch (mode) {
+                case ARRIVED -> {
+                    text = Component.translatable("create_railway_engineering.atc.auto.arrived",
+                            menu.goal()).getString();
+                    colour = ACCENT;
+                }
+                case STALLED -> {
+                    text = Component.translatable("create_railway_engineering.atc.auto.stalled")
+                            .getString();
+                    colour = 0xFFFF8A8A;
+                }
+                case OFF_ROUTE -> {
+                    text = Component.translatable("create_railway_engineering.atc.auto.offRoute")
+                            .getString();
+                    colour = 0xFFFF8A8A;
+                }
+                default -> text = Component.translatable("create_railway_engineering.atc.auto.idle")
+                        .getString();
+            }
+        }
+        graphics.drawString(font, text, MARGIN, y, colour, true);
+    }
+
+    /** The translation key for a stop that came from outside the controller. */
+    private static String stopKey(int stop) {
+        return switch (stop) {
+            case 1 -> "create_railway_engineering.atc.auto.stop.takenOver";
+            case 2 -> "create_railway_engineering.atc.auto.stop.authority";
+            case 3 -> "create_railway_engineering.atc.auto.stop.route";
+            case 4 -> "create_railway_engineering.atc.auto.stop.noCab";
+            case 5 -> "create_railway_engineering.atc.auto.stop.gearbox";
+            default -> "create_railway_engineering.atc.auto.idle";
+        };
+    }
+
+    /** What the plan is, or why there is not one; the second row of the footer. */
+    private void planLine(GuiGraphics graphics, int y) {
+        TrackRoute plan = menu.route();
+        String text;
+        int colour = TEXT;
+        if (plan != null && plan.refused()) {
+            // A refusal is the answer to the question, so it sits where the answer would have been
+            // rather than in the chat log alone.
+            text = Component.translatable(plan.failure(), menu.goal()).getString();
+            colour = 0xFFFF8A8A;
+        } else if (plan != null && !plan.empty()) {
+            text = Component.translatable("create_railway_engineering.atc.window.route.summary",
+                    menu.goal(), Math.round(plan.length()), plan.edges(), plan.turns()).getString();
+        } else {
+            text = Component.translatable("create_railway_engineering.atc.window.route.none")
+                    .getString();
+            colour = QUIET;
+        }
+        int room = imageWidth - 2 * MARGIN;
+        if (font.width(text) > room) {
+            text = font.plainSubstrByWidth(text, room - font.width("...")) + "...";
+        }
+        graphics.drawString(font, text, MARGIN, y, colour, true);
+    }
+
+    /** What the pointer or the selection is on; the third row. */
+    private void pickLine(GuiGraphics graphics, int y, int mouseX, int mouseY) {
+        if (!pickedName.isEmpty()) {
             graphics.drawString(font, Component.translatable(
-                            "create_railway_engineering.atc.window.hint").getString(),
-                    ax(8), ay(AtcMenu.FOOT_Y + 11), QUIET, false);
+                            "create_railway_engineering.atc.window.selected", pickedName)
+                    .getString(), MARGIN, y, TEXT, true);
+            return;
+        }
+        if (!overChrome(mouseX, mouseY)) {
+            // The coordinate under the pointer: the map's own answer to "where is that", and the
+            // only way to read a position off it that is not the train's.
+            graphics.drawString(font, Component.translatable(
+                            "create_railway_engineering.atc.window.cursor",
+                            (int) Math.floor(worldX(mouseX)), (int) Math.floor(worldZ(mouseY)))
+                    .getString(), MARGIN, y, TEXT, true);
+            return;
+        }
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.hint").getString(), MARGIN, y, QUIET, true);
+    }
+
+    /**
+     * The station list: every named station on the level, nearest first.
+     *
+     * <p><b>The network, not the picture.</b> A list of what is inside the captured radius would
+     * only ever offer destinations the reader can already see, which is the one case a map does not
+     * need a list for. The distance on each row is measured from the train and not from the map's
+     * origin, because the question a row answers is "how far is that from me".
+     */
+    private void list(GuiGraphics graphics, int mouseX, int mouseY) {
+        int[] rect = listRect();
+        int x = rect[0];
+        int y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        graphics.fill(x - 1, y - 1, x + width + 1, y + height + 1, OUTLINE);
+        graphics.fill(x, y, x + width, y + height, CHROME_HOVER);
+        graphics.fill(x, y, x + width, y + 13, FACE_LIGHT);
+
+        String heading = Component.translatable(
+                "create_railway_engineering.atc.window.stations").getString();
+        graphics.drawString(font, heading, x + 4, y + 3, TEXT, false);
+        int closeX = x + width - 10;
+        graphics.drawString(font, "x", closeX, y + 3, QUIET, false);
+
+        List<RouteFinder.Place> places = menu.places();
+        int rows = (height - 18) / LIST_STEP;
+        if (places.isEmpty()) {
+            graphics.drawString(font, Component.translatable(
+                            "create_railway_engineering.atc.window.noStations"),
+                    x + 4, y + 18, QUIET, false);
+            return;
+        }
+        for (int i = 0; i < places.size() && i < rows; i++) {
+            RouteFinder.Place place = places.get(i);
+            int rowY = y + 17 + i * LIST_STEP;
+            boolean selected = place.name().equals(pickedName);
+            boolean over = isOver(x, rowY - 1, width, LIST_STEP, mouseX, mouseY);
+            if (over || selected) {
+                graphics.fill(x, rowY - 1, x + width, rowY + LIST_STEP - 1,
+                        selected ? EDGE : FACE);
+            }
+            graphics.fill(x + 3, rowY + 3, x + 7, rowY + 7, STATION_OWN);
+            double distance = Math.hypot(place.x() - menu.trainX(), place.z() - menu.trainZ());
+            String away = String.valueOf(Math.round(distance));
+            int awayWidth = font.width(away);
+            String name = font.plainSubstrByWidth(place.name(), width - 16 - awayWidth - 3);
+            graphics.drawString(font, name, x + 9, rowY, selected ? TEXT : QUIET, false);
+            graphics.drawString(font, away, x + width - 4 - awayWidth, rowY,
+                    selected ? TEXT : 0xFF647A8C, false);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && glassClick(mouseX, mouseY)) {
+            return true;
+        }
+        if (button == 0 && titleClick(mouseX, mouseY)) {
+            openTrainField();
+            return true;
+        }
+        if (button == 1) {
+            // Right on the route button: forget the plan. Clearing and never having planned are one
+            // state, so this costs no extra control on the panel.
+            int[] at = buttonPos(ICON_ROUTE);
+            if (isOver(at[0], at[1], BTN, BTN, mouseX, mouseY)) {
+                AtcPlanPayload.sendToServer(menu.pos(), "");
+                return true;
+            }
+        }
         if (button == 0) {
-            // The list first: it is the precise way to pick a place. Then the picture, where a click
-            // near a marker means that marker - the station is the only thing on it worth clicking.
-            List<RouteMap.Station> list = menu.stations();
-            for (int i = 0; i < list.size() && i < AtcMenu.LIST_ROWS; i++) {
-                int y = ay(AtcMenu.LIST_Y + i * AtcMenu.LIST_STEP);
-                if (isOver(ax(AtcMenu.LIST_X) - 2, y - 1, imageWidth - AtcMenu.LIST_X - 4,
-                        AtcMenu.LIST_STEP, mouseX, mouseY)) {
-                    picked = picked == i ? -1 : i;
+            for (int index = 0; index < ICON_KEYS.length; index++) {
+                int[] at = buttonPos(index);
+                if (isOver(at[0], at[1], BTN, BTN, mouseX, mouseY)) {
+                    // An unlit button does nothing: a press on "plan" with nothing selected must not
+                    // be the same gesture as the clear that an empty name means.
+                    if (lit(index)) {
+                        press(index);
+                    }
                     return true;
                 }
             }
-            if (isOver(ax(AtcMenu.MAP_X), ay(AtcMenu.MAP_Y), AtcMenu.MAP_SIZE, AtcMenu.MAP_SIZE,
-                    mouseX, mouseY)) {
-                picked = nearestOnMap(mouseX, mouseY);
-                // A click on the picture is a click on the picture even when it misses a marker:
-                // letting it fall through would press whatever is behind the window.
+            if (listOpen && listClick(mouseX, mouseY)) {
                 return true;
             }
+            // Everything else is the picture. A press on it may become a drag; whether it also
+            // picks a station is decided when the button comes back up, so a reader who panned
+            // gets no stray pick.
+            dragging = true;
+            dragMoved = false;
+            dragStartX = mouseX;
+            dragStartY = mouseY;
+            dragCamX = follow ? menu.trainX() : camX;
+            dragCamZ = follow ? menu.trainZ() : camZ;
+            return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
-    /** The station whose marker the click landed closest to, within six pixels, or -1. */
-    private int nearestOnMap(double mouseX, double mouseY) {
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX,
+                                double dragY) {
+        if (dragging) {
+            if (Math.abs(mouseX - dragStartX) + Math.abs(mouseY - dragStartY) > DRAG_SLOP) {
+                dragMoved = true;
+            }
+            if (dragMoved) {
+                // The camera goes where the paper goes: dragging the picture east moves the camera
+                // west, the way a map on a wall behaves.
+                follow = false;
+                camX = dragCamX - (mouseX - dragStartX) / pxPerBlock();
+                camZ = dragCamZ - (mouseY - dragStartY) / pxPerBlock();
+                clampCamera();
+            }
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (dragging && button == 0) {
+            dragging = false;
+            if (!dragMoved) {
+                pickedName = nearestOnMap(mouseX, mouseY);
+            }
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    private void press(int index) {
+        switch (index) {
+            case ICON_LEAD -> AtcCommandPayload.sendToServer(menu.pos(),
+                    AtcCommandPayload.TAKE_LEAD);
+            case ICON_LIST -> listOpen = !listOpen;
+            case ICON_ROUTE -> AtcPlanPayload.sendToServer(menu.pos(), pickedName);
+            case ICON_DRIVE -> AtcCommandPayload.sendToServer(menu.pos(),
+                    AtcCommandPayload.TOGGLE_AUTO);
+            case ICON_IN -> zoomBy(1.25f, centreX(), centreY());
+            case ICON_OUT -> zoomBy(1 / 1.25f, centreX(), centreY());
+            case ICON_GLASS -> openGlass();
+            case ICON_FIT -> {
+                // Back to the train, which is the state the window opens in: the cross in the
+                // middle and the railway running away from it.
+                follow = true;
+                camX = menu.trainX();
+                camZ = menu.trainZ();
+                zoom = Math.max(zoomMin(), zoom);
+            }
+            default -> {
+            }
+        }
+    }
+
+    /** Whether a click landed on the list; picks a row, or closes it. */
+    private boolean listClick(double mouseX, double mouseY) {
+        int[] rect = listRect();
+        int x = rect[0];
+        int y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        if (!isOver(x, y, width, height, mouseX, mouseY)) {
+            return false;
+        }
+        if (isOver(x + width - 12, y, 12, 13, mouseX, mouseY)) {
+            listOpen = false;
+            return true;
+        }
+        int rows = (height - 18) / LIST_STEP;
+        List<RouteFinder.Place> places = menu.places();
+        for (int i = 0; i < places.size() && i < rows; i++) {
+            int rowY = y + 17 + i * LIST_STEP;
+            if (isOver(x, rowY - 1, width, LIST_STEP, mouseX, mouseY)) {
+                String name = places.get(i).name();
+                pickedName = pickedName.equals(name) ? "" : name;
+                return true;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (!overChrome(mouseX, mouseY) && scrollY != 0) {
+            zoomBy(scrollY > 0 ? 1.15f : 1 / 1.15f, mouseX, mouseY);
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    /** Whether a point is on a control rather than on the picture. */
+    private boolean overChrome(double mouseX, double mouseY) {
+        for (int index = 0; index < ICON_KEYS.length; index++) {
+            int[] at = buttonPos(index);
+            if (isOver(at[0], at[1], BTN, BTN, mouseX, mouseY)) {
+                return true;
+            }
+        }
+        if (listOpen) {
+            int[] rect = listRect();
+            if (isOver(rect[0], rect[1], rect[2], rect[3], mouseX, mouseY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Change the zoom, keeping a point fixed under the pointer.
+     *
+     * <p>While the camera follows the train that point is the train, because the train is the middle
+     * of the display; once the camera is loose, the point under the cursor is the one the reader
+     * means, which is how every world map behaves. Without the anchoring, zooming out from a corner
+     * throws whatever the reader was looking at off the display.
+     */
+    private void zoomBy(float factor, double mouseX, double mouseY) {
+        float next = Math.max(zoomMin(), Math.min(ZOOM_MAX, zoom * factor));
+        if (next == zoom) {
+            return;
+        }
+        if (follow) {
+            zoom = next;
+            syncRadius();
+            return;
+        }
+        double before = pxPerBlock();
+        double anchorX = camX + (mouseX - centreX()) / before;
+        double anchorZ = camZ + (mouseY - centreY()) / before;
+        zoom = next;
+        double after = pxPerBlock();
+        camX = anchorX - (mouseX - centreX()) / after;
+        camZ = anchorZ - (mouseY - centreY()) / after;
+        clampCamera();
+        syncRadius();
+    }
+
+    /**
+     * Tell the unit how far this window can see, so the picture is cut to fit.
+     *
+     * <p><b>The diagonal, not the short side.</b> A track that leaves the picture through a corner
+     * leaves it further from the centre than one that leaves through an edge, and cutting to the
+     * short side would clip exactly those corners - which is where a railway running diagonally
+     * across the window spends most of its time.
+     *
+     * <p><b>A margin, so the edge of the picture is never the edge of the view.</b> A segment that
+     * ends exactly at the frame reads as a track that ends there; a tenth of a screen of spare
+     * picture behind it reads as track that continues, which is what it does.
+     *
+     * <p><b>Only when it matters.</b> Every zoom step moves the needed reach, and re-cutting the
+     * picture walks the whole track graph on the server. A fifth of the reach is far coarser than a
+     * reader can see the difference of, and it turns a held-down zoom key into two or three cuts
+     * rather than thirty.
+     */
+    private void syncRadius() {
+        if (imageWidth <= 0 || imageHeight <= 0 || menu == null) {
+            return;
+        }
+        double diagonal = 0.5 * Math.hypot(imageWidth, imageHeight);
+        double need = RADIUS_MARGIN * diagonal / pxPerBlock();
+        int radius = (int) Math.round(Math.max(RouteMap.MIN_RADIUS,
+                Math.min(RouteMap.MAX_RADIUS, need)));
+        if (requestedRadius >= 0
+                && Math.abs(radius - requestedRadius) <= Math.max(16, requestedRadius / 5)) {
+            return;
+        }
+        requestedRadius = radius;
+        com.echorbit.railwayengineering.network.AtcMapRadiusPayload.sendToServer(menu.pos(), radius);
+    }
+
+    /** The name of the station whose marker the click landed closest to, within six pixels. */
+    private String nearestOnMap(double mouseX, double mouseY) {
         List<RouteMap.Station> list = menu.stations();
-        int best = -1;
+        String best = "";
         double bestDistance = 6.0 * 6.0;
-        for (int i = 0; i < list.size(); i++) {
-            double dx = px(list.get(i).dx()) - mouseX;
-            double dy = py(list.get(i).dz()) - mouseY;
+        for (RouteMap.Station station : list) {
+            double dx = pxData(station.dx()) - mouseX;
+            double dy = pyData(station.dz()) - mouseY;
             double distance = dx * dx + dy * dy;
             if (distance < bestDistance) {
                 bestDistance = distance;
-                best = i;
+                best = station.name();
             }
         }
         return best;
     }
 
+    private float centreX() {
+        return leftPos + imageWidth / 2f;
+    }
+
+    private float centreY() {
+        return topPos + imageHeight / 2f;
+    }
+
     /**
-     * Track picture coordinates to screen pixels.
+     * How many pixels one block is worth.
      *
-     * <p>East is right and south is down, one pixel per block at the picture's scale: the map is
-     * {@link #imageWidth} wide for {@code 2 * RADIUS} blocks, so the ratio is applied and nothing is
-     * stretched to the frame.
+     * <p>Measured against the <b>short side</b>, not the width: at 1.0 the whole captured radius
+     * fits across the narrow dimension, so a wide display shows more track sideways at the same
+     * number of pixels per block. Measuring against the width instead would magnify the railway on
+     * every wide monitor and hide most of it.
      */
-    private float px(double blocks) {
-        return ax(AtcMenu.MAP_X) + AtcMenu.MAP_SIZE / 2f
-                + (float) (blocks / RouteMap.RADIUS) * (AtcMenu.MAP_SIZE / 2f);
+    private double pxPerBlock() {
+        return (double) Math.min(imageWidth, imageHeight) * zoom / (2.0 * RouteMap.RADIUS);
     }
 
-    private float py(double blocks) {
-        return ay(AtcMenu.MAP_Y) + AtcMenu.MAP_SIZE / 2f
-                + (float) (blocks / RouteMap.RADIUS) * (AtcMenu.MAP_SIZE / 2f);
+    /** A world coordinate, east, in screen pixels. */
+    private float pxWorld(double worldX) {
+        return centreX() + (float) ((worldX - camX) * pxPerBlock());
     }
 
-    private int ax(int x) {
-        return leftPos + x;
+    /** A world coordinate, south, in screen pixels. */
+    private float pyWorld(double worldZ) {
+        return centreY() + (float) ((worldZ - camZ) * pxPerBlock());
     }
 
-    private int ay(int y) {
-        return topPos + y;
+    /** A picture offset, east: the picture's offsets are measured from its own origin. */
+    private float pxData(double dx) {
+        return pxWorld(menu.originX() + dx);
+    }
+
+    private float pyData(double dz) {
+        return pyWorld(menu.originZ() + dz);
+    }
+
+    /** The world coordinate under a screen point, east. */
+    private double worldX(double screenX) {
+        return camX + (screenX - centreX()) / pxPerBlock();
+    }
+
+    private double worldZ(double screenY) {
+        return camZ + (screenY - centreY()) / pxPerBlock();
     }
 
     private static boolean isOver(int x, int y, int width, int height, double mouseX,

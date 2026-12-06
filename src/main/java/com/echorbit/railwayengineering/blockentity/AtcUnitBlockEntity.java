@@ -3,7 +3,12 @@ package com.echorbit.railwayengineering.blockentity;
 import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SableBogeys;
+import com.echorbit.railwayengineering.logic.rail.AutoPilot;
+import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
+import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
+import com.echorbit.railwayengineering.logic.rail.TrackRoute;
+import com.echorbit.railwayengineering.network.AtcMotionPayload;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
@@ -16,10 +21,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * The on-board automatic train control unit: the box on the locomotive that will one day drive it.
@@ -52,13 +60,99 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private static final String TAG_ROLE = "atcRole";
     private static final String TAG_LEAD = "atcLead";
     private static final String TAG_LABEL = "atcLabel";
+    private static final String TAG_TRAIN_NAME = "atcTrainName";
+    private static final String TAG_SCREEN_TEXT = "screenText";
+    private static final String TAG_SCREEN_SCROLL = "screenScroll";
+    private static final String TAG_SCREEN_COLOR = "screenColor";
+
+    /** The pass time a fresh unit scrolls at, in milliseconds. */
+    public static final int DEFAULT_SCROLL = 14000;
+
+    /** Lowest pass time the window offers; anything faster is unreadable at this size. */
+    public static final int MIN_SCROLL = 4000;
+
+    /** Highest pass time the window offers, in milliseconds. */
+    public static final int MAX_SCROLL = 30000;
+
+    /** The glass colour a fresh unit is fitted with: the pale cyan the screen has always been. */
+    public static final int DEFAULT_SCREEN_COLOR = 0xFF9FD4E8;
     private static final String TAG_CAR_INDEX = "atcCar";
     private static final String TAG_CAR_COUNT = "atcCars";
     private static final String TAG_MAP = "atcMap";
     private static final String TAG_STATIONS = "atcStations";
+    private static final String TAG_MAP_X = "atcMapX";
+    private static final String TAG_MAP_Z = "atcMapZ";
+    private static final String TAG_TRAIN_X = "atcTrainX";
+    private static final String TAG_TRAIN_Z = "atcTrainZ";
+    private static final String TAG_HEAD_X = "atcHeadX";
+    private static final String TAG_HEAD_Z = "atcHeadZ";
+    private static final String TAG_CARS = "atcCars";
 
-    /** How often the track picture is rebuilt, in ticks. Track does not move; five seconds is plenty. */
+    /**
+     * How far the car must have moved between two samples to count as travelling, in blocks.
+     *
+     * <p>Two ticks at half a metre a second. Below it, a car rocking on its springs at a stand would
+     * spin the heading arrow with noise.
+     */
+    private static final double HEADING_STEP = 0.05;
+
+    /**
+     * Beyond this, a change of position between two samples is a move rather than travel, in blocks.
+     *
+     * <p>Eight blocks in two ticks is 320 m/s, which no rake this mod drives will ever do. What does
+     * cross that line is everything that is not driving: a desk copied with a blueprint landing on a
+     * different track, a car teleported by a command, a sub-level rebuilt after a split. None of
+     * those have a direction of travel, and pretending they do is how an arrow ends up pointing at
+     * the neighbouring valley.
+     */
+    private static final double JUMP_STEP = 8.0;
+
+    /**
+     * How often the picture is re-captured for track that was laid or lifted, in ticks.
+     *
+     * <p>Not how often it follows the train: that is a distance, see {@link #RESYNC}. Five seconds
+     * is how long a newly laid turnout stays off the map, which is about as long as a player takes
+     * to look back at it.
+     */
     private static final int MAP_PERIOD = 100;
+
+    /**
+     * How far the train may travel before the picture is re-captured around it, in blocks.
+     *
+     * <p><b>The picture is a window, not a camera.</b> It is captured around the train, so following
+     * the train means re-capturing around the new position - but re-capturing walks every graph, and
+     * doing that every tick would cost more than the picture is worth. So the window is re-cut when
+     * the train has left the middle of it by this much, and the client slides what it already has
+     * over the gap: a third of the radius is far enough that the track ahead is still in the picture,
+     * and near enough that the far edge never fills with nothing.
+     */
+    private static final int RESYNC = 32;
+
+    /** How often the car's world position is sampled, in ticks. */
+    private static final int POSITION_PERIOD = 2;
+
+    /**
+     * How far the train must move, or how far its heading must swing, before the new position is
+     * worth the forty bytes of a motion packet. Two tenths of a block is under a texel of the desk's
+     * map at the scales it is drawn at.
+     */
+    private static final double MOTION_STEP = 0.2;
+    private static final double MOTION_TURN = 0.04;
+
+    /** How far away a client still needs the position: the range a desk map is legible from. */
+    private static final double MOTION_RADIUS = 128.0;
+
+    /**
+     * How long a unit keeps commanding after its console stops answering, in ticks.
+     *
+     * <p><b>A failed search is not a removed console.</b> The console is found through the car's own
+     * block map, which is a cache Sable rebuilds on paste and on chunk edges; for a few ticks after
+     * either, the lookup comes back empty even though nothing was broken. Treated as an answer, that
+     * empty result flipped the unit to "no console", hid the whole map, and flipped back a moment
+     * later - the panel blinking off in normal running. Two seconds of grace covers the rebuild and
+     * is short enough that a console genuinely taken away still reports promptly.
+     */
+    private static final int STATUS_GRACE = 40;
 
     /** Longest train-number strip sent to clients, in characters. */
     private static final int LABEL_MAX = 96;
@@ -79,7 +173,18 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         /** No console in any of the six neighbouring cells. */
         NO_CAB("noCab"),
         /** Another unit on this locomotive comes first by position and owns it. */
-        DUPLICATE("duplicate");
+        DUPLICATE("duplicate"),
+        /**
+         * A console is beside it, but there is no car under it.
+         *
+         * <p><b>The one state that used to be silent.</b> Without it, a unit that is bolted to a
+         * wall next to a console - or to a car whose bogeys Sable has not reported yet - looked
+         * exactly like a unit that is working: the window opened, the map drew, and the train marker
+         * sat on the block's own position, which in a sub-level is a plot coordinate that never
+         * moves. Every symptom of that - a marker that does not follow, an arrow that never appears -
+         * pointed at the map instead of at the mounting.
+         */
+        NO_CAR("noCar");
 
         private final String key;
 
@@ -110,6 +215,30 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The train-number strip on the screen: every car's number, in consist order, space-separated. */
     private String label = "";
 
+    /**
+     * The train's own name, or its number until a player gives one.
+     *
+     * <p>Not the strip: the strip is every engine of the consist, because a screen has room for all
+     * of them and a driver wants to see the whole train. This is the one name the timetable refers to
+     * and the one the unit lets a player change.
+     */
+    private String trainName = "";
+
+    /**
+     * What the glass shows: the train-number strip when this is empty, or whatever the player typed.
+     *
+     * <p>An empty string means "follow the consist" rather than "a blank screen", because a unit that
+     * has never been configured has to show something useful, and what it has is the strip. A player
+     * who wants a blank screen can type a space.
+     */
+    private String screenText = "";
+
+    /** One pass of the glass in milliseconds; 0 holds the text still. */
+    private int screenScroll = DEFAULT_SCROLL;
+
+    /** Glyph colour on the glass, ARGB. */
+    private int screenColor = DEFAULT_SCREEN_COLOR;
+
     /** Which of those cars is the driving one, counted from zero. */
     private int carIndex;
 
@@ -125,8 +254,150 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** Stations inside the picture, nearest first. Same reason as the picture. */
     private List<RouteMap.Station> stations = List.of();
 
+    /**
+     * The whole consist's footprint: one segment per car, in offsets from the train's centre.
+     *
+     * <p>Mirrored to the client for the same reason as the picture - the client has no sub-levels to
+     * measure. It travels with the block entity rather than on its own channel, and only when the
+     * train has moved far enough for the copy to be visibly behind; a per-tick sync of the block
+     * would drag the picture along with it.
+     */
+    private List<RouteMap.Car> cars = List.of();
+
+    /** Where the train was when the footprint was last pushed, so the next push is worth sending. */
+    private double carSentX = Double.NaN;
+    private double carSentZ = Double.NaN;
+
+    /** How far the train may travel before a changed footprint is worth a block entity update. */
+    private static final double CAR_SEND = 8.0;
+
+    /**
+     * The last route planned from this unit's window, or {@link TrackRoute#NONE}.
+     *
+     * <p><b>Not saved.</b> A plan is a request, not a state: it names a destination somebody chose
+     * a moment ago, and a world reloaded tomorrow has no reason to still be going there. It is kept
+     * in memory so a window reopened in the same session shows the line it was looking at, and it is
+     * what the automatic side will read when it starts driving.
+     */
+    private TrackRoute route = TrackRoute.NONE;
+
+    /**
+     * The automatic side: the arithmetic that turns a plan into handle positions.
+     *
+     * <p>Not saved, for the same reason the plan is not: it describes a journey somebody asked for
+     * a moment ago, and a world that reloaded tomorrow has no business continuing it. The unit comes
+     * back standing still with the plan still drawn, which is the state a dispatcher expects.
+     */
+    private final AutoPilot pilot = new AutoPilot();
+
+    /** Whether the automatic side is currently working the lead console's handles. */
+    private boolean autoRunning;
+
+    /**
+     * Whether the point machines along the plan last agreed with it.
+     *
+     * <p>Cached rather than asked on every tick: the walk covers every machine in the dimension and
+     * the answer only changes when somebody throws points, which is not a per-tick event. The value
+     * is handed to the controller as "the railway ahead is open"; a closed road brakes the train
+     * without ending the run.
+     */
+    private boolean roadOpen = true;
+
+    /** Ticks since the railway ahead was last asked about. */
+    private int roadTimer;
+
+    /** How often the railway ahead is asked, in ticks. */
+    private static final int ROAD_PERIOD = 4;
+
+    /** Why the last run ended, as an index into {@link #AUTO_STOP_KEYS}; 0 while it has not. */
+    private int autoStop;
+
+    /** What the controller was doing when it was stopped, as an {@link AutoPilot.Mode} ordinal. */
+    private int autoStopMode = AutoPilot.Mode.LOST.ordinal();
+
+    /**
+     * The reasons a run can end that are not the controller's own verdict.
+     *
+     * <p>The controller says why it stopped in its {@link AutoPilot.Mode}; everything that stops it
+     * from outside - a person, the far end taking the authority, a plan cleared under it - has no
+     * mode to put it in. Both are mirrored as small numbers so the window can print either without
+     * a string crossing the wire.
+     */
+    private static final String[] AUTO_STOP_KEYS = {
+            "",
+            "create_railway_engineering.atc.auto.stop.takenOver",
+            "create_railway_engineering.atc.auto.stop.authority",
+            "create_railway_engineering.atc.auto.stop.route",
+            "create_railway_engineering.atc.auto.stop.noCab",
+            "create_railway_engineering.atc.auto.stop.gearbox"};
+
+    private static final int STOP_NONE = 0;
+    private static final int STOP_TAKEN_OVER = 1;
+    private static final int STOP_AUTHORITY = 2;
+    private static final int STOP_ROUTE = 3;
+    private static final int STOP_NO_CAB = 4;
+    private static final int STOP_GEARBOX = 5;
+
+    /**
+     * Where the picture was cut from, in world coordinates.
+     *
+     * <p><b>Not this block's position.</b> A unit on a car sits in a sub-level plot, and the plot
+     * does not move when the train does: a picture measured from it would stand still while the
+     * railway ran away underneath. The picture is therefore cut around the car's own position in the
+     * world, and re-cut when the car has moved far enough for that to matter.
+     */
+    private BlockPos mapCenter;
+
+    /**
+     * How far the picture reaches from its centre, in blocks.
+     *
+     * <p><b>Asked for by the window, not fixed here.</b> A window shows whatever its zoom allows,
+     * and a picture cut to a smaller reach than that shows a railway that stops in the middle of the
+     * glass. The first version cut every picture at two hundred and fifty-six blocks and clamped the
+     * window's zoom-out to match, which is why the track appeared to end a third of the way across.
+     * The window now says how far it can see and the picture is cut to fit; the value is kept
+     * per unit so a re-cut after a train move uses the same reach.
+     */
+    private int mapRadius = RouteMap.RADIUS;
+
+    /** Bumped every time the picture is replaced, so a window can tell it is looking at an old one. */
+    private int mapEpoch;
+
+    /** The car's centre in the world, sampled a few ticks at a time; NaN until the first sample. */
+    private double trainX = Double.NaN;
+    private double trainZ = Double.NaN;
+
+    /**
+     * Which way the train is travelling, as a unit vector on the ground plane; (0, 0) until known.
+     *
+     * <p><b>There is no such field to read.</b> A car is a Sable sub-level with a pose, and the pose
+     * has a rotation - but which of the car's two ends that rotation calls "front" is a property of
+     * how the car was built, not of how it is being driven. The one fact that cannot be wrong is the
+     * movement itself: two samples of the car's position give the direction it actually went, signed
+     * by the railway rather than by the model.
+     *
+     * <p><b>Held while stopped.</b> A train that stops has not turned round, so the last heading is
+     * still the answer and clearing it would make the arrow vanish at every platform. Before the
+     * train has ever moved the arrow is drawn along the car's own axis, taken from its two most
+     * distant bogeys - the axis is right, the sense is a coin toss until the first metre of travel
+     * settles it, and a coin toss is the honest description of what the world tells us at that point.
+     */
+    private double headX;
+    private double headZ;
+
+    /**
+     * Whether the car's position has been sampled since this desk loaded.
+     *
+     * <p>Not saved. The first sample after a load has to be told apart from the second: only the
+     * second one measures a distance this desk actually watched the train cover.
+     */
+    private boolean sampled;
+
     /** Ticks until the picture is rebuilt. */
     private int mapTimer;
+
+    /** Ticks until the car's position is sampled again. */
+    private int positionTimer;
 
     /** The measured speed carried to the window, refreshed with the role rather than every tick. */
     private double shownSpeed = Double.NaN;
@@ -142,6 +413,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private int sentCars = 1;
 
     private int checkTimer;
+
+    /** Consecutive ticks the console has been out of reach while this unit believes it commands. */
+    private int failStreak;
+
+    /** The last position and heading broadcast to clients; NaN until the first packet. */
+    private double motionX = Double.NaN;
+    private double motionZ = Double.NaN;
+    private double motionHeadX;
+    private double motionHeadZ;
 
     public AtcUnitBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.ATC_UNIT.get(), pos, state);
@@ -182,9 +462,50 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return stations;
     }
 
-    /** Where the picture was taken from: the offsets in it are relative to this block. */
+    /**
+     * Where the picture was cut from: the offsets in it are relative to this point.
+     *
+     * <p>The train's position, not the block's: see {@link #mapCenter}.
+     */
     public BlockPos mapOrigin() {
-        return worldPosition;
+        return mapCenter == null ? trainPos() : mapCenter;
+    }
+
+    /** Which capture of the picture this is; a window compares it to what it has. */
+    public int mapEpoch() {
+        return mapEpoch;
+    }
+
+    /** How far the picture reaches from its centre, in blocks. */
+    public int mapRadius() {
+        return mapRadius;
+    }
+
+    /**
+     * Cut the picture again to a new reach, as the window asks when it is zoomed.
+     *
+     * <p>Clamped to what the format can carry: a byte-coordinate picture of a thousand blocks is
+     * already thirty kilobytes, and a window that asks for more is asking for the network map rather
+     * than for this panel. A reach that has not changed is not re-cut - a window sends its reach on
+     * every zoom step, including the ones that only zoom in.
+     */
+    public void setMapRadius(int radius) {
+        int kept = Math.max(RouteMap.MIN_RADIUS, Math.min(RouteMap.MAX_RADIUS, radius));
+        if (kept == mapRadius) {
+            return;
+        }
+        mapRadius = kept;
+        maintainMap(true);
+    }
+
+    /** The car's centre, east coordinate, in the world; 0 until the first sample. */
+    public int trainX() {
+        return Double.isNaN(trainX) ? worldPosition.getX() : (int) Math.round(trainX);
+    }
+
+    /** The car's centre, south coordinate, in the world; 0 until the first sample. */
+    public int trainZ() {
+        return Double.isNaN(trainZ) ? worldPosition.getZ() : (int) Math.round(trainZ);
     }
 
     /** Measured speed of the train this unit stands on, blocks per second; NaN when unreadable. */
@@ -221,7 +542,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
             check(level);
-            refreshMap();
+            samplePosition(level);
+            maintainMap(true);
         }
     }
 
@@ -232,32 +554,529 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide) {
             return;
         }
+        if (++positionTimer >= POSITION_PERIOD) {
+            positionTimer = 0;
+            samplePosition(level);
+            broadcastMotion(level);
+        }
         if (++checkTimer >= CHECK_PERIOD) {
             checkTimer = 0;
             check(level);
         }
-        if (++mapTimer >= MAP_PERIOD) {
+        // Every tick, not on the position's clock: the throttle has to be able to come off between
+        // two samples of where the train is, and a braking curve evaluated ten times a second is a
+        // curve with corners.
+        driveAuto(level);
+        boolean due = ++mapTimer >= MAP_PERIOD;
+        if (due) {
             mapTimer = 0;
-            refreshMap();
         }
+        maintainMap(due);
     }
 
     /**
-     * Rebuild the track picture if the track around this unit changed.
+     * Keep the picture around the train: re-cut it when the train has left the middle, and re-cut it
+     * on a slow timer for track that was laid or lifted near a standing train.
      *
-     * <p>The comparison is the point: the walk itself is cheap, but pushing half a kilobyte of
-     * segments to every watching client four times a minute when nothing has been built would be a
-     * leak. Laying one piece of track already changes the picture, so no separate version is kept.
+     * <p><b>The comparison is the point.</b> The walk itself is cheap-ish, but pushing half a
+     * kilobyte of segments to every watching client when nothing was built would be a leak; and a
+     * client that had its picture replaced needs to know, so the epoch only moves when the bytes or
+     * the origin actually do.
      */
-    private void refreshMap() {
-        byte[] next = RouteMap.capture(worldPosition);
-        List<RouteMap.Station> nextStations = RouteMap.stations(worldPosition);
-        if (java.util.Arrays.equals(next, mapData) && nextStations.equals(stations)) {
+    private void maintainMap(boolean trackMayHaveChanged) {
+        BlockPos centre = trainPos();
+        boolean moved = mapCenter == null || centre.distSqr(mapCenter) >= (double) RESYNC * RESYNC;
+        if (!moved && !trackMayHaveChanged) {
+            return;
+        }
+        byte[] next = RouteMap.capture(centre, mapRadius);
+        List<RouteMap.Station> nextStations = RouteMap.stations(centre, mapRadius);
+        if (!moved && java.util.Arrays.equals(next, mapData) && nextStations.equals(stations)) {
             return;
         }
         mapData = next;
         stations = nextStations;
+        mapCenter = centre;
+        mapEpoch++;
         sendData();
+    }
+
+    /**
+     * Where this car stands in the world, as the middle of its bogeys.
+     *
+     * <p><b>The block's own position cannot answer this.</b> On a car it is a plot coordinate that
+     * never changes, and a map cut around it would show the same window while the train ran off the
+     * edge of it. The bogeys are the car's contact with the world and Sable already reports their
+     * positions, so their middle is the train's position as far as a map is concerned. A unit that is
+     * not on a car has no bogeys and falls back to standing where it is placed.
+     */
+    private void samplePosition(Level level) {
+        java.util.UUID car = SableBogeys.subLevelOf(level, this);
+        List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
+        double previousX = trainX;
+        double previousZ = trainZ;
+        if (bogeys.isEmpty()) {
+            // <b>Hold the last known position rather than falling back to this block.</b> On a car
+            // the block's own position is a plot coordinate: it never moves, and it is not in the
+            // same space as the railway. Using it would put the map at the plot's origin and, worse,
+            // make the next sample compare two positions from different spaces and read the jump as
+            // a direction of travel. A unit that has never seen a bogey keeps NaN, which the getters
+            // answer with the block's position - honest, and flagged as NO_CAR.
+        } else {
+            double sumX = 0;
+            double sumZ = 0;
+            for (SableBogeys.Bogey bogey : bogeys) {
+                sumX += bogey.x();
+                sumZ += bogey.z();
+            }
+            trainX = sumX / bogeys.size();
+            trainZ = sumZ / bogeys.size();
+        }
+        // Heading from the movement itself: the only direction on a railway that cannot be wrong.
+        // The threshold is half a metre a second, so a car rocking on its springs at a stand does not
+        // spin the arrow.
+        //
+        // <b>The first sample after a load is not movement.</b> The stored position comes back
+        // rounded to whole blocks - and a copied desk arrives carrying the original's position,
+        // whatever corner of the map that is - so the gap between it and this sample measures
+        // bookkeeping, not travel. Reading a direction out of that gap is what made a standing
+        // locomotive grow an arrow pointing at nothing the moment its chunk loaded.
+        boolean resuming = !sampled;
+        sampled = true;
+        if (!resuming && !Double.isNaN(previousX) && !Double.isNaN(previousZ)) {
+            double dx = trainX - previousX;
+            double dz = trainZ - previousZ;
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            if (distance > JUMP_STEP) {
+                // Moved, not driven: a teleport, a blueprint's copy landing, a sub-level rebuilt.
+                // Nothing about the direction of travel can be read from a jump, so the arrow is
+                // dropped rather than aimed - the next genuine sample puts it back.
+                headX = 0;
+                headZ = 0;
+            } else if (distance > HEADING_STEP) {
+                headX = dx / distance;
+                headZ = dz / distance;
+            }
+        }
+        if (!headingKnown() && bogeys.size() > 1) {
+            axialHeading(bogeys);
+        }
+        refreshCars(level);
+    }
+
+    /**
+     * Tell nearby clients where the train is, without touching the picture.
+     *
+     * <p><b>Separate from the update tag on purpose.</b> That tag carries the whole track picture,
+     * so it could only afford to be sent every thirty-two blocks of travel - which is why the desk's
+     * marker used to sit where the train had been half a minute ago and then jump. A position is
+     * forty bytes; sent on its own it can arrive ten times a second.
+     *
+     * <p>Only clients that could be looking at a desk are told. The packet is cheap, but a hundred
+     * of them a second to a player in another base is not free, and this radius is about as far as
+     * the desk's own lettering can be read from.
+     */
+    private void broadcastMotion(Level level) {
+        if (!(level instanceof ServerLevel server) || Double.isNaN(trainX) || Double.isNaN(trainZ)) {
+            return;
+        }
+        double dx = trainX - motionX;
+        double dz = trainZ - motionZ;
+        boolean moved = Double.isNaN(motionX) || dx * dx + dz * dz >= MOTION_STEP * MOTION_STEP;
+        boolean turned = Math.abs(headX - motionHeadX) + Math.abs(headZ - motionHeadZ)
+                >= MOTION_TURN;
+        if (!moved && !turned) {
+            return;
+        }
+        motionX = trainX;
+        motionZ = trainZ;
+        motionHeadX = headX;
+        motionHeadZ = headZ;
+        AtcMotionPayload payload = new AtcMotionPayload(worldPosition, (float) trainX,
+                (float) trainZ, (float) headX, (float) headZ);
+        double radiusSqr = MOTION_RADIUS * MOTION_RADIUS;
+        for (ServerPlayer player : server.players()) {
+            if (player.distanceToSqr(trainX, worldPosition.getY(), trainZ) <= radiusSqr) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+        }
+    }
+
+    /** Whether an arrow can be drawn: direction known from movement, or at least from the car's axis. */
+    public boolean headingKnown() {
+        return headX * headX + headZ * headZ > 0.5;
+    }
+
+    /** The direction the train is travelling, east component; 0 while unknown. */
+    public float headingX() {
+        return (float) headX;
+    }
+
+    /** The direction the train is travelling, south component; 0 while unknown. */
+    public float headingZ() {
+        return (float) headZ;
+    }
+
+    /**
+     * Before the train has moved: take the axis of the car from its two most distant bogeys.
+     *
+     * <p>The axis is a fact - a car's bogeys sit at its two ends - while the sense is not, since
+     * nothing in the world says which end of a sub-level is the front. That would be a coin toss if
+     * it stood, but it only has to stand until the train moves, and then the movement says both.
+     */
+    private void axialHeading(List<SableBogeys.Bogey> bogeys) {
+        double best = 0;
+        double[] chosen = null;
+        for (int i = 0; i < bogeys.size(); i++) {
+            for (int j = i + 1; j < bogeys.size(); j++) {
+                double dx = bogeys.get(j).x() - bogeys.get(i).x();
+                double dz = bogeys.get(j).z() - bogeys.get(i).z();
+                double distance = dx * dx + dz * dz;
+                if (distance > best) {
+                    best = distance;
+                    chosen = new double[]{dx, dz};
+                }
+            }
+        }
+        if (chosen == null || best < 1.0) {
+            return;
+        }
+        double length = Math.sqrt(best);
+        headX = chosen[0] / length;
+        headZ = chosen[1] / length;
+    }
+
+    /**
+     * Rebuild the consist's footprint: one segment per car, in offsets from this unit's centre.
+     *
+     * <p><b>Every car, not just this one.</b> The question a dispatcher asks of a panel is "how much
+     * of the line is this train standing on", and the answer is the whole rake. A car is a rigid
+     * sub-level, so its footprint is the straight segment between its outermost bogeys - the two
+     * points that actually touch the rails - and the run of those segments is the train.
+     *
+     * <p>Offsets from the centre rather than absolute positions: the reader adds them to wherever
+     * the train is at that frame, so a footprint computed two ticks ago still lands under the train
+     * instead of behind it.
+     */
+    private void refreshCars(Level level) {
+        if (Double.isNaN(trainX) || Double.isNaN(trainZ)) {
+            return;
+        }
+        List<RouteMap.Car> next = new java.util.ArrayList<>();
+        java.util.Set<UUID> parts = new java.util.LinkedHashSet<>();
+        DriverCabBlockEntity cab = adjacentCab(level);
+        if (cab != null) {
+            parts.addAll(Consist.of(level, cab).subLevels());
+        }
+        if (parts.isEmpty()) {
+            java.util.UUID self = SableBogeys.subLevelOf(level, this);
+            if (self != null) {
+                parts.add(self);
+            }
+        }
+        for (UUID part : parts) {
+            RouteMap.Car segment = segmentOf(SableBogeys.inCar(level, part));
+            if (segment != null) {
+                next.add(segment);
+            }
+        }
+        if (!next.equals(cars)) {
+            cars = next;
+            if (Double.isNaN(carSentX) || Math.abs(trainX - carSentX) + Math.abs(trainZ - carSentZ)
+                    >= CAR_SEND) {
+                carSentX = trainX;
+                carSentZ = trainZ;
+                sendData();
+            }
+        }
+    }
+
+    /** The straight body of one car: the two bogeys furthest apart, as offsets from the train centre. */
+    private RouteMap.Car segmentOf(List<SableBogeys.Bogey> bogeys) {
+        if (bogeys.isEmpty()) {
+            return null;
+        }
+        if (bogeys.size() == 1) {
+            SableBogeys.Bogey only = bogeys.get(0);
+            float dx = (float) (only.x() - trainX);
+            float dz = (float) (only.z() - trainZ);
+            return new RouteMap.Car(dx, dz, dx, dz);
+        }
+        SableBogeys.Bogey first = null;
+        SableBogeys.Bogey second = null;
+        double best = -1;
+        for (int i = 0; i < bogeys.size(); i++) {
+            for (int j = i + 1; j < bogeys.size(); j++) {
+                double distance = bogeys.get(i).distSqrTo(bogeys.get(j).x(), bogeys.get(j).y(),
+                        bogeys.get(j).z());
+                if (distance > best) {
+                    best = distance;
+                    first = bogeys.get(i);
+                    second = bogeys.get(j);
+                }
+            }
+        }
+        return new RouteMap.Car((float) (first.x() - trainX), (float) (first.z() - trainZ),
+                (float) (second.x() - trainX), (float) (second.z() - trainZ));
+    }
+
+    /** The consist's footprint, in offsets from the train's centre; empty until the first sample. */
+    public List<RouteMap.Car> carList() {
+        return cars;
+    }
+
+    /**
+     * Plan a route from this train's position to the station of that name.
+     *
+     * <p>Asked of this block because only this block knows where its car is in the world: the unit's
+     * own coordinates are a plot coordinate that never moves, and a route measured from those would
+     * be a route from a place the train has never been.
+     *
+     * @return the route, or a refusal carrying the reason; never null
+     */
+    public TrackRoute planRoute(String name) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return TrackRoute.NONE;
+        }
+        // A new plan ends the old run. Planning is how a dispatcher changes his mind, and the one
+        // thing that must not happen is a train continuing to follow the plan he has just replaced.
+        if (autoRunning) {
+            stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
+        }
+        route = RouteFinder.plan(level, trainX(), trainZ(), name);
+        pilot.reset();
+        return route;
+    }
+
+    /** The last plan made from this unit, or {@link TrackRoute#NONE}. */
+    public TrackRoute route() {
+        return route;
+    }
+
+    // ------------------------------------------------------------ automatic operation
+
+    /** Whether the automatic side is working this unit's console right now. */
+    public boolean autoRunning() {
+        return autoRunning;
+    }
+
+    /** What the controller is doing, as a mode ordinal; when stopped, the verdict it stopped on. */
+    public int autoModeIndex() {
+        return autoRunning ? pilot.mode().ordinal() : autoStopMode;
+    }
+
+    /** Why the run ended, as an index into {@link #AUTO_STOP_KEYS}; 0 while it has not. */
+    public int autoStopIndex() {
+        return autoStop;
+    }
+
+    /** Distance left on the plan, in tenths of a block; 0 while not running. */
+    public int autoRemainTenths() {
+        return autoRunning ? (int) Math.round(pilot.remaining() * 10) : 0;
+    }
+
+    /** The speed the controller is asking for, in tenths of a block per second. */
+    public int autoTargetTenths() {
+        return autoRunning ? (int) Math.round(pilot.targetMps() * 10) : 0;
+    }
+
+    /** Start or stop the automatic side: what pressing the button on the window does. */
+    public String toggleAuto() {
+        if (autoRunning) {
+            stopAuto(STOP_NONE, pilot.mode());
+            return null;
+        }
+        return startAuto();
+    }
+
+    /**
+     * Hand the plan to the automatic side, or say why it cannot be done.
+     *
+     * <p><b>Every refusal is something to go and fix</b>, and they are told apart because they are
+     * different fixes: no plan means pick a destination, the wrong engine means the authority is
+     * elsewhere, the locked end means a change of ends, and no gearbox means the handles command
+     * nothing. One "cannot" for all of them would leave a dispatcher staring at a button that does
+     * not work.
+     *
+     * <p><b>The plan is not re-made here.</b> Whatever the window last planned is what the train
+     * follows. Re-planning on start would mean the destination could differ from the line the
+     * dispatcher is looking at, which is the one thing the picture and the drive must not do.
+     */
+    public String startAuto() {
+        if (status != Status.OK) {
+            return "create_railway_engineering.atc.refused.state";
+        }
+        if (route == null || route.empty() || route.refused()) {
+            return "create_railway_engineering.atc.auto.refused.route";
+        }
+        DriverCabBlockEntity cab = cab();
+        if (cab == null) {
+            return "create_railway_engineering.atc.refused.noCab";
+        }
+        if (!cab.onLeadLocomotive()) {
+            return "create_railway_engineering.atc.auto.refused.lead";
+        }
+        if (!cab.isActiveEnd()) {
+            return "create_railway_engineering.atc.auto.refused.end";
+        }
+        if (!cab.linkedToGearbox()) {
+            return "create_railway_engineering.atc.auto.refused.gearbox";
+        }
+        String lock = cab.refusalKey();
+        if (lock != null) {
+            return lock;
+        }
+        if (!cab.beginAuto()) {
+            return "create_railway_engineering.atc.auto.refused.locked";
+        }
+        pilot.begin(route, trainX(), trainZ(), 0);
+        pilot.hint(autoSignHint(cab));
+        autoRunning = true;
+        autoStop = STOP_NONE;
+        // Asked before the first step rather than on the fourth: a train that starts under a signal
+        // set against it must not take up the slack first and ask afterwards.
+        roadTimer = 0;
+        roadOpen = PointMachineIndex.openAhead(getLevel(), pilot);
+        return null;
+    }
+
+    /**
+     * One tick of automatic driving.
+     *
+     * <p><b>Nothing is remembered between ticks that the world cannot be asked again.</b> The
+     * console may have been broken off, the authority may have moved to the far end, somebody may
+     * have taken a handle - all three change under a running plan, and all three are cheap to ask
+     * once a tick. Caching them would leave the controller driving a train that no longer exists.
+     */
+    private void driveAuto(Level level) {
+        if (!autoRunning) {
+            return;
+        }
+        DriverCabBlockEntity cab = cab();
+        if (cab == null) {
+            stopAuto(STOP_NO_CAB, AutoPilot.Mode.LOST);
+            return;
+        }
+        if (!cab.autoDriven()) {
+            // The console has let go. Either a person took a handle - which clears the flag there,
+            // because a hand on a lever outranks a box - or the unit's own claim lapsed.
+            stopAuto(STOP_TAKEN_OVER, AutoPilot.Mode.LOST);
+            return;
+        }
+        if (!cab.isLead() || !cab.isActiveEnd()) {
+            stopAuto(STOP_AUTHORITY, AutoPilot.Mode.LOST);
+            return;
+        }
+        if (!cab.linkedToGearbox()) {
+            stopAuto(STOP_GEARBOX, AutoPilot.Mode.LOST);
+            return;
+        }
+        if (route == null || route.empty()) {
+            stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
+            return;
+        }
+        double speed = cab.actualMps();
+        if (Double.isNaN(speed)) {
+            speed = 0;
+        }
+        // The railway ahead, asked of the point machines rather than of the switches themselves: a
+        // switch does not know what a route is, and the machine beside it does. Asked on a timer
+        // because the answer changes when a player throws points, which is far slower than a tick,
+        // and because the walk is over the machines of the whole dimension.
+        if (roadTimer++ % ROAD_PERIOD == 0) {
+            roadOpen = PointMachineIndex.openAhead(level, pilot);
+        }
+        AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
+                cab.maxMps(), roadOpen);
+        applyAuto(cab, command);
+        switch (command.mode()) {
+            case ARRIVED, STALLED, OFF_ROUTE -> stopAuto(STOP_NONE, command.mode());
+            default -> {
+            }
+        }
+    }
+
+    /**
+     * Put the controller's answer on the handles, in the order that cannot fight itself.
+     *
+     * <p>The reverser goes first, because the throttle has to be shut for it to move; the brake
+     * before the throttle, because the console's own interlock makes the brake outrank it and a
+     * throttle written after a brake would only be zeroed again on the next tick. The controller
+     * never asks for both at once, so the order is about the handle mechanics rather than the
+     * policy.
+     */
+    private void applyAuto(DriverCabBlockEntity cab, AutoPilot.Command command) {
+        cab.autoReverser(command.reverser());
+        cab.autoBrake(command.brake());
+        cab.autoPower(command.power());
+    }
+
+    /**
+     * End a run, saying why.
+     *
+     * <p><b>The handles are left where the controller last put them.</b> On arrival that is the
+     * brake at full, which is where a train at a platform belongs; on every other ending the
+     * controller has either already stopped the wheels or is in the middle of doing so, and
+     * yanking the handles somewhere else on the way out would be the machine arguing with whoever
+     * is taking over. Releasing the console is the whole withdrawal.
+     */
+    private void stopAuto(int stop, AutoPilot.Mode mode) {
+        autoRunning = false;
+        autoStop = stop;
+        autoStopMode = mode.ordinal();
+        // The road is open again as far as a stopped run is concerned: the next run asks before its
+        // first step, and a stale "closed" left behind would brake the next train out of the gate.
+        roadOpen = true;
+        roadTimer = 0;
+        DriverCabBlockEntity cab = cab();
+        if (cab != null) {
+            cab.endAuto();
+        }
+        pilot.reset();
+    }
+
+    /**
+     * Which reverser position runs forwards along the plan, when the railway can be asked.
+     *
+     * <p>A train that has moved answers it: the direction it went is what that reverser position
+     * produces, so the sign is the one already in the handle when the two agree and the opposite
+     * one when they do not. A train that has never moved cannot answer, and the controller probes
+     * for the answer instead of trusting a guess - see {@link AutoPilot}.
+     */
+    private int autoSignHint(DriverCabBlockEntity cab) {
+        if (!headingKnown() || cab.reverser() == 0) {
+            return 0;
+        }
+        double[] tangent = pilot.tangent(pilot.along());
+        if (tangent[0] == 0 && tangent[1] == 0) {
+            return 0;
+        }
+        double dot = headX * tangent[0] + headZ * tangent[1];
+        return dot >= 0 ? cab.reverser() : -cab.reverser();
+    }
+
+    /** That plan, packed against the picture's own origin, for the packet that opens a window. */
+    public byte[] routeBytes() {
+        BlockPos origin = mapOrigin();
+        return route.encode(origin.getX(), origin.getZ());
+    }
+
+    /** Every named station on this level, nearest first; for the window's destination list. */
+    public List<RouteFinder.Place> placeList(int limit) {
+        Level level = getLevel();
+        if (level == null) {
+            return List.of();
+        }
+        return RouteFinder.places(level, trainX(), trainZ(), limit);
+    }
+
+    /** The car's position in the world, before the first sample falls back to this block's own. */
+    public BlockPos trainPos() {
+        if (Double.isNaN(trainX) || Double.isNaN(trainZ)) {
+            return worldPosition;
+        }
+        return BlockPos.containing(trainX, worldPosition.getY(), trainZ);
     }
 
     /**
@@ -274,8 +1093,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             next = Status.DUPLICATE;
         } else if (cab == null) {
             next = Status.NO_CAB;
+        } else if (SableBogeys.subLevelOf(level, this) == null) {
+            next = Status.NO_CAR;
         } else {
             next = Status.OK;
+        }
+        if (next == Status.OK) {
+            failStreak = 0;
+        } else if (status == Status.OK && ++failStreak < STATUS_GRACE) {
+            // The console was reachable a moment ago and is not now: wait for the block map to be
+            // rebuilt rather than telling every client the unit has been unplugged. See STATUS_GRACE.
+            return;
         }
         status = next;
         refreshRole(next, cab);
@@ -347,9 +1175,87 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         role = next;
         roleLead = lead;
         label = strip;
+        // The train's own name, as opposed to the strip across the screen. The strip lists every
+        // engine in the consist; this is the one string the timetable and the window's title refer
+        // to, and it is what the unit lets a player edit.
+        trainName = cab == null ? "" : cab.displayTrainName();
         carIndex = index;
         carCount = count;
         shownSpeed = cab == null ? Double.NaN : cab.actualMps();
+    }
+
+    /** The train's name, or its number until one is given; what the window's title row shows. */
+    public String trainName() {
+        return trainName;
+    }
+
+    /** What the glass shows; empty means the consist's train-number strip. */
+    public String screenText() {
+        return screenText;
+    }
+
+    /** One pass of the glass in milliseconds; 0 holds the text still. */
+    public int screenScroll() {
+        return screenScroll;
+    }
+
+    /** Glyph colour on the glass, ARGB. */
+    public int screenColor() {
+        return screenColor;
+    }
+
+    /**
+     * Set what the glass shows and how it moves, from the unit's own window.
+     *
+     * <p><b>Three settings, one write.</b> They are always changed together by a player looking at
+     * the same panel, and splitting them into three packets would mean three chances for the screen
+     * to be half-updated - a colour applied to the old text, a speed applied before the new text
+     * arrives. The values are clamped here rather than in the window, because the window is not the
+     * only thing that can ever send this.
+     */
+    public void configureScreen(String text, int scroll, int colour) {
+        String kept = text == null ? "" : text.trim();
+        if (kept.length() > 120) {
+            kept = kept.substring(0, 120);
+        }
+        screenText = kept;
+        screenScroll = scroll <= 0 ? 0 : Math.max(MIN_SCROLL, Math.min(MAX_SCROLL, scroll));
+        // Opaque: the glass is a surface, and an alpha a player cannot see the effect of is a
+        // setting that only produces surprises.
+        screenColor = colour | 0xFF000000;
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
+     * Name the train, or clear the name and go back to the number.
+     *
+     * <p><b>Here rather than at a console.</b> A train number is the consist's identity: every
+     * engine in it reports the same one and a dispatcher looks it up by it. The console that
+     * happened to be nearest was the wrong place to set it - a consist has two consoles and one
+     * train - and the automatic unit is the one block on the locomotive that already knows the whole
+     * consist, which is exactly the scope the name has. The write still goes through the console,
+     * because the console owns the fields; what moved is where a player asks for it.
+     */
+    public String renameTrain(String raw, net.minecraft.world.entity.player.Player actor) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return null;
+        }
+        DriverCabBlockEntity cab = cab();
+        if (cab == null) {
+            return "create_railway_engineering.atc.refused.noCab";
+        }
+        String refusal = cab.renameTrain(raw, actor);
+        if (refusal != null) {
+            return refusal;
+        }
+        refreshRole(status, cab);
+        if (!label.equals(sentLabel)) {
+            sentLabel = label;
+            sendData();
+        }
+        return null;
     }
 
     /** Whether no other unit on this locomotive comes before this one by position. */
@@ -484,7 +1390,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     public AbstractContainerMenu createMenu(int id, net.minecraft.world.entity.player.Inventory
             inventory, net.minecraft.world.entity.player.Player player) {
         return new com.echorbit.railwayengineering.menu.AtcMenu(id, inventory, worldPosition, this,
-                mapData, stations, label, carIndex, carCount);
+                mapData, stations, cars, mapOrigin().getX(), mapOrigin().getZ(), label, trainName,
+                screenText, screenScroll, screenColor, carIndex, carCount, route,
+                placeList(com.echorbit.railwayengineering.menu.AtcMenu.PLACE_LIMIT));
     }
 
     @Override
@@ -501,10 +1409,32 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         tag.putInt(TAG_ROLE, role);
         tag.putString(TAG_LEAD, roleLead);
         tag.putString(TAG_LABEL, label);
+        tag.putString(TAG_TRAIN_NAME, trainName);
+        // The glass is drawn on the client, so all three of its settings have to ride the update
+        // tag as well as the save - unlike the strip, which the server works out and could in
+        // principle re-send, these are values only the player's own window knows.
+        tag.putString(TAG_SCREEN_TEXT, screenText);
+        tag.putInt(TAG_SCREEN_SCROLL, screenScroll);
+        tag.putInt(TAG_SCREEN_COLOR, screenColor);
         tag.putInt(TAG_CAR_INDEX, carIndex);
         tag.putInt(TAG_CAR_COUNT, carCount);
         tag.putByteArray(TAG_MAP, mapData);
         tag.put(TAG_STATIONS, RouteMap.writeStations(stations));
+        // Where the picture was cut from, so a reloaded world draws it in the right place instead of
+        // re-cutting it before anything has moved.
+        if (mapCenter != null) {
+            tag.putInt(TAG_MAP_X, mapCenter.getX());
+            tag.putInt(TAG_MAP_Z, mapCenter.getZ());
+        }
+        // The train's position is what the desk's thumbnail centres on, and the client cannot work
+        // it out: a car's block coordinates are a plot coordinate that never moves.
+        tag.putInt(TAG_TRAIN_X, trainX());
+        tag.putInt(TAG_TRAIN_Z, trainZ());
+        // Which way it is running, and what it is standing on. Both are answers the client cannot
+        // reach: direction needs two positions over time, and the footprint needs the sub-levels.
+        tag.putDouble(TAG_HEAD_X, headX);
+        tag.putDouble(TAG_HEAD_Z, headZ);
+        tag.putByteArray(TAG_CARS, RouteMap.encodeCars(cars));
     }
 
     @Override
@@ -514,12 +1444,39 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         role = tag.getInt(TAG_ROLE);
         roleLead = tag.getString(TAG_LEAD);
         label = tag.getString(TAG_LABEL);
+        trainName = tag.getString(TAG_TRAIN_NAME);
+        screenText = tag.getString(TAG_SCREEN_TEXT);
+        screenScroll = tag.contains(TAG_SCREEN_SCROLL) ? tag.getInt(TAG_SCREEN_SCROLL)
+                : DEFAULT_SCROLL;
+        screenColor = tag.contains(TAG_SCREEN_COLOR) ? tag.getInt(TAG_SCREEN_COLOR)
+                : DEFAULT_SCREEN_COLOR;
         carIndex = tag.getInt(TAG_CAR_INDEX);
         carCount = Math.max(1, tag.getInt(TAG_CAR_COUNT));
-        mapData = tag.contains(TAG_MAP) ? tag.getByteArray(TAG_MAP) : RouteMap.EMPTY;
-        stations = tag.contains(TAG_STATIONS)
-                ? RouteMap.readStations(tag.getList(TAG_STATIONS, net.minecraft.nbt.Tag.TAG_COMPOUND))
-                : List.of();
+        // <b>Only a packet that carries a picture may replace the one on the desk.</b> A tag written
+        // before the first capture, or an update that omitted the bytes, used to blank the copy on
+        // the client - which made the map disappear for a moment and come back on the next capture.
+        // Keeping the old one instead is right: a picture cut around where the train was a second ago
+        // is still a true picture of the railway, and better than nothing.
+        byte[] incoming = tag.contains(TAG_MAP) ? tag.getByteArray(TAG_MAP) : RouteMap.EMPTY;
+        if (incoming.length > 0) {
+            mapData = incoming;
+            stations = tag.contains(TAG_STATIONS)
+                    ? RouteMap.readStations(
+                            tag.getList(TAG_STATIONS, net.minecraft.nbt.Tag.TAG_COMPOUND))
+                    : List.of();
+        }
+        mapCenter = tag.contains(TAG_MAP_X)
+                ? new BlockPos(tag.getInt(TAG_MAP_X), worldPosition.getY(), tag.getInt(TAG_MAP_Z))
+                : null;
+        if (tag.contains(TAG_TRAIN_X)) {
+            trainX = tag.getInt(TAG_TRAIN_X);
+            trainZ = tag.getInt(TAG_TRAIN_Z);
+        }
+        headX = tag.getDouble(TAG_HEAD_X);
+        headZ = tag.getDouble(TAG_HEAD_Z);
+        if (tag.contains(TAG_CARS) && tag.getByteArray(TAG_CARS).length > 0) {
+            cars = RouteMap.decodeCars(tag.getByteArray(TAG_CARS));
+        }
         sent = status;
         sentRole = role;
         sentLead = roleLead;
@@ -545,7 +1502,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return "atc state=" + stateName()
                 + " cab=" + (cab == null ? "none" : cab.cabNumber())
                 + " units=" + unitsOn(blocks)
-                + " car=" + (blocks.isEmpty() ? "world" : blocks.size() + " blocks");
+                + " car=" + (blocks.isEmpty() ? "world" : blocks.size() + " blocks")
+                + " auto=" + (autoRunning
+                        ? pilot.mode() + "@" + Math.round(pilot.along()) + "/"
+                        + Math.round(pilot.along() + pilot.remaining())
+                        : "off(" + AUTO_STOP_KEYS[autoStop] + ")");
     }
 
     private String stateName() {

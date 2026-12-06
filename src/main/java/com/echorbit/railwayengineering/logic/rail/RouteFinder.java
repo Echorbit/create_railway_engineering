@@ -1,0 +1,631 @@
+package com.echorbit.railwayengineering.logic.rail;
+
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.graph.TrackEdge;
+import com.simibubi.create.content.trains.graph.TrackGraph;
+import com.simibubi.create.content.trains.graph.TrackNode;
+import com.simibubi.create.content.trains.graph.TrackNodeLocation;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Finds a way along the railway from where the train is to a named station.
+ *
+ * <p><b>Our own search, not Create's.</b> {@code Navigation} routes a {@code Train}: it reads the
+ * schedule of a Create assembly, drives {@code TravellingPoint}s and stops at {@code GlobalStation}s.
+ * A physicalised rake is none of those things - it has bogeys, a gearbox and a console - so Create's
+ * answer cannot be reused even though the graph underneath is the same. What is reused is the graph
+ * itself, which is the expensive part to get right.
+ *
+ * <p><b>A* over nodes, weighted by track length.</b> The graph is directed: {@code connectNodes}
+ * stores two edges per pair of nodes, one each way, and {@code TrackEdge.canTravelTo} answers whether
+ * a bogey arriving on one can leave on another - which is how turnouts and tight curves are kept
+ * honest without this class knowing anything about geometry. Distance is the cost because on a
+ * railway it is the cost: two routes to the same place differ by how far they run, and everything
+ * else (junctions passed, curves taken) follows from that.
+ *
+ * <p><b>The train starts on an edge, not at a node.</b> A locomotive stands in the middle of a piece
+ * of track, so the search is seeded at both ends of that piece with the distance from the train to
+ * each - and the drawn route begins at the train, not at the nearest joint.
+ *
+ * <p><b>Refusals are answers.</b> No graph, no such station, nowhere to run, and a search that ran
+ * out of budget are four different things a dispatcher needs told apart; each comes back as a route
+ * carrying a translation key rather than as null.
+ *
+ * <p><b>Server side only.</b> A track graph lives with the server's railway data; a client has nodes
+ * it cannot resolve and a sub-level whose coordinates mean nothing in the world. The plan is
+ * therefore made here and sent as a polyline.
+ */
+public final class RouteFinder {
+
+    /** The train is nowhere near a track graph. */
+    public static final String NO_GRAPH = "create_railway_engineering.atc.route.noGraph";
+    /** Nothing on the network carries that name. */
+    public static final String UNKNOWN_STATION = "create_railway_engineering.atc.route.unknown";
+    /** There is a station by that name, but no way to it from here. */
+    public static final String NO_ROUTE = "create_railway_engineering.atc.route.unreachable";
+    /** The search gave up before it found the station. */
+    public static final String TOO_FAR = "create_railway_engineering.atc.route.tooFar";
+
+    /**
+     * How many nodes one search may expand.
+     *
+     * <p>A yard is a few hundred nodes; a continent-sized network is tens of thousands, and a route
+     * across one is not what a panel on a locomotive is for. The cap is what keeps a button press
+     * from costing a second of server tick.
+     */
+    private static final int MAX_EXPANSIONS = 8000;
+
+    /** Points in the drawn line. Beyond this a reader cannot tell one more from its neighbour. */
+    private static final int MAX_POINTS = 400;
+
+    /** How far from the rails the train may stand and still count as standing on them, in blocks. */
+    public static final double OFF_TRACK = 8.0;
+
+    /** cos(30 degrees): a change of heading sharper than this is a junction, not a curve. */
+    private static final double TURN_COS = Math.cos(Math.toRadians(30));
+
+    /** Samples taken along an edge when looking for the piece the train is on. */
+    private static final int SCAN = 8;
+
+    /** A station on the network, as the window lists it. */
+    public record Place(String name, int x, int z) {
+    }
+
+    /** Where the train is: an edge, how far along it, where that is, and how far off it the train stands. */
+    private record Start(TrackGraph graph, TrackEdge edge, double t, Vec3 point, double off) {
+    }
+
+    /**
+     * One way of finishing at a station.
+     *
+     * <p>An edge point sits between two nodes, so a station can be reached from either end of its
+     * piece of track: this is one of those approaches, with the distance still to run from the node
+     * the search arrives at. Both are offered, because which is shorter depends on where the train
+     * comes from, and a station reachable only the long way round is a station a route legitimately
+     * approaches from behind.
+     */
+    private record Goal(String name, TrackEdge edge, TrackNode node, double remain, Vec3 point) {
+    }
+
+    /** One edge traversed end to end, or partly: the unit the line is built from. */
+    private record Run(TrackEdge edge, double from, double to) {
+
+        double length() {
+            return Math.abs(to - from) * edge.getLength();
+        }
+    }
+
+    /** One node on the frontier, with the edge it was entered by and the way back to the start. */
+    private static final class Arrival {
+        final TrackNode node;
+        final TrackEdge edge;
+        final double from;
+        final double cost;
+        final double rank;
+        final Arrival parent;
+
+        Arrival(TrackNode node, TrackEdge edge, double from, double cost, double rank,
+                Arrival parent) {
+            this.node = node;
+            this.edge = edge;
+            this.from = from;
+            this.cost = cost;
+            this.rank = rank;
+            this.parent = parent;
+        }
+    }
+
+    private RouteFinder() {
+    }
+
+    /**
+     * Plan a route from a point in the world to the station of that name.
+     *
+     * @param level the level the train is in; the graph is looked up in its dimension
+     * @param x     the train's east coordinate, in world blocks
+     * @param z     the train's south coordinate, in world blocks
+     * @param name  the station to run to, as the stop marker names it
+     * @return a route, a refusal, or {@link TrackRoute#NONE} when nothing was asked for
+     */
+    public static TrackRoute plan(Level level, double x, double z, String name) {
+        String goal = StationPoint.clean(name);
+        if (goal.isEmpty()) {
+            return TrackRoute.NONE;
+        }
+        if (Create.RAILWAYS == null) {
+            return TrackRoute.failed(NO_GRAPH);
+        }
+        try {
+            return search(level, x, z, goal);
+        } catch (RuntimeException e) {
+            // Create rebuilds its graphs while track is being laid, and a walk that runs into a
+            // rebuild is simply early. The next press sees a settled graph.
+            return TrackRoute.failed(NO_GRAPH);
+        }
+    }
+
+    /** Every named station, nearest first, one entry per name; server side only. */
+    public static List<Place> places(Level level, double x, double z, int limit) {
+        if (Create.RAILWAYS == null) {
+            return List.of();
+        }
+        Map<String, Place> byName = new LinkedHashMap<>();
+        Map<String, Double> distance = new LinkedHashMap<>();
+        try {
+            collect(level, x, z, byName, distance, true);
+            if (byName.isEmpty()) {
+                // Same fallback as the search: a sub-level may not report the parent dimension, and
+                // an empty destination list would be a worse answer than one measured across
+                // dimensions that only exist on paper.
+                collect(level, x, z, byName, distance, false);
+            }
+        } catch (RuntimeException e) {
+            return List.copyOf(byName.values());
+        }
+        List<Place> out = new ArrayList<>(byName.values());
+        out.sort(Comparator.comparingDouble(place -> distance.getOrDefault(place.name(),
+                Double.MAX_VALUE)));
+        return out.size() > limit ? List.copyOf(out.subList(0, limit)) : List.copyOf(out);
+    }
+
+    private static void collect(Level level, double x, double z, Map<String, Place> byName,
+                                Map<String, Double> distance, boolean sameDimension) {
+        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+            if (graph == null) {
+                continue;
+            }
+            for (StationPoint point : graph.getPoints(StationPoint.TYPE)) {
+                String name = point.name();
+                if (name == null || name.isBlank() || point.edgeLocation == null) {
+                    continue;
+                }
+                TrackNodeLocation at = point.edgeLocation.getFirst();
+                if (at == null || sameDimension && !at.getDimension().equals(level.dimension())) {
+                    continue;
+                }
+                double dx = at.getX() - x;
+                double dz = at.getZ() - z;
+                double away = dx * dx + dz * dz;
+                Double known = distance.get(name);
+                if (known != null && known <= away) {
+                    continue;
+                }
+                // One row per name: two markers on one station are two platforms of the same place,
+                // and listing them twice would offer a choice that is not a choice. The nearer
+                // platform stands for the station.
+                distance.put(name, away);
+                byName.put(name, new Place(name, at.getX(), at.getZ()));
+            }
+        }
+    }
+
+    /**
+     * The station list as it travels in the open packet.
+     *
+     * <p>Positions go as offsets from the map's origin: a list of stations can run the length of a
+     * railway, and a world coordinate would cost five bytes each where an offset costs one or two.
+     */
+    public static void writePlaces(FriendlyByteBuf buffer, List<Place> places, int originX,
+                                   int originZ) {
+        buffer.writeVarInt(places.size());
+        for (Place place : places) {
+            buffer.writeUtf(place.name());
+            buffer.writeVarInt(place.x() - originX);
+            buffer.writeVarInt(place.z() - originZ);
+        }
+    }
+
+    public static List<Place> readPlaces(FriendlyByteBuf buffer, int originX, int originZ) {
+        int count = buffer.readVarInt();
+        if (count < 0 || count > 256) {
+            return List.of();
+        }
+        List<Place> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String name = buffer.readUtf();
+            int x = buffer.readVarInt() + originX;
+            int z = buffer.readVarInt() + originZ;
+            out.add(new Place(name, x, z));
+        }
+        return List.copyOf(out);
+    }
+
+    // ------------------------------------------------------------------ the search
+
+    private static TrackRoute search(Level level, double x, double z, String name) {
+        Start start = nearestStart(level, x, z);
+        if (start == null || start.off > OFF_TRACK) {
+            return TrackRoute.failed(NO_GRAPH);
+        }
+        List<Goal> goals = goals(start.graph, name);
+        if (goals.isEmpty()) {
+            return TrackRoute.failed(UNKNOWN_STATION);
+        }
+        // Already standing on the platform's own piece of track: the route is the stretch of it
+        // between the train and the mark, and no search can find anything shorter.
+        TrackRoute direct = direct(start, goals, name);
+        if (direct != null) {
+            return direct;
+        }
+
+        PriorityQueue<Arrival> open = new PriorityQueue<>(Comparator.comparingDouble(a -> a.rank));
+        Map<TrackNode, Double> best = new IdentityHashMap<>();
+        Set<TrackNode> closed = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        TrackEdge forward = start.edge;
+        double length = forward.getLength();
+        double ahead = start.t * length;
+        seed(open, best, goals, forward.node2, forward, start.t, ahead);
+        TrackEdge backward = start.graph.getConnectionsFrom(forward.node2).get(forward.node1);
+        if (backward != null) {
+            double behind = (1 - start.t) * length;
+            seed(open, best, goals, backward.node2, backward, 1 - start.t, behind);
+        }
+
+        Arrival finish = null;
+        Goal finishAt = null;
+        double bestTotal = Double.MAX_VALUE;
+        int expansions = 0;
+        while (!open.isEmpty() && expansions < MAX_EXPANSIONS) {
+            Arrival current = open.poll();
+            if (!closed.add(current.node)) {
+                continue;
+            }
+            expansions++;
+            for (Goal goal : goals) {
+                if (goal.node != current.node || !current.edge.canTravelTo(goal.edge)) {
+                    continue;
+                }
+                double total = current.cost + goal.remain;
+                if (total < bestTotal) {
+                    bestTotal = total;
+                    finish = current;
+                    finishAt = goal;
+                }
+            }
+            // Nothing left in the queue can beat what we already have: every remaining node ranks at
+            // least this high, and a completion after it costs more still.
+            Arrival next = open.peek();
+            if (next == null || finish != null && next.rank >= bestTotal) {
+                break;
+            }
+            for (Map.Entry<TrackNode, TrackEdge> entry
+                    : start.graph.getConnectionsFrom(current.node).entrySet()) {
+                TrackEdge edge = entry.getValue();
+                TrackNode node = entry.getKey();
+                if (edge == null || edge.isInterDimensional() || node == null) {
+                    continue;
+                }
+                // The piece we arrived on is not a way onwards, and a bogey cannot leave on an edge
+                // its curve does not connect to.
+                if (node == current.edge.node1 || !current.edge.canTravelTo(edge)) {
+                    continue;
+                }
+                double cost = current.cost + edge.getLength();
+                Double known = best.get(node);
+                if (known != null && known <= cost) {
+                    continue;
+                }
+                best.put(node, cost);
+                open.add(new Arrival(node, edge, 0, cost, cost + heuristic(node, goals), current));
+            }
+        }
+
+        if (finish == null || finishAt == null) {
+            // A search that emptied its queue looked at everything reachable; one that hit the cap
+            // did not. Which of the two happened is the difference between "no way there" and
+            // "too far to try", and the dispatcher is told which.
+            return TrackRoute.failed(open.isEmpty() ? NO_ROUTE : TOO_FAR);
+        }
+        return build(start.graph, finish, finishAt, name);
+    }
+
+    /** Offer a seeded node to the frontier, unless a cheaper way to it is already known. */
+    private static void seed(PriorityQueue<Arrival> open, Map<TrackNode, Double> best,
+                             List<Goal> goals, TrackNode node, TrackEdge edge, double from,
+                             double cost) {
+        Double known = best.get(node);
+        if (known != null && known <= cost) {
+            return;
+        }
+        best.put(node, cost);
+        open.add(new Arrival(node, edge, from, cost, cost + heuristic(node, goals), null));
+    }
+
+    /** Straight-line distance from a node to the nearest way of finishing, in blocks. */
+    private static double heuristic(TrackNode node, List<Goal> goals) {
+        Vec3 at = node.getLocation().getLocation();
+        double best = Double.MAX_VALUE;
+        for (Goal goal : goals) {
+            best = Math.min(best, at.distanceTo(goal.point));
+        }
+        return best == Double.MAX_VALUE ? 0 : best;
+    }
+
+    /**
+     * The route when the train is already on the station's own edge.
+     *
+     * <p>No search: both the train and the mark are on one piece of track, so the distance between
+     * them is the distance along it and the answer is one edge. This is the case every platform stop
+     * starts in, which is why it has its own branch - the search would find the same thing, but only
+     * by walking out to a node and back, and it would count a turn at the node that is not there.
+     */
+    private static TrackRoute direct(Start start, List<Goal> goals, String name) {
+        for (Goal goal : goals) {
+            if (!sameTrack(goal.edge, start.edge)) {
+                continue;
+            }
+            double length = start.edge.getLength();
+            double goalT = goal.node == start.edge.node1 ? goal.remain / length
+                    : 1 - goal.remain / length;
+            return compose(start.graph, List.of(new Run(start.edge, start.t, goalT)), goal.point,
+                    name);
+        }
+        return null;
+    }
+
+    /** Two edges are the same piece of track when they join the same nodes, in either order. */
+    private static boolean sameTrack(TrackEdge a, TrackEdge b) {
+        return a.node1 == b.node1 && a.node2 == b.node2
+                || a.node1 == b.node2 && a.node2 == b.node1;
+    }
+
+    /** Turn the frontier's chain of edges into a line, a length and a stop. */
+    private static TrackRoute build(TrackGraph graph, Arrival finish, Goal goal, String name) {
+        List<Run> runs = new ArrayList<>();
+        for (Arrival at = finish; at != null; at = at.parent) {
+            runs.add(0, new Run(at.edge, at.from, 1));
+        }
+        double goalT = goal.remain / Math.max(1e-6, goal.edge.getLength());
+        if (goalT > 1e-3) {
+            runs.add(new Run(goal.edge, 0, Math.min(1, goalT)));
+        }
+        return compose(graph, runs, goal.point, name);
+    }
+
+    /**
+     * The last step every plan goes through: measure the runs, sample them into a line, count turns.
+     *
+     * <p>One path for both the search's answer and the trivially short one, because a route along a
+     * curve must be drawn as that curve whether it took a search to find or was under the train's
+     * nose - a two-point straight line between two points of a platform curve would cut the corner
+     * the platform is built on.
+     */
+    private static TrackRoute compose(TrackGraph graph, List<Run> runs, Vec3 mark, String name) {
+        double total = 0;
+        for (Run run : runs) {
+            total += run.length();
+        }
+
+        List<TrackRoute.Point> line = new ArrayList<>();
+        double perBlock = MAX_POINTS / Math.max(total, 1.0);
+        for (Run run : runs) {
+            double runLength = run.length();
+            if (runLength < 1e-4) {
+                continue;
+            }
+            int pieces = (int) Math.max(1, Math.min(10, Math.round(runLength * perBlock)));
+            for (int i = 0; i <= pieces; i++) {
+                double t = run.from + (run.to - run.from) * i / pieces;
+                Vec3 point = run.edge.getPosition(graph, t);
+                if (point != null) {
+                    append(line, point);
+                }
+            }
+        }
+
+        int turns = 0;
+        for (int i = 0; i + 1 < runs.size(); i++) {
+            if (runs.get(i).length() < 1e-3 || runs.get(i + 1).length() < 1e-3) {
+                continue;
+            }
+            Vec3 out = tangent(graph, runs.get(i), runs.get(i).to, -1);
+            Vec3 in = tangent(graph, runs.get(i + 1), runs.get(i + 1).from, 1);
+            if (out != null && in != null && out.dot(in) < TURN_COS) {
+                turns++;
+            }
+        }
+
+        return new TrackRoute(
+                List.of(new TrackRoute.Stop(name, total, mark.x, mark.z)),
+                List.copyOf(line), total, runs.size(), turns, null);
+    }
+
+    /** Add a point unless it lands on the one before it, which would only cost bytes. */
+    private static void append(List<TrackRoute.Point> line, Vec3 point) {
+        if (!line.isEmpty()) {
+            TrackRoute.Point last = line.get(line.size() - 1);
+            double dx = point.x - last.x();
+            double dz = point.z - last.z();
+            if (dx * dx + dz * dz < 0.0625) {
+                return;
+            }
+        }
+        line.add(new TrackRoute.Point(point.x, point.z));
+    }
+
+    /** The direction the line is heading as it leaves (sign -1) or enters (sign 1) a fraction. */
+    private static Vec3 tangent(TrackGraph graph, Run run, double at, int sign) {
+        double length = run.edge.getLength();
+        if (length < 1e-4) {
+            return null;
+        }
+        double step = Math.min(0.25, 2.0 / length);
+        double other = Math.max(0, Math.min(1, at + sign * step));
+        if (Math.abs(other - at) < 1e-5) {
+            return null;
+        }
+        Vec3 here = run.edge.getPosition(graph, at);
+        Vec3 there = run.edge.getPosition(graph, other);
+        if (here == null || there == null) {
+            return null;
+        }
+        Vec3 direction = there.subtract(here);
+        return direction.lengthSqr() < 1e-8 ? null : direction.normalize();
+    }
+
+    /**
+     * Every way of finishing at a station of this name, on this graph.
+     *
+     * <p>Two per station point: one arriving from the first node of its edge, one from the second. The
+     * point's {@code position} is measured between the two, so the distance still to run is
+     * {@code position * length} from one end and {@code (1 - position) * length} from the other.
+     */
+    private static List<Goal> goals(TrackGraph graph, String name) {
+        List<Goal> found = new ArrayList<>();
+        for (StationPoint point : graph.getPoints(StationPoint.TYPE)) {
+            if (point == null || !name.equals(point.name()) || point.edgeLocation == null) {
+                continue;
+            }
+            TrackNode first = graph.locateNode(point.edgeLocation.getFirst());
+            TrackNode second = graph.locateNode(point.edgeLocation.getSecond());
+            if (first == null || second == null) {
+                continue;
+            }
+            double position = Math.max(0, Math.min(1, point.position));
+            TrackEdge forward = graph.getConnectionsFrom(first).get(second);
+            TrackEdge backward = graph.getConnectionsFrom(second).get(first);
+            // The mark's own point on the track, taken from whichever edge exists: the two are the
+            // same curve seen from opposite ends, and the station is at the same place on it.
+            Vec3 mark = forward != null ? forward.getPosition(graph, position)
+                    : backward == null ? null : backward.getPosition(graph, 1 - position);
+            if (mark == null) {
+                continue;
+            }
+            if (forward != null) {
+                found.add(new Goal(name, forward, first, position * forward.getLength(), mark));
+            }
+            if (backward != null) {
+                found.add(new Goal(name, backward, second, (1 - position) * backward.getLength(),
+                        mark));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The piece of track the train is standing on, and how far along it.
+     *
+     * <p>Sampled rather than solved: an edge's shape is a bezier and there is no closed form for the
+     * nearest point on one, so the edge is walked at eighths and then refined around the winner. An
+     * eighth of a short edge is a couple of blocks and the refinement takes it to under one - which
+     * is finer than a car's centre is known to anyway.
+     */
+    private static Start nearestStart(Level level, double x, double z) {
+        Start strict = nearestStart(level, x, z, true);
+        // A unit fitted to a car sits in a Sable sub-level, and whether that level reports the parent
+        // dimension or a dimension of its own is Sable's business, not this mod's. If the strict pass
+        // finds nothing, the same walk without the dimension filter is the answer that cannot be
+        // wrong about which graphs exist - only about which ones are nearby, and the distance already
+        // settles that.
+        return strict != null ? strict : nearestStart(level, x, z, false);
+    }
+
+    private static Start nearestStart(Level level, double x, double z, boolean sameDimension) {
+        Start best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+            if (graph == null || graph.isEmpty()) {
+                continue;
+            }
+            for (TrackNodeLocation location : graph.getNodes()) {
+                if (sameDimension && !level.dimension().equals(location.getDimension())) {
+                    continue;
+                }
+                TrackNode node = graph.locateNode(location);
+                if (node == null) {
+                    continue;
+                }
+                for (TrackEdge edge : graph.getConnectionsFrom(node).values()) {
+                    if (edge == null || edge.isInterDimensional() || edge.node1 == null
+                            || edge.node2 == null) {
+                        continue;
+                    }
+                    // Each pair of nodes holds two edges; keep the one starting at the lower id so
+                    // the same piece is not sampled twice.
+                    if (edge.node1.getNetId() > edge.node2.getNetId()) {
+                        continue;
+                    }
+                    double length = edge.getLength();
+                    if (length < 0.5) {
+                        continue;
+                    }
+                    // No point on a curve is further from an end than the curve is long, so an edge
+                    // whose nearer end is beyond that cannot hold the train.
+                    Vec3 a = edge.node1.getLocation().getLocation();
+                    Vec3 b = edge.node2.getLocation().getLocation();
+                    double reach = length + OFF_TRACK;
+                    if (horizontal(a.x - x, a.z - z) > reach && horizontal(b.x - x, b.z - z) > reach) {
+                        continue;
+                    }
+                    double hit = scan(graph, edge, x, z);
+                    if (hit < 0) {
+                        continue;
+                    }
+                    Vec3 point = edge.getPosition(graph, hit);
+                    if (point == null) {
+                        continue;
+                    }
+                    double off = horizontal(point.x - x, point.z - z);
+                    if (off < bestDistance) {
+                        bestDistance = off;
+                        best = new Start(graph, edge, hit, point, off);
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The fraction along an edge nearest to a point in the world, refined to under a block. */
+    private static double scan(TrackGraph graph, TrackEdge edge, double x, double z) {
+        double best = -1;
+        double bestDistance = Double.MAX_VALUE;
+        for (int i = 0; i <= SCAN; i++) {
+            double t = (double) i / SCAN;
+            Vec3 point = edge.getPosition(graph, t);
+            if (point == null) {
+                continue;
+            }
+            double distance = horizontal(point.x - x, point.z - z);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = t;
+            }
+        }
+        if (best < 0) {
+            return -1;
+        }
+        double span = 1.0 / SCAN;
+        double low = Math.max(0, best - span);
+        double high = Math.min(1, best + span);
+        for (int i = 0; i <= SCAN; i++) {
+            double t = low + (high - low) * i / SCAN;
+            Vec3 point = edge.getPosition(graph, t);
+            if (point == null) {
+                continue;
+            }
+            double distance = horizontal(point.x - x, point.z - z);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = t;
+            }
+        }
+        return best;
+    }
+
+    private static double horizontal(double dx, double dz) {
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+}

@@ -43,14 +43,51 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class RouteMap {
 
-    /** Half the width of the picture, in blocks. */
-    public static final int RADIUS = 128;
+    /** Half the width of the picture, in blocks, when nothing else is asked for. */
+    public static final int RADIUS = 256;
 
-    /** Bumped when the byte layout changes, so an old saved picture is thrown away rather than read. */
-    public static final byte VERSION = 1;
+    /**
+     * The widest picture a window may ask for, in blocks.
+     *
+     * <p><b>Why this is a request and not a constant.</b> The first version cut every picture at a
+     * fixed two hundred and fifty-six blocks, which is about the length of a large station. A window
+     * that can show eight hundred blocks across then showed a track that stopped a third of the way
+     * to its edge - not because the railway ended, but because the bytes did. The reader can see
+     * further, so the reader has to be able to ask for further.
+     *
+     * <p>A thousand blocks is the ceiling: past it a segment every four blocks is more bytes than a
+     * panel is worth, and the answer to "I want to see the whole network" is the network map, not
+     * this window.
+     */
+    public static final int MAX_RADIUS = 1024;
 
-    /** Longest track drawn, in segments. Four bytes per segment plus the version byte. */
-    private static final int MAX_SEGMENTS = 160;
+    /** The narrowest picture worth cutting; below this the window is better off keeping one. */
+    public static final int MIN_RADIUS = 128;
+
+    /**
+     * Bumped when the byte layout changes, so an old saved picture is thrown away rather than read.
+     *
+     * <p>2: coordinates are signed shorts at one block per step, not bytes scaled to the radius. The
+     * old layout spent a byte per coordinate by definition, which forced the step to grow with the
+     * reach - at a two-hundred-block radius a step was a block and a half, enough to make a curve
+     * into a staircase on a window that zooms out that far.
+     */
+    public static final byte VERSION = 2;
+
+    /**
+     * Longest track drawn, in segments, for a picture of a given reach.
+     *
+     * <p>Eight bytes per segment. The budget used to be a flat hundred and sixty, which is about a
+     * hundred and sixty blocks of plain line: on a window zoomed out to four hundred metres the
+     * track simply stopped a third of the way across, as if the railway ended there. A flat budget
+     * cannot serve pictures of different sizes - it either starves a wide one or wastes a narrow
+     * one - so it now follows the reach: three segments per block of radius, which draws a line
+     * right through the picture, capped so a thousand-block reach is a thirty-kilobyte packet and no
+     * more.
+     */
+    private static int budget(int radius) {
+        return Math.max(640, Math.min(4096, radius * 3));
+    }
 
     /** Stations carried alongside the picture; more than a reader can hold at once is noise. */
     public static final int MAX_STATIONS = 12;
@@ -74,6 +111,77 @@ public final class RouteMap {
     private record Candidate(TrackGraph graph, TrackEdge edge, double distance) {
     }
 
+    /**
+     * One car, as the stretch of railway it stands on.
+     *
+     * <p><b>Two points, because a car is rigid.</b> A car is one Sable sub-level joined to its
+     * neighbours by couplers, not by hinges: whatever curve the line takes, that car is a straight
+     * body and its footprint on the ground is the segment between its front and rear bogey. So the
+     * whole train's occupation is a run of segments, one per car, and drawing them is drawing where
+     * the train actually is - no interpolation, no assumed length, nothing that has to agree with a
+     * blueprint.
+     *
+     * <p>Offsets are from the train's own centre rather than world coordinates: the reader draws
+     * from wherever the train is now, so a copy that arrives a second late still puts the train in
+     * the right place and only misplaces its ends by however far it curved in that second.
+     */
+    public record Car(float dx0, float dz0, float dx1, float dz1) {
+    }
+
+    /** Fixed-point scale for car offsets: an eighth of a block is finer than any map draws. */
+    private static final float CAR_SCALE = 8f;
+
+    public static byte[] encodeCars(List<Car> cars) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(VERSION);
+        out.write(cars.size());
+        for (Car car : cars) {
+            for (float value : new float[]{car.dx0(), car.dz0(), car.dx1(), car.dz1()}) {
+                int scaled = Math.round(value * CAR_SCALE);
+                // Zig-zag, because a car behind the centre has negative offsets and a plain varint
+                // would spend five bytes on every one of them.
+                int zigzag = (scaled << 1) ^ (scaled >> 31);
+                while ((zigzag & ~0x7F) != 0) {
+                    out.write((zigzag & 0x7F) | 0x80);
+                    zigzag >>>= 7;
+                }
+                out.write(zigzag);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    public static List<Car> decodeCars(byte[] data) {
+        if (data == null || data.length < 2 || data[0] != VERSION) {
+            return List.of();
+        }
+        List<Car> out = new ArrayList<>();
+        int count = data[1] & 0xFF;
+        int at = 2;
+        for (int car = 0; car < count; car++) {
+            float[] values = new float[4];
+            for (int i = 0; i < 4; i++) {
+                int zigzag = 0;
+                int shift = 0;
+                while (at < data.length) {
+                    int b = data[at++] & 0xFF;
+                    zigzag |= (b & 0x7F) << shift;
+                    if ((b & 0x80) == 0) {
+                        break;
+                    }
+                    shift += 7;
+                    if (shift > 28) {
+                        break;
+                    }
+                }
+                int scaled = (zigzag >>> 1) ^ -(zigzag & 1);
+                values[i] = scaled / CAR_SCALE;
+            }
+            out.add(new Car(values[0], values[1], values[2], values[3]));
+        }
+        return out;
+    }
+
     private RouteMap() {
     }
 
@@ -83,11 +191,26 @@ public final class RouteMap {
      * @return the encoded picture; {@link #EMPTY} when there is no graph at all
      */
     public static byte[] capture(BlockPos origin) {
+        return capture(origin, RADIUS);
+    }
+
+    /**
+     * Draw the track within {@code radius} of a point, as flat segments.
+     *
+     * <p>The reach is the caller's because the reader's is: a window showing eight hundred blocks
+     * asks for four hundred and fifty, a desk thumbnail showing a hundred asks for sixty. Cutting
+     * every picture at one fixed radius is what made the window look as if the railway ended in the
+     * middle of it.
+     *
+     * @param radius half the width of the picture, in blocks; clamped to
+     *               {@link #MIN_RADIUS}..{@link #MAX_RADIUS}
+     */
+    public static byte[] capture(BlockPos origin, int radius) {
         if (Create.RAILWAYS == null) {
             return EMPTY;
         }
         try {
-            return walk(origin);
+            return walk(origin, Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius)));
         } catch (RuntimeException e) {
             // Create rebuilds its graphs while track is being laid, and a walk that runs into the
             // rebuild is simply early. The next pass, five seconds out, sees a settled graph.
@@ -95,7 +218,7 @@ public final class RouteMap {
         }
     }
 
-    private static byte[] walk(BlockPos origin) {
+    private static byte[] walk(BlockPos origin, int radius) {
         int ox = origin.getX();
         int oz = origin.getZ();
 
@@ -108,7 +231,7 @@ public final class RouteMap {
                 // Nodes further out than the reach are skipped before the edge walk: an edge whose
                 // both ends are outside the picture is not worth fetching, and the reach is wider
                 // than the radius so that an edge crossing the edge of the picture still appears.
-                if (!within(loc.getX(), loc.getZ(), ox, oz, RADIUS * 2)) {
+                if (!within(loc.getX(), loc.getZ(), ox, oz, radius * 2)) {
                     continue;
                 }
                 TrackNode node = graph.locateNode(loc);
@@ -126,7 +249,7 @@ public final class RouteMap {
                         continue;
                     }
                     double distance = midDistance(graph, edge, ox, oz);
-                    if (distance <= RADIUS) {
+                    if (distance <= radius) {
                         candidates.add(new Candidate(graph, edge, distance));
                     }
                 }
@@ -139,7 +262,7 @@ public final class RouteMap {
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(VERSION);
-        int budget = MAX_SEGMENTS;
+        int budget = budget(radius);
         for (Candidate candidate : candidates) {
             int pieces = pieces(candidate.edge.getLength());
             if (budget < pieces) {
@@ -156,25 +279,28 @@ public final class RouteMap {
                 // A piece that runs outside the picture is dropped rather than clamped: clamping
                 // would hold it against the frame and draw a line along the edge where the track
                 // actually leaves.
-                if (outside(from.x - ox) || outside(from.z - oz)
-                        || outside(to.x - ox) || outside(to.z - oz)) {
+                if (outside(from.x - ox, radius) || outside(from.z - oz, radius)
+                        || outside(to.x - ox, radius) || outside(to.z - oz, radius)) {
                     continue;
                 }
-                out.write(quantise(from.x - ox));
-                out.write(quantise(from.z - oz));
-                out.write(quantise(to.x - ox));
-                out.write(quantise(to.z - oz));
-            }
+                writeCoord(out, from.x - ox);
+                writeCoord(out, from.z - oz);
+                writeCoord(out, to.x - ox);
+                writeCoord(out, to.z - oz);            }
         }
         return out.toByteArray();
     }
 
-    /** How many straight pieces one edge is drawn as: long edges and curves need more. */
+    /**
+     * How many straight pieces one edge is drawn as: long edges and curves need more.
+     *
+     * <p>Four blocks a piece at every scale, capped so a single very long edge cannot eat the whole
+     * budget. The old rule - four pieces for anything over twenty-four blocks - was written for a
+     * one-block step, where a six-block piece was the finest the picture could show anyway; with a
+     * one-block step now, it is the piece length that has to come down instead.
+     */
     private static int pieces(double length) {
-        if (length > 24.0) {
-            return 4;
-        }
-        return length > 8.0 ? 2 : 1;
+        return (int) Math.max(1, Math.min(16, Math.ceil(length / 4.0)));
     }
 
     /**
@@ -201,17 +327,28 @@ public final class RouteMap {
      * kind would be wrong about where a train can stop.
      */
     public static List<Station> stations(BlockPos origin) {
+        return stations(origin, RADIUS);
+    }
+
+    /**
+     * Every station within the picture, nearest first, for a picture of a given reach.
+     *
+     * <p>The reach follows the picture rather than being fixed: a window zoomed out to a thousand
+     * blocks would otherwise be ringed by an empty margin the lines had been cut for and the station
+     * markers had not.
+     */
+    public static List<Station> stations(BlockPos origin, int radius) {
         if (Create.RAILWAYS == null) {
             return List.of();
         }
         try {
-            return findStations(origin);
+            return findStations(origin, Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, radius)));
         } catch (RuntimeException e) {
             return List.of();
         }
     }
 
-    private static List<Station> findStations(BlockPos origin) {
+    private static List<Station> findStations(BlockPos origin, int radius) {
         int ox = origin.getX();
         int oz = origin.getZ();
         List<Station> found = new ArrayList<>();
@@ -220,10 +357,10 @@ public final class RouteMap {
                 continue;
             }
             for (StationPoint own : graph.getPoints(StationPoint.TYPE)) {
-                addStation(found, own.getBlockEntityPos(), own.name(), true, ox, oz);
+                addStation(found, own.getBlockEntityPos(), own.name(), true, ox, oz, radius);
             }
             for (GlobalStation station : graph.getPoints(EdgePointType.STATION)) {
-                addStation(found, station.getBlockEntityPos(), station.name, false, ox, oz);
+                addStation(found, station.getBlockEntityPos(), station.name, false, ox, oz, radius);
             }
         }
         found.sort(Comparator.comparingDouble(Station::distance));
@@ -233,34 +370,47 @@ public final class RouteMap {
     }
 
     private static void addStation(List<Station> into, BlockPos at, String name, boolean own,
-                                   int ox, int oz) {
+                                   int ox, int oz, int radius) {
         if (at == null || name == null || name.isBlank()) {
             return;
         }
         int dx = at.getX() - ox;
         int dz = at.getZ() - oz;
-        if ((double) dx * dx + (double) dz * dz > (double) RADIUS * RADIUS) {
+        if ((double) dx * dx + (double) dz * dz > (double) radius * radius) {
             return;
         }
         into.add(new Station(name, dx, dz, own));
     }
 
-    /** Read one segment of the picture: {@code {x0, z0, x1, z1}} from {@code at}, in blocks. */
-    public static float[] segment(byte[] picture, int at) {
+    /** Bytes one segment occupies: four coordinates of two bytes each. */
+    private static final int BYTES_PER_SEGMENT = 8;
+
+    /**
+     * Read segment {@code index} of the picture: {@code {x0, z0, x1, z1}} in blocks.
+     *
+     * <p><b>Indexed, not offset.</b> This used to take a byte offset, and both readers multiplied
+     * by four instead of eight - the width of two coordinates rather than of a segment. Every
+     * second read then started in the middle of a segment and finished in the next one, which drew
+     * a line from the end of one piece of track to the start of an unrelated piece. On screen that
+     * is long diagonals and triangles crossing the yard, and half the track missing. The offset is
+     * this class's business, so callers now hand in a segment number and cannot get it wrong.
+     */
+    public static float[] segment(byte[] picture, int index) {
+        int at = 1 + index * BYTES_PER_SEGMENT;
         return new float[]{
-                picture[at] * RADIUS / 127f,
-                picture[at + 1] * RADIUS / 127f,
-                picture[at + 2] * RADIUS / 127f,
-                picture[at + 3] * RADIUS / 127f,
+                readCoord(picture, at),
+                readCoord(picture, at + 2),
+                readCoord(picture, at + 4),
+                readCoord(picture, at + 6),
         };
     }
 
     /** How many complete segments a picture holds. */
     public static int segments(byte[] picture) {
-        if (picture == null || picture.length < 5 || picture[0] != VERSION) {
+        if (picture == null || picture.length < 1 + BYTES_PER_SEGMENT || picture[0] != VERSION) {
             return 0;
         }
-        return (picture.length - 1) / 4;
+        return (picture.length - 1) / BYTES_PER_SEGMENT;
     }
 
     public static byte[] encodeStations(List<Station> stations) {
@@ -271,8 +421,8 @@ public final class RouteMap {
             byte[] name = station.name().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             out.write(Math.min(name.length, 120));
             out.write(name, 0, Math.min(name.length, 120));
-            out.write(quantise(station.dx()));
-            out.write(quantise(station.dz()));
+            writeCoord(out, station.dx());
+            writeCoord(out, station.dz());
             out.write(station.own() ? 1 : 0);
         }
         return out.toByteArray();
@@ -281,16 +431,17 @@ public final class RouteMap {
     public static List<Station> decodeStations(byte[] data) {
         List<Station> out = new ArrayList<>();
         int at = 0;
-        while (at + 4 <= data.length) {
+        while (at < data.length) {
             int length = data[at++] & 0xFF;
-            if (at + length + 3 > data.length) {
+            if (at + length + 5 > data.length) {
                 break;
             }
             String name = new String(data, at, length, java.nio.charset.StandardCharsets.UTF_8);
             at += length;
-            int dx = data[at++] * RADIUS / 127;
-            int dz = data[at++] * RADIUS / 127;
-            boolean own = data[at++] != 0;
+            int dx = readCoord(data, at);
+            int dz = readCoord(data, at + 2);
+            boolean own = data[at + 4] != 0;
+            at += 5;
             out.add(new Station(name, dx, dz, own));
         }
         return out;
@@ -302,8 +453,8 @@ public final class RouteMap {
         for (Station station : stations) {
             CompoundTag tag = new CompoundTag();
             tag.putString("n", station.name());
-            tag.putByte("x", quantise(station.dx()));
-            tag.putByte("z", quantise(station.dz()));
+            tag.putShort("x", (short) station.dx());
+            tag.putShort("z", (short) station.dz());
             tag.putBoolean("o", station.own());
             list.add(tag);
         }
@@ -314,9 +465,7 @@ public final class RouteMap {
         List<Station> out = new ArrayList<>(list.size());
         for (int i = 0; i < list.size(); i++) {
             CompoundTag tag = list.getCompound(i);
-            out.add(new Station(tag.getString("n"),
-                    tag.getByte("x") * RADIUS / 127,
-                    tag.getByte("z") * RADIUS / 127,
+            out.add(new Station(tag.getString("n"), tag.getShort("x"), tag.getShort("z"),
                     tag.getBoolean("o")));
         }
         return out;
@@ -328,12 +477,25 @@ public final class RouteMap {
         return dx * dx + dz * dz <= (double) reach * reach;
     }
 
-    private static boolean outside(double delta) {
-        return Math.abs(delta) > RADIUS;
+    private static boolean outside(double delta, int radius) {
+        return Math.abs(delta) > radius;
     }
 
-    private static byte quantise(double delta) {
-        long scaled = Math.round(delta * 127.0 / RADIUS);
-        return (byte) Math.max(-127, Math.min(127, scaled));
+    /**
+     * One coordinate, as a little-endian short at a step of one block.
+     *
+     * <p>The step no longer depends on the reach. Scaled bytes made sense while the picture was a
+     * small inset on a desk: a hundred and twenty-eight blocks across, a step of one; the same
+     * encoding at four times the reach would draw a curve as a staircase, which is exactly what a
+     * window zoomed out is most likely to be looking at.
+     */
+    private static void writeCoord(ByteArrayOutputStream out, double delta) {
+        int value = (int) Math.round(Math.max(-RADIUS, Math.min(RADIUS, delta)));
+        out.write(value & 0xFF);
+        out.write((value >> 8) & 0xFF);
+    }
+
+    private static short readCoord(byte[] data, int at) {
+        return (short) ((data[at] & 0xFF) | (data[at + 1] & 0xFF) << 8);
     }
 }
