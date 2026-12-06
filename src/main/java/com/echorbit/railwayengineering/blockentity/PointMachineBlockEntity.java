@@ -41,6 +41,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleInformation {
 
     private static final String TAG_SWITCH = "switchPos";
+    private static final String TAG_EXPLICIT = "switchChosen";
     private static final String TAG_TARGET = "target";
 
     /**
@@ -86,6 +87,17 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     /** Where the switch this machine drives stands; null until one has been found. */
     private BlockPos switchPos;
 
+    /**
+     * Whether {@link #switchPos} was chosen by a player rather than found by the sweep.
+     *
+     * <p>A chosen switch is not held to {@link #REACH}. The reach exists to keep a blind sweep from
+     * adopting a turnout the player was not looking at; it has no business overriding a player who
+     * pointed at one and walked twenty blocks to put the box down. The switch still has to exist, and
+     * it is still re-checked every second, so a chosen switch that is picked up is noticed and the
+     * machine goes back to sweeping.
+     */
+    private boolean explicit;
+
     private int target = TARGET_NONE;
 
     private int timer;
@@ -104,6 +116,35 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     /** The switch this machine drives; null when it has not found one. */
     public BlockPos switchPos() {
         return switchPos;
+    }
+
+    /** Whether this machine is bound to a switch at all. */
+    public boolean bound() {
+        return switchPos != null;
+    }
+
+    /**
+     * Take the switch the player chose with the item, before the block was ever placed.
+     *
+     * <p><b>No reach test, one existence test.</b> The choice is the strongest evidence there is
+     * about which turnout was meant, so the distance rule is dropped here and only "is there a switch
+     * there at all" is asked - a stale stack pointing at a switch that has since been removed must
+     * not bind a machine to nothing.
+     */
+    public void adopt(BlockPos pos) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || pos == null) {
+            return;
+        }
+        if (!SimuRailBridge.isSwitchAt(level, pos)) {
+            return;
+        }
+        switchPos = pos.immutable();
+        explicit = true;
+        setChanged();
+        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
+                Block.UPDATE_CLIENTS);
+        serve(level);
     }
 
     /**
@@ -245,19 +286,24 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // with a blueprint arrives carrying the original's position, and that switch still exists -
         // it is simply on the other side of the map. Without the reach test two machines would drive
         // one switch, and the one further away would win whenever it served last.
-        if (switchPos != null && near(switchPos) && SimuRailBridge.isSwitchAt(level, switchPos)) {
+        if (switchPos != null && (explicit || near(switchPos))
+                && SimuRailBridge.isSwitchAt(level, switchPos)) {
             return;
         }
-        if (switchPos != null && !near(switchPos)) {
+        if (switchPos != null && !explicit && !near(switchPos)) {
             switchPos = null;
         }
         BlockPos found = findSwitch(level);
         if (found == null) {
             switchPos = null;
+            explicit = false;
             setChanged();
             return;
         }
         switchPos = found;
+        // Found by the sweep, so the old choice is spent: a machine that keeps "chosen" set would
+        // refuse to give up a position the player had picked for a switch that is no longer there.
+        explicit = false;
         setChanged();
         level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(),
                 Block.UPDATE_CLIENTS);
@@ -317,7 +363,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         }
         // A switch out of reach is forgotten rather than merely skipped: the look that follows picks
         // the one this machine actually stands beside.
-        if (!near(switchPos)) {
+        if (!explicit && !near(switchPos)) {
             switchPos = null;
             setChanged();
             setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
@@ -403,6 +449,16 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     private Component switchRow() {
+        // Two different faults, said differently. "No switch within eight blocks" is what a player
+        // reads when they simply have not put one down yet - and the thing to put down is not this
+        // mod's block but SimuRail's track switch, which is the only object in the game that carries
+        // a turnout's position. Saying just "no switch" sent a player looking for a block of ours
+        // that does not exist; saying "SimuRail is not installed" is a different job again.
+        if (!SimuRailBridge.present()) {
+            return Component.translatable(
+                            "create_railway_engineering.goggles.point_machine.no_simurail")
+                    .withStyle(ChatFormatting.DARK_GRAY);
+        }
         if (switchPos == null) {
             return Component.translatable("create_railway_engineering.goggles.point_machine.lost")
                     .withStyle(ChatFormatting.DARK_GRAY);
@@ -419,6 +475,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt(TAG_TARGET, target);
+        tag.putBoolean(TAG_EXPLICIT, explicit);
         if (switchPos != null) {
             tag.putLong(TAG_SWITCH, switchPos.asLong());
         }
@@ -429,5 +486,6 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         super.loadAdditional(tag, registries);
         target = tag.contains(TAG_TARGET) ? tag.getInt(TAG_TARGET) : TARGET_NONE;
         switchPos = tag.contains(TAG_SWITCH) ? BlockPos.of(tag.getLong(TAG_SWITCH)) : null;
+        explicit = tag.getBoolean(TAG_EXPLICIT);
     }
 }

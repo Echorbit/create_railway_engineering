@@ -49,6 +49,7 @@ public class CreateRailwayEngineering {
         ModBlockEntities.TYPES.register(modBus);
         ModMenus.MENUS.register(modBus);
         ModCreativeTab.TABS.register(modBus);
+        com.echorbit.railwayengineering.registry.ModDataComponents.COMPONENTS.register(modBus);
 
         // Force the station point's class to load now, not at the first stop marker. Its static
         // initialiser is the registration, and Create looks a point's type up by id while it is

@@ -2,6 +2,7 @@ package com.echorbit.railwayengineering.registry;
 
 import com.echorbit.railwayengineering.CreateRailwayEngineering;
 import com.echorbit.railwayengineering.item.DescribedBlockItem;
+import com.echorbit.railwayengineering.item.PointMachineItem;
 import com.echorbit.railwayengineering.item.DescribedTrackItem;
 import com.echorbit.railwayengineering.item.RetarderPotItem;
 import com.echorbit.railwayengineering.item.RetarderTrackItem;
@@ -94,7 +95,7 @@ public final class ModItems {
      * route needs.
      */
     public static final DeferredHolder<Item, BlockItem> POINT_MACHINE =
-            ITEMS.register("point_machine", () -> new DescribedBlockItem(
+            ITEMS.register("point_machine", () -> new PointMachineItem(
                     ModBlocks.POINT_MACHINE.get(), new Item.Properties()));
 
     private ModItems() {

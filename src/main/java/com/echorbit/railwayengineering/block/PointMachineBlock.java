@@ -2,12 +2,16 @@ package com.echorbit.railwayengineering.block;
 
 import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
+import com.echorbit.railwayengineering.registry.ModDataComponents;
 import com.mojang.serialization.MapCodec;
 import com.simibubi.create.foundation.block.IBE;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -202,6 +206,40 @@ public class PointMachineBlock extends HorizontalDirectionalBlock implements IBE
         int target = player.isShiftKeyDown() ? machine.clearTarget() : machine.cycleTarget();
         player.displayClientMessage(machine.targetLine(target), true);
         return InteractionResult.CONSUME;
+    }
+
+    /**
+     * Bind the machine to the switch the player chose with the item, if they chose one.
+     *
+     * <p><b>The choice is spent once placed, and that is on purpose.</b> A stack carrying a switch
+     * is a stack that has not been used yet; leaving the component in place would make the next
+     * machine built from the same stack bind to the same turnout silently. The report is the part a
+     * player needs: either the box took the switch, or the switch they picked is gone and the box is
+     * back to looking for one by itself - which is a different fault, and worth saying out loud
+     * rather than leaving to a lamp four times a second later.
+     */
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer,
+                            ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (level.isClientSide) {
+            return;
+        }
+        BlockPos chosen = stack.get(ModDataComponents.SWITCH_TARGET.get());
+        if (chosen == null) {
+            return;
+        }
+        if (!(level.getBlockEntity(pos) instanceof PointMachineBlockEntity machine)) {
+            return;
+        }
+        machine.adopt(chosen);
+        if (placer instanceof Player player) {
+            player.displayClientMessage(machine.bound()
+                            ? Component.translatable("create_railway_engineering.point_machine.bound",
+                                    chosen.getX(), chosen.getY(), chosen.getZ())
+                            : Component.translatable("create_railway_engineering.point_machine.missing"),
+                    true);
+        }
     }
 
     @Override

@@ -17,6 +17,15 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A point machine is aimed, not left to guess.** The box used to sweep eight blocks for a switch
+  and adopt the nearest one, which is a guess: a player who read "no switch within eight blocks" had
+  nothing to act on, and one with two turnouts in reach could not say which was meant. It is now
+  chosen first and placed second, the way SimuRail's own track switch works: right-click that switch
+  - or the rails over the points - to choose it, then place the machine, and the choice travels on
+  the stack so picking the box up does not lose it. A chosen switch is not held to the eight-block
+  reach; a sneak-right-click skips choosing and falls back to the sweep for anyone who would rather
+  build first and aim later.
+
 - **A locomotive can be cut out of the train pipe, as well as out of the drive.** Traction isolation
   made an engine into a wagon; a real machine has a second, independent switch that takes its brake
   out of the train pipe, and the two combinations are both wanted - a unit with a seized brake is cut
