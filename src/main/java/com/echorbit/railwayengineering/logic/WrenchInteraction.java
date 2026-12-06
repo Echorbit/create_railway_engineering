@@ -4,12 +4,10 @@ import com.echorbit.railwayengineering.block.RetarderPotBlock;
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
 import com.echorbit.railwayengineering.block.SectionSensorBlock;
 import com.echorbit.railwayengineering.block.SensorTrackBlock;
-import com.echorbit.railwayengineering.block.StopMarkerBlock;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.SectionSensorBlockEntity;
 import com.echorbit.railwayengineering.blockentity.SensorTrackBlockEntity;
-import com.echorbit.railwayengineering.blockentity.StopMarkerBlockEntity;
 import com.echorbit.railwayengineering.registry.ModItems;
 import com.simibubi.create.AllSoundEvents;
 import com.simibubi.create.content.equipment.wrench.WrenchItem;
@@ -111,22 +109,6 @@ public final class WrenchInteraction {
             return;
         }
 
-        // ---------------------------------------------------------- Stop marker
-        if (state.getBlock() instanceof StopMarkerBlock) {
-            // Sneak is Create's "pick the block up" gesture, so it is left alone. Not sneaking
-            // cycles the deceleration step: it is the one number a driver tunes against the ground,
-            // and it is easier to click four steps than to type a value into anything.
-            if (player != null && player.isShiftKeyDown()) {
-                return;
-            }
-            event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.SUCCESS);
-            if (!level.isClientSide && level.getBlockEntity(pos) instanceof StopMarkerBlockEntity marker) {
-                announceDecel(level, pos, player, marker.cycleStep());
-            }
-            return;
-        }
-
         // ---------------------------------------------------------- Track-mounted pot
         if (!(state.getBlock() instanceof RetarderTrackBlock)) {
             return;
@@ -211,16 +193,6 @@ public final class WrenchInteraction {
     }
 
     /** Feedback after a deceleration step change. */
-    private static void announceDecel(Level level, BlockPos pos, Player player, double decel) {
-        AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
-        if (player == null) {
-            return;
-        }
-        player.displayClientMessage(
-                Component.translatable("message.create_railway_engineering.stop_decel",
-                        String.format(Locale.ROOT, "%.1f", decel)), true);
-    }
-
     /** Take off a pot that was fitted afterwards: swap the block back to Create's plain straight track and drop one pot. */
     private static void unmount(Level level, BlockPos pos, BlockState state, Player player) {
         // A real bezier connection on this block means hands off: removing the block entity would tear the

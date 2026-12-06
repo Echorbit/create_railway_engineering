@@ -31,34 +31,35 @@ import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackShape;
 
 /**
- * A <b>stop marker</b>: one point on a track where a train has to come to a stand.
+ * A <b>stop marker</b>: a named place on a track, so that a timetable has somewhere to aim.
  *
- * <p>This is the platform stop board, not a signal. It carries no aspect and grants no authority; it
- * says "the head of the train stops here", and while a train approaches it, the block entity brakes
- * the train along a deceleration curve. It exists because braking was already the one thing this mod
- * could do to a physicalised train, and a fixed-distance brake (what a retarder is) cannot stop a
- * train <i>on a mark</i>: at 5 m/s and at 20 m/s the same retarder needs very different distances,
- * and it has no idea where the platform edge is.
+ * <p><b>A sign, not a brake.</b> The marker used to stop every train that came within two hundred
+ * blocks of it, on a deceleration curve, with the train's traction cut. That gave the mark the
+ * timetable's job: passing a platform meant walking back and releasing it, and a second train on the
+ * same approach was stopped whether or not anybody wanted it stopped. A stop board in the world does
+ * not do that either - it says "the platform ends here", and whether a train stops is a decision
+ * taken elsewhere. This block is now exactly that: <b>a name and a place</b>. Stopping is the route's
+ * business (the automatic side brakes to the mark it is routed to) or the driver's (the cab shows
+ * which stop is coming up and how far away it is).
  *
  * <p><b>Straight runs only, like every other machine here.</b> A curve or a gradient hands the block
  * back to {@code create:track} in {@link #onPlace}, so a marker can never end up on a shape whose
- * geometry the model does not draw. The distance-to-run is a projection onto the block's own
- * heading, which is only honest on a straight run; on a curve the projection would shorten the
- * apparent distance and the profile would start braking too late.
+ * geometry the model does not draw. A marker's position is read as a point on its edge, which on a
+ * curve would put the stop somewhere other than where the sign stands.
  *
- * <p><b>The only interaction is letting the train go.</b> Empty hand releases the hold, and the marker
- * then stays out of the way until the train has left the track it watches. There is no menu: the one
- * setting, the deceleration step, is a wrench click, because it is the value a driver tunes against
- * the ground rather than something to type in.
+ * <p><b>An empty hand opens its settings.</b> The marker's one typed-in value is the name of the
+ * station it stands for, and that lives in a window with a field. A name tag still works as a
+ * shortcut, and is not consumed: it is a label, not an ingredient.
  */
 public class StopMarkerBlock extends TrackBlock implements EntityBlock {
     /**
-     * Whether a train is being braked by this marker.
+     * Whether this marker is a station at all - lit while it has a name.
      *
      * <p>Drives the lit model and the dust, and lives in the blockstate rather than in the block
      * entity because the model has to change: an indicator only the server knows about is an
-     * indicator nobody sees. Written by the block entity, which is the only thing that knows the
-     * state machine, so the two can never disagree.
+     * indicator nobody sees. Written by the block entity, which is the only thing that knows whether
+     * a name was kept, so the two can never disagree. A lamp on means "a route can end here"; an
+     * unlit board is an unlabelled sign.
      */
     public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
 
@@ -137,10 +138,11 @@ public class StopMarkerBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * Red dust off the marker's lamp while a train is being brought in or held.
+     * Red dust off the marker's lamp while the board is a named station.
      *
      * <p>Same vocabulary as the other machines' signal plates: a live lamp shows itself from a
-     * distance. The lamp is on the board, which is the face a driver looks at.
+     * distance. The lamp is on the board, which is the face a driver looks at, and it answers the one
+     * question a driver has at speed - is this a station at all, or an unlabelled post?
      */
     @Override
     public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
@@ -151,28 +153,36 @@ public class StopMarkerBlock extends TrackBlock implements EntityBlock {
     }
 
     /**
-     * Empty hand releases the hold.
+     * Empty hand: open the settings window.
      *
-     * <p>Deliberately no menu and no wrench gesture: a marker with a train held on it has exactly
-     * one thing a player wants to do to it, which is to let the train go. Sneak is left alone because
-     * it is Create's "pick the block up" gesture.
+     * <p>The marker has nothing else to do with a click. It used to hide a release gesture on sneak,
+     * which existed because the marker held trains; with the braking gone, an empty sneaking hand
+     * here means nothing, so the plain click is the whole interaction.
      */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
                                                Player player, BlockHitResult hit) {
-        if (!level.isClientSide && level.getBlockEntity(pos) instanceof StopMarkerBlockEntity marker) {
-            marker.release();
+        if (level.isClientSide) {
+            return InteractionResult.SUCCESS;
         }
-        return InteractionResult.sidedSuccess(level.isClientSide);
+        if (player instanceof net.minecraft.server.level.ServerPlayer server
+                && level.getBlockEntity(pos) instanceof StopMarkerBlockEntity marker) {
+            server.openMenu(marker, buffer -> {
+                // Keep this order in step with StopMarkerMenu.fromNetwork.
+                buffer.writeBlockPos(pos);
+                buffer.writeUtf(marker.stationName());
+                buffer.writeVarInt(marker.lane());
+            });
+        }
+        return InteractionResult.CONSUME;
     }
 
     /**
-     * A name tag names the station.
+     * A name tag still names the station, as a shortcut.
      *
-     * <p>The marker has carried a stopping curve since it was built and never had a name, which made
-     * it a place rather than a station: a timetable could not refer to it. The tag is the cheapest
-     * way to give it one without a screen, and it is the same gesture the console uses for a train
-     * number. The tag is not consumed - it is a label, not an ingredient.
+     * <p>The window is the way to name a station now - it has a field, a length limit and a way to
+     * clear - but a player holding a tag they already named should not have to open a window to use
+     * it. The tag is not consumed: it is a label, not an ingredient.
      */
     @Override
     protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level,
