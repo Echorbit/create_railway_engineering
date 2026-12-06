@@ -173,6 +173,15 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Brake handle, 0..1 of full service. */
     private double brake;
 
+    /**
+     * The brake step last written to the bogeys, 0..15.
+     *
+     * <p>Kept because the bogey's override is a lease that runs out on its own: releasing it is a
+     * call, not the absence of one, and a desk that simply stopped writing would leave the blocks
+     * on for the rest of the lease while the throttle was already open.
+     */
+    private int appliedBrake;
+
     /** Reverser: -1 reverse, 0 neutral, +1 forward. */
     private int reverser;
 
@@ -2807,8 +2816,17 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         }
         int strength = DriveControls.brakeLevel(brake);
         if (strength <= 0) {
+            // Let go explicitly. The override on the bogey is a lease that expires a couple of
+            // ticks after it was written, so a desk that simply stopped writing would keep the
+            // blocks on while the throttle was already open - the drive and the brake pulling
+            // against each other for as long as the lease lasts, which is a shake, not a stop.
+            if (appliedBrake > 0) {
+                appliedBrake = 0;
+                releaseWholeTrain(level);
+            }
             return;
         }
+        appliedBrake = strength;
         Consist.Info info = consist();
         // A locomotive cut out of the train pipe is skipped, and its override is left to lapse: it is
         // timestamped and refreshed per tick, so not refreshing it is what "not braked" means here.
@@ -2834,6 +2852,15 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             }
             for (SableBogeys.Bogey bogey : SableBogeys.inCar(level, car)) {
                 SimuRailBridge.brake(bogey.entity(), worldPosition, strength);
+            }
+        }
+    }
+
+    /** Remove this desk's brake override from every bogey of the consist. */
+    private void releaseWholeTrain(Level level) {
+        for (UUID car : consist().subLevels()) {
+            for (SableBogeys.Bogey bogey : SableBogeys.inCar(level, car)) {
+                SimuRailBridge.release(bogey.entity(), worldPosition);
             }
         }
     }
