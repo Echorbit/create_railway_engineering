@@ -107,6 +107,55 @@ public final class Consist {
         public boolean isHelper(DriverCabBlockEntity cab) {
             return lead != null && !onLeadLocomotive(cab);
         }
+
+        /**
+         * One desk per locomotive: the Ⅰ end's, or the only desk there is.
+         *
+         * <p><b>Why one per machine and not every desk.</b> Traction is a property of a locomotive,
+         * not of a cab. A double-ended engine carries two desks on one machine and one gearbox
+         * between them, so listing both would ask the same gearbox to answer twice - once per end -
+         * and the answer that arrived last would win. This is the list anything about power, or
+         * about a machine being switched in or out, is counted over.
+         */
+        public List<DriverCabBlockEntity> engines() {
+            if (cars.isEmpty()) {
+                return cabs;
+            }
+            Map<UUID, DriverCabBlockEntity> byCar = new java.util.LinkedHashMap<>();
+            for (DriverCabBlockEntity cab : cabs) {
+                UUID car = cars.get(cab);
+                if (car == null) {
+                    continue;
+                }
+                DriverCabBlockEntity seen = byCar.get(car);
+                if (seen == null || rank(cab) < rank(seen)) {
+                    byCar.put(car, cab);
+                }
+            }
+            return List.copyOf(byCar.values());
+        }
+
+        /** Which desk represents the locomotive this one stands on. */
+        public DriverCabBlockEntity engineOf(DriverCabBlockEntity cab) {
+            if (cab == null || cars.isEmpty()) {
+                return cab;
+            }
+            UUID car = cars.get(cab);
+            if (car == null) {
+                return cab;
+            }
+            for (DriverCabBlockEntity engine : engines()) {
+                if (car.equals(cars.get(engine))) {
+                    return engine;
+                }
+            }
+            return cab;
+        }
+
+        /** The Ⅰ end outranks the Ⅱ end when both are present; an unnumbered end comes last. */
+        private static int rank(DriverCabBlockEntity cab) {
+            return cab.endIndex() == 1 ? 0 : 1;
+        }
     }
 
     private static final Comparator<DriverCabBlockEntity> BY_NUMBER =

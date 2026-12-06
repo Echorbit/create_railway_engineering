@@ -124,6 +124,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private static final String TAG_LEAD = "lead";
     private static final String TAG_ACTIVE_END = "activeEnd";
 
+    /** Whether this locomotive's traction is switched out; see {@link #tractionCut}. */
+    private static final String TAG_TRACTION_CUT = "tractionCut";
+
     /**
      * Which end of the locomotive holds the authority, kept on <b>one</b> desk only.
      *
@@ -416,6 +419,21 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** A gearbox standing next to this desk, or null. */
     private TrainGearboxBlockEntity gearbox;
 
+    /**
+     * Whether this locomotive's traction is switched out, so the engine is a wagon.
+     *
+     * <p><b>A decision about a machine, made from the lead's console.</b> On a real railway an
+     * engine can be isolated and left in the consist as dead weight - a failed unit, a light engine
+     * being ferried, a bank engine that is only wanted on one grade. The lead cannot do that by
+     * releasing its own handles: the helpers are driven by the lead, not by themselves, so the
+     * switch has to be taken from the one console that is doing the driving.
+     *
+     * <p>Saved with the cab, and unlike the key it is inherited by a copy: whether a locomotive is
+     * switched in is how the machine is set up, not who is allowed to drive it. A copied engine
+     * that was isolated stays isolated, which is what the player who isolated it would expect.
+     */
+    private boolean tractionCut;
+
     /** Ticks until the neighbour sweep runs again. */
     private int linkTimer;
 
@@ -520,6 +538,52 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Whether the automatic side is working these handles. */
     public boolean autoDriven() {
         return autoDriven;
+    }
+
+    /**
+     * Whether this locomotive's traction is switched out.
+     *
+     * <p>Read by the lead when it decides who to ask for speed, and by the window that shows a
+     * dispatcher what the consist is made of.
+     */
+    public boolean tractionCut() {
+        return tractionCut;
+    }
+
+    /**
+     * Whether this locomotive can pull: a source, a gearbox, wheels, and the switch in.
+     *
+     * <p><b>Asked of the drive line rather than of the cab.</b> A cab is a promise; the gearbox
+     * behind it is the machine. A locomotive whose drive shaft was never bolted on, or whose
+     * gearbox has lost its source, is a wagon with a desk in it - and on a double-headed train the
+     * difference between "the second engine is helping" and "the second engine is being carried" is
+     * exactly this question. Switching the traction out answers the same way, so an isolated engine
+     * reports as a wagon too, which is what it is.
+     */
+    public boolean hasTraction() {
+        return !tractionCut && gearbox != null && !gearbox.isRemoved() && gearbox.drivesTrain();
+    }
+
+    /**
+     * Switch this locomotive's traction in or out.
+     *
+     * <p>Called on the machine being switched, from the lead's console - never on itself by
+     * accident, because a lead that isolates itself leaves the train with no engine and the only
+     * symptom is a train that will not move. The request is zeroed at once rather than on the next
+     * tick, so an engine switched out under a running train stops pulling now; until the lead's own
+     * next push it would otherwise keep the speed it was last given.
+     */
+    public void applyTractionCut(boolean value) {
+        if (tractionCut == value) {
+            return;
+        }
+        tractionCut = value;
+        setChanged();
+        notifyUpdate();
+        sendData();
+        if (value && gearbox != null && !gearbox.isRemoved()) {
+            gearbox.requestDrive(0, 0);
+        }
     }
 
     /**
@@ -2261,10 +2325,18 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * second because that is what a driver reads; the governor works in blocks per tick.
      */
     private void pushToGearbox() {
-        if (gearbox == null || gearbox.isRemoved()) {
+        if (!isLead()) {
+            // A helper's console does not drive anything. The lead drives the consist, and a helper
+            // writing its own handles into its own gearbox would answer the lead one tick later with
+            // the other value - which is how two sets of handles end up fighting over one train.
+            // When this desk becomes the lead - a helper cut off, the lead broken off - the test
+            // turns true and it starts writing again on its own.
             return;
         }
-        gearbox.noteCab(this);
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
         // Throttle and reverser go over separately: which way the shaft turns is the gearbox's
         // decision, and it is the one that knows when the drive line is quiet enough to turn it.
         //
@@ -2273,7 +2345,136 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         // over without this sign would take the train out of the window the driver is not looking
         // through - the one thing a change of ends must never do. The sign rides on both, because
         // the throttle's own sign is the reverser's.
-        gearbox.requestDrive(handleSign * targetMps() / 20.0, handleSign * reverser);
+        double power = handleSign * targetMps() / 20.0;
+        int direction = handleSign * reverser;
+        if (gearbox != null && !gearbox.isRemoved()) {
+            gearbox.noteCab(this);
+            gearbox.requestDrive(power, direction);
+        }
+        pushToHelpers(level, power, direction);
+    }
+
+    /**
+     * Hand the same request to every other locomotive in the consist, each in its own frame.
+     *
+     * <p><b>A helper has its own engine, and the lead is the only thing that tells it what to do.</b>
+     * Each locomotive is a separate sub-level with its own power source, gearbox and bogeys; the
+     * couplers are the only thing joining them. So traction on a double-headed train is not one
+     * bigger engine - it is two engines being asked for the same speed, and it only happens if
+     * somebody asks the second one.
+     *
+     * <p><b>Which way round a helper is coupled decides the sign, and it cannot be read off the
+     * blocks.</b> A blockstate facing is a direction inside its own plot, and two locomotives are in
+     * two plots that have been turned differently in the world; the same {@code NORTH} on both can
+     * be opposite ways in the world. What can be compared is the bogeys: each of them carries both
+     * its plot position and its world position, so the rotation between the two plots falls out of
+     * one pair, and a desk's facing can then be carried into world space. Two faces pointing the
+     * same way are a coupled pair driving together; two faces pointing apart are nose to nose, and
+     * the helper must be asked for the opposite sign or it will pull against the train it is
+     * supposed to be helping.
+     *
+     * <p><b>No answer means no traction.</b> An engine whose facing cannot be resolved is left at
+     * zero rather than guessed at: a helper pulling the wrong way does not simply cancel out, it
+     * jack-knifes the consist. An isolated engine - see {@link #tractionCut} - is also written to
+     * zero, and deliberately so: dropping the request would leave it holding the last speed it was
+     * given, which is a wagon that pulls.
+     */
+    private void pushToHelpers(Level level, double power, int direction) {
+        Consist.Info info = consist();
+        DriverCabBlockEntity mine = info.engineOf(this);
+        double[] mineFace = faceWorld(level, mine, info.cars().get(mine));
+        for (DriverCabBlockEntity engine : info.engines()) {
+            if (engine == mine) {
+                continue;
+            }
+            TrainGearboxBlockEntity box = engine.gearbox;
+            if (box == null || box.isRemoved()) {
+                continue;
+            }
+            if (!engine.hasTraction()) {
+                // Switched out, or no drive line to the wheels at all. Written to zero rather than
+                // skipped: a gearbox left holding its last speed is a wagon that pulls.
+                box.requestDrive(0, 0);
+                continue;
+            }
+            int way = sideAgainst(mineFace, faceWorld(level, engine, info.cars().get(engine)));
+            if (way == 0) {
+                box.requestDrive(0, 0);
+                continue;
+            }
+            // Trusted: the caller has already established that this engine is in its own consist.
+            box.noteCab(this, true);
+            box.requestDrive(power * way, direction * way);
+        }
+    }
+
+    /**
+     * The direction a desk's driver looks out, in world coordinates; null when it cannot be told.
+     *
+     * <p><b>Derived from the bogeys, because nothing else crosses the boundary.</b> A car's blocks
+     * live in a plot with its own coordinates; the bogeys are the only things that know where their
+     * plot sits in the world, and each one reports both. The two furthest apart define the axis in
+     * each space, and the angle between those two axes is the rotation the whole car has been given.
+     * Applied to the desk's own facing, that yields the direction in the world - the same direction
+     * for both cars of a coupled pair, which is what {@link #sideAgainst} compares.
+     */
+    private static double[] faceWorld(Level level, DriverCabBlockEntity cab, UUID car) {
+        if (level == null || cab == null || car == null) {
+            return null;
+        }
+        List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
+        if (bogeys.size() < 2) {
+            return null;
+        }
+        SableBogeys.Bogey from = null;
+        SableBogeys.Bogey to = null;
+        double longest = -1;
+        for (int i = 0; i < bogeys.size(); i++) {
+            for (int j = i + 1; j < bogeys.size(); j++) {
+                SableBogeys.Bogey a = bogeys.get(i);
+                SableBogeys.Bogey b = bogeys.get(j);
+                double dx = a.localPos().getX() - b.localPos().getX();
+                double dz = a.localPos().getZ() - b.localPos().getZ();
+                double span = dx * dx + dz * dz;
+                if (span > longest) {
+                    longest = span;
+                    from = a;
+                    to = b;
+                }
+            }
+        }
+        if (from == null || longest < 0.25) {
+            return null;
+        }
+        double localX = to.localPos().getX() - from.localPos().getX();
+        double localZ = to.localPos().getZ() - from.localPos().getZ();
+        double worldX = to.x() - from.x();
+        double worldZ = to.z() - from.z();
+        if (localX * localX + localZ * localZ < 0.25 || worldX * worldX + worldZ * worldZ < 0.25) {
+            return null;
+        }
+        double turn = Math.atan2(worldZ, worldX) - Math.atan2(localZ, localX);
+        Direction face = facingOf(cab);
+        double cos = Math.cos(turn);
+        double sin = Math.sin(turn);
+        double stepX = face.getStepX();
+        double stepZ = face.getStepZ();
+        return new double[]{stepX * cos - stepZ * sin, stepX * sin + stepZ * cos};
+    }
+
+    /**
+     * Which way round two locomotives are coupled: 1 together, -1 nose to nose, 0 unknown.
+     *
+     * <p>Both vectors are unit-length world directions, so the sign of their dot product is the
+     * whole answer. Only the sign is used: a pair coupled at a slight angle - two cars on a curve -
+     * still agrees, and measuring the angle itself would make a train decide it was reversed the
+     * moment the track bent.
+     */
+    private static int sideAgainst(double[] mine, double[] theirs) {
+        if (mine == null || theirs == null) {
+            return 0;
+        }
+        return mine[0] * theirs[0] + mine[1] * theirs[1] < 0 ? -1 : 1;
     }
 
     /**
@@ -2748,6 +2949,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putBoolean(TAG_HELD, held);
         tag.putBoolean(TAG_LEAD, leadClaim);
         tag.putBoolean(TAG_ACTIVE_END, activeEnd);
+        tag.putBoolean(TAG_TRACTION_CUT, tractionCut);
         // The record itself, on the book end only; the other desk writes zero, which it never reads.
         tag.putInt(TAG_AUTHORITY_END, authorityEnd);
         // The client needs the end number itself: the panel's header is drawn there and the menu
@@ -2804,6 +3006,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         held = tag.getBoolean(TAG_HELD);
         leadClaim = tag.getBoolean(TAG_LEAD);
         activeEnd = tag.getBoolean(TAG_ACTIVE_END);
+        tractionCut = tag.getBoolean(TAG_TRACTION_CUT);
         // A save written before the authority was one number has no record: zero, which resolves to
         // the Ⅰ end on the first tick - the same end the old repair would have chosen.
         authorityEnd = Math.max(0, tag.getInt(TAG_AUTHORITY_END));

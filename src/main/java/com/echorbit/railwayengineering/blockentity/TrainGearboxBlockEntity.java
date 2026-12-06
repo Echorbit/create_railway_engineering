@@ -1091,11 +1091,23 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
      * simply does not resolve.
      */
     public void noteCab(BlockEntity cab) {
+        noteCab(cab, false);
+    }
+
+    /**
+     * Record that a console is driving this gearbox.
+     *
+     * @param trusted true when the caller has already established that the console belongs to this
+     *                gearbox's train - a lead asking its helpers. The position check below exists to
+     *                stop a console in another car from writing by accident, and a lead is not an
+     *                accident; it is the one console that is <i>supposed</i> to reach across.
+     */
+    public void noteCab(BlockEntity cab, boolean trusted) {
         Level level = getLevel();
         if (level == null || level.isClientSide || cab == null) {
             return;
         }
-        if (blockAt(cab.getBlockPos()) != cab) {
+        if (!trusted && blockAt(cab.getBlockPos()) != cab) {
             return;
         }
         cabSeenAt = level.getGameTime();
@@ -1567,6 +1579,23 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     /** Whether the bogeys were found through the output's network rather than by walking its face. */
     public boolean drivesFromNetwork() {
         return driveFromNetwork;
+    }
+
+    /**
+     * Whether this gearbox can actually turn its car's wheels.
+     *
+     * <p><b>All three links, not just one.</b> A gearbox with no source is a housing; a gearbox
+     * whose output reaches no bogey is a housing too, and a car in the world rather than on a plot
+     * has no wheels of ours to turn. Asking only whether a gearbox exists is what makes a car with
+     * a disconnected drive shaft look like a locomotive - and then look like a broken one when it
+     * does not pull.
+     *
+     * <p>This is the honest answer to "is this car a wagon": the physical chain, not an intention.
+     * A locomotive whose drive has been unbolted is a wagon with a cab on it, and saying so is more
+     * useful than reporting the cab.
+     */
+    public boolean drivesTrain() {
+        return onCar() && carBogeys > 0 && inputLinked();
     }
 
     /**
