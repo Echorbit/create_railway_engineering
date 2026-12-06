@@ -155,6 +155,8 @@
   "create_railway_engineering.goggles.atc.route.blocked": "被拒——线路不空",
   "create_railway_engineering.goggles.atc.route.none": "未申请",
   "create_railway_engineering.goggles.atc.keep": "区块 · 保持加载 %s 个",
+  "create_railway_engineering.goggles.atc.off": "偏航 %s 格",
+  "create_railway_engineering.goggles.atc.blame": "道岔 %s 前方 %s 格 · 目标 %s 实际 %s",
   "create_railway_engineering.atc.state.noCab": "ATC · 未邻接操纵台（需紧贴任意一台操纵台）",
   "create_railway_engineering.atc.state.duplicate": "ATC · 本车已有一台主机，这一台不参与控制",
   "create_railway_engineering.atc.role.lead": "ATC · 本务，本端操纵台持有授权",
@@ -248,6 +250,7 @@
   "create_railway_engineering.atc.window.auto": "按计划驾驶（再按一次收回手柄）",
   "create_railway_engineering.atc.auto.idle": "自动控制未启用——先规划路线，再按箭头",
   "create_railway_engineering.atc.auto.keep": "保持加载 %s 区块",
+  "create_railway_engineering.atc.auto.offset": "偏航 %s 格",
   "create_railway_engineering.atc.auto.aligning": "自动运行 · 正在确认前进方向",
   "create_railway_engineering.atc.auto.running": "自动运行 · 剩余 %s 格 · 目标 %s km/h",
   "create_railway_engineering.atc.auto.arrived": "已到达 %s——制动已上，自动运行结束",
@@ -419,5 +422,13 @@
   "create_railway_engineering.point_machine.road.left": "左侧向",
   "create_railway_engineering.point_machine.road.right": "右侧向",
   "create_railway_engineering.atc.auto.held": "自动运行 · 被前方道岔扣住",
-  "create_railway_engineering.atc.state.noCar": "ATC · 下方没有车（必须装在车上，不能装在线路旁）"
+  "create_railway_engineering.atc.state.noCar": "ATC · 下方没有车（必须装在车上，不能装在线路旁）",
+  "command.create_railway_engineering.trace.none": "没有正在自动运行的列车。",
+  "command.create_railway_engineering.trace.header": "列车 %s · 位置 %s, %s · %s",
+  "command.create_railway_engineering.trace.empty": "这次运行没有记录 —— 记录从自动驾驶启动时开始。",
+  "command.create_railway_engineering.trace.wrote": "运行记录已写入 %s",
+  "command.create_railway_engineering.trace.failed": "运行记录写入失败，详见游戏日志。",
+  "command.create_railway_engineering.trace.unit.none": "半径 %s 格内没有列车自动控制单元。",
+  "command.create_railway_engineering.trace.switch.header": "单元 %s：计划附近有 %s 台自动转辙机",
+  "command.create_railway_engineering.trace.switch.near.none": "计划附近没有自动转辙机。"
 }

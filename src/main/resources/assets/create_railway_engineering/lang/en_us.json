@@ -155,6 +155,8 @@
   "create_railway_engineering.goggles.atc.route.blocked": "refused - the line is not free",
   "create_railway_engineering.goggles.atc.route.none": "none offered",
   "create_railway_engineering.goggles.atc.keep": "%s chunks kept loaded",
+  "create_railway_engineering.goggles.atc.off": "Off the line by %s blocks",
+  "create_railway_engineering.goggles.atc.blame": "Switch %s, %s blocks ahead · wanted %s, reads %s",
   "create_railway_engineering.atc.state.noCab": "ATC · no console beside it (it must stand against one)",
   "create_railway_engineering.atc.state.duplicate": "ATC · this locomotive already has a unit, so this one takes no part",
   "create_railway_engineering.atc.role.lead": "ATC · driving this train, authority at this end",
@@ -248,6 +250,7 @@
   "create_railway_engineering.atc.window.auto": "Drive the plan (press again to take the handles back)",
   "create_railway_engineering.atc.auto.idle": "Automatic control idle - plan a route, then press the arrow",
   "create_railway_engineering.atc.auto.keep": "%s chunks kept loaded",
+  "create_railway_engineering.atc.auto.offset": "%s blocks off the line",
   "create_railway_engineering.atc.auto.aligning": "Automatic running · settling which way is forwards",
   "create_railway_engineering.atc.auto.running": "Automatic running · %s blocks to go · target %s km/h",
   "create_railway_engineering.atc.auto.arrived": "Arrived at %s - the brake is on and the run is over",
@@ -419,5 +422,13 @@
   "create_railway_engineering.point_machine.road.left": "Reverse left",
   "create_railway_engineering.point_machine.road.right": "Reverse right",
   "create_railway_engineering.atc.auto.held": "Automatic running · held by the points ahead",
-  "create_railway_engineering.atc.state.noCar": "ATC · no car under it (it must be fitted to a car, not beside the track)"
+  "create_railway_engineering.atc.state.noCar": "ATC · no car under it (it must be fitted to a car, not beside the track)",
+  "command.create_railway_engineering.trace.none": "No train is running automatically.",
+  "command.create_railway_engineering.trace.header": "Train %s · at %s, %s · %s",
+  "command.create_railway_engineering.trace.empty": "This run has no record; recording begins with automatic operation.",
+  "command.create_railway_engineering.trace.wrote": "Run record written to %s",
+  "command.create_railway_engineering.trace.failed": "The run record could not be written; see the game log.",
+  "command.create_railway_engineering.trace.unit.none": "No control unit within %s blocks.",
+  "command.create_railway_engineering.trace.switch.header": "Unit %s: %s point machine(s) near the plan",
+  "command.create_railway_engineering.trace.switch.near.none": "No point machine near the plan."
 }

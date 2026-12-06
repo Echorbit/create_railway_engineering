@@ -169,6 +169,16 @@ public final class AutoPilot {
     /** Last mileage, blocks from the start of the plan. */
     private double along;
 
+    /**
+     * How far the last fix stood off the plan, in blocks.
+     *
+     * <p>Kept because it is the one number that says whether a train is on its line or beside it,
+     * and the answer is needed by things that are not the controller: the goggles print it, and a
+     * run being recorded keeps it per tick so that the moment a train left its plan can be found
+     * afterwards. A local in the step would be thrown away twenty times a second.
+     */
+    private double lastOff;
+
     /** Speed the controller is asking for, blocks per second; slewed, never stepped. */
     private double speedCmd;
 
@@ -230,6 +240,11 @@ public final class AutoPilot {
     /** What the controller is doing. */
     public Mode mode() {
         return mode;
+    }
+
+    /** How far the train last stood off its plan, in blocks. */
+    public double offset() {
+        return lastOff;
     }
 
     /** The speed being asked for, blocks per second; 0 until the first step. */
@@ -296,6 +311,7 @@ public final class AutoPilot {
             length = total;
         }
         along = project(x, z, -1);
+        lastOff = 0;
         speedCmd = 0;
         driveSign = Integer.compare(hintSign, 0);
         swapping = false;
@@ -316,6 +332,7 @@ public final class AutoPilot {
         at = new double[0];
         length = 0;
         along = 0;
+        lastOff = 0;
         speedCmd = 0;
         driveSign = 0;
         swapping = false;
@@ -365,14 +382,15 @@ public final class AutoPilot {
         }
 
         double previous = along;
-        double[] found = nearest(x, z, previous);
-        double distanceOff = found[2];
+        Fix fix = scan(x, z, previous);
+        double distanceOff = fix.off();
+        lastOff = distanceOff;
         if (distanceOff > OFF_ROUTE) {
             mode = Mode.OFF_ROUTE;
             speedCmd = 0;
             return new Command(0, brakeTo(1), 0, 0, along, mode);
         }
-        along = found[0];
+        along = fix.along();
         double travelled = along - previous;
 
         if (mode == Mode.OFF_ROUTE || mode == Mode.LOST) {
@@ -607,10 +625,35 @@ public final class AutoPilot {
 
     // ------------------------------------------------------------------ geometry
 
-    /** Nearest point on the plan: mileage, distance off it, and the tangent there. */
-    private double[] nearest(double x, double z, double around) {
+    /**
+     * Where a point in the world falls on the plan.
+     *
+     * @param along mileage of the nearest point, blocks from the start
+     * @param off   distance from that point, blocks
+     * @param dirX  the plan's direction there, as a unit vector, east
+     * @param dirZ  the same, south
+     */
+    public record Fix(double along, double off, double dirX, double dirZ) {
+    }
+
+    /**
+     * Find a point on the whole plan.
+     *
+     * <p><b>No window.</b> This is asked about things that are not the train - a switch standing
+     * beside the route, whose mileage the caller does not know yet - and a window around a mileage
+     * the caller has not got would be a window around nothing. The windowed form below is for the
+     * train's own position, where a nearby parallel line must not capture the fix.
+     */
+    public Fix locate(double x, double z) {
+        return scan(x, z, -1);
+    }
+
+    /** Nearest point on the plan: mileage, distance off it, and the plan's direction there. */
+    private Fix scan(double x, double z, double around) {
         double best = Double.MAX_VALUE;
-        double bestAt = around;
+        double bestAt = around < 0 ? 0 : around;
+        double bestDx = 0;
+        double bestDz = 0;
         for (int i = 1; i < line.size(); i++) {
             // A window around the last mileage keeps a train from snapping onto a parallel track
             // twenty blocks away when the two happen to run close together.
@@ -630,17 +673,20 @@ public final class AutoPilot {
             if (distance < best) {
                 best = distance;
                 bestAt = at[i - 1] + (at[i] - at[i - 1]) * t;
+                double run = Math.sqrt(span);
+                bestDx = run < 1.0e-6 ? 0 : dx / run;
+                bestDz = run < 1.0e-6 ? 0 : dz / run;
             }
         }
         if (best == Double.MAX_VALUE) {
-            return new double[]{around < 0 ? 0 : around, 0, Double.MAX_VALUE};
+            return new Fix(around < 0 ? 0 : around, Double.MAX_VALUE, 0, 0);
         }
-        return new double[]{bestAt, 0, best};
+        return new Fix(bestAt, best, bestDx, bestDz);
     }
 
     /** Project a position onto the plan without any window, for the first fix. */
     private double project(double x, double z, double around) {
-        return nearest(x, z, around)[0];
+        return scan(x, z, around).along();
     }
 
     /**

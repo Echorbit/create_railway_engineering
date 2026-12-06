@@ -17,6 +17,22 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A run keeps its own record, and a train that leaves its line writes it out by itself.** A train
+  that deviates has already stopped by the time anybody can walk to it, and the switch that took it
+  off the plan is behind it: what happened twenty ticks earlier is nowhere in the world, so the unit
+  now keeps it - every tick, for the last half minute, with a note at each switch it passes carrying
+  the road that machine was told to hold, the road it reports, and the direction the plan wanted
+  there. The record is written to `logs/create_railway_engineering/` when a run ends off its line, or
+  when the road has been closed at a switch for five seconds - long enough that another train's
+  lease would have lapsed - and the path is said in chat to whoever is near. `/create_railway_
+  engineering trace` writes it out on demand and prints the tail and the last notes.
+
+  `/create_railway_engineering trace switches` is the other half: every point machine near the plan,
+  with its points, its box, its target road, the road it reports, and whether the rails agree with
+  the plan there. Three failures look identical from a moving train - a machine that never found its
+  points, a machine whose points are on somebody else's line, and a machine holding the wrong road -
+  and only the last of them was ever visible.
+
 - **A plan now offers several ways there, nearest first, and turns the train round only as a last
   resort.** A destination reached through two junctions is a choice, and a driver who could not see
   it was one who took the long way round through the yard for years. Pressing the plan button now
@@ -90,6 +106,18 @@ that can say which end it is, a place for the decision to live, and stations a t
   reason. The panel names the state and the goggles explain a zero output.
 
 ### Fixed
+
+- **A point machine set by a route holds the road the rails actually have to take, not the road
+  the route was pointing at ten blocks earlier.** The machine's target was decided from the plan's
+  direction at a sample point up to ten blocks before the switch, and whether a machine was even
+  asked depended on how far its box stood from the line: a box eight blocks off the rails fell
+  inside one sample's reach and outside the next one's, so the same switch was driven on some
+  approaches and silently skipped on others. On a curve of fifteen blocks radius, eight blocks out
+  is forty degrees off the direction at the points - which is more than the angle between two roads
+  of a turnout. The machine would then drive the switch the wrong way round and report itself
+  clear, because it had done exactly what it was told; the train followed the rails onto the wrong
+  branch and left its plan. Machines are now matched to the plan by the position of their points,
+  and the target is decided by the plan's direction at those points.
 
 - **Automatic braking is one application instead of a burst of them.** The controller's brake
   demand had two positions in practice - nothing, or the whole handle - because a floor put the

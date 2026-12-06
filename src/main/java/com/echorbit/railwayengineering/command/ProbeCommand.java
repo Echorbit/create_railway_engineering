@@ -6,6 +6,7 @@ import com.echorbit.railwayengineering.block.DriverCabBlock;
 import com.echorbit.railwayengineering.block.RetarderPotBlock;
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
 import com.echorbit.railwayengineering.block.TrainGearboxBlock;
+import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.blockentity.ControlledRetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
@@ -17,6 +18,7 @@ import com.echorbit.railwayengineering.logic.ProbeReport;
 import com.echorbit.railwayengineering.logic.SableBogeys;
 import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
 import com.echorbit.railwayengineering.logic.rail.BlockSection;
+import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteTable;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +32,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 /**
@@ -78,7 +81,11 @@ public final class ProbeCommand {
                         .then(Commands.literal("lead")
                                 .executes(ctx -> lead(ctx.getSource())))
                         .then(Commands.literal("routes")
-                                .executes(ctx -> routes(ctx.getSource()))));
+                                .executes(ctx -> routes(ctx.getSource())))
+                        .then(Commands.literal("trace")
+                                .executes(ctx -> trace(ctx.getSource()))
+                                .then(Commands.literal("switches")
+                                        .executes(ctx -> switches(ctx.getSource())))));
     }
 
     private static int probe(CommandSourceStack src) {
@@ -345,6 +352,117 @@ public final class ProbeCommand {
         }
         return held.isEmpty() ? 0 : 1;
     }
+
+    /**
+     * {@code /create_railway_engineering trace}: write out the last half minute of the nearest run.
+     *
+     * <p>A train that left its line has already stopped by the time anybody can look at it, and the
+     * switch that took it off the plan is behind it. What is left is this: a file of what the unit
+     * was doing tick by tick, with a note at every switch it passed. Written next to the game rather
+     * than into the world, because it is a diagnostic for a bug report and not part of the save.
+     */
+    private static int trace(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        AtcUnitBlockEntity unit = nearestUnit(level, src.getPosition(), true);
+        if (unit == null) {
+            src.sendFailure(Component.translatable(TRACE + "none"));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.translatable(TRACE + "header",
+                unit.getBlockPos().toShortString(), unit.trainX(), unit.trainZ(),
+                unit.autoRunning() ? "running" : ("stopped: " + AUTO_MODES[Math.max(0,
+                        Math.min(unit.autoStopModeIndex(), AUTO_MODES.length - 1))])), false);
+        if (unit.runLog().size() == 0) {
+            src.sendSuccess(() -> Component.translatable(TRACE + "empty"), false);
+            return 0;
+        }
+        src.sendSuccess(() -> Component.literal(unit.runLog().tail()), false);
+        List<String> notes = unit.runLog().notes();
+        int from = Math.max(0, notes.size() - 16);
+        src.sendSuccess(() -> Component.literal("notes: " + notes.size() + ", last "
+                + (notes.size() - from) + ":"), false);
+        for (int i = from; i < notes.size(); i++) {
+            String line = notes.get(i);
+            src.sendSuccess(() -> Component.literal("  " + line), false);
+        }
+        var file = unit.writeRecord(level, "trace");
+        if (file == null) {
+            src.sendFailure(Component.translatable(TRACE + "failed"));
+            return 0;
+        }
+        src.sendSuccess(() -> Component.translatable(TRACE + "wrote", file.toString()), true);
+        return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering trace switches}: every point machine the plan passes, and
+     * whether the rails agree with it.
+     *
+     * <p>Three failures look identical from a moving train: a machine that never found its points,
+     * a machine whose points are not on the plan at all, and a machine that holds the wrong road.
+     * The first is invisible to the controller - a machine it cannot read is skipped and the road is
+     * called open - so it is the one worth a command of its own.
+     */
+    private static int switches(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        AtcUnitBlockEntity unit = nearestUnit(level, src.getPosition(), false);
+        if (unit == null) {
+            src.sendFailure(Component.translatable(TRACE + "unit.none", UNIT_REACH));
+            return 0;
+        }
+        List<PointMachineIndex.Audit> found = unit.auditPlan(PointMachineIndex.HORIZON);
+        src.sendSuccess(() -> Component.translatable(TRACE + "switch.header",
+                unit.getBlockPos().toShortString(), found.size()), false);
+        if (found.isEmpty()) {
+            src.sendSuccess(() -> Component.translatable(TRACE + "switch.near.none"), false);
+            return 0;
+        }
+        for (PointMachineIndex.Audit audit : found) {
+            String line = String.format(Locale.ROOT,
+                    "  %s -> point %s ahead=%6.1f off=%4.1f bound=%s target=%d actual=%d agrees=%s",
+                    audit.machine().toShortString(),
+                    audit.point() == null ? "none" : audit.point().toShortString(),
+                    audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
+                    audit.target(), audit.actual(), audit.open() ? "yes" : "no");
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /**
+     * The nearest unit to a position, optionally one that is actually driving.
+     *
+     * <p>Nearest rather than the one being looked at: a command run from a chat box has no crosshair,
+     * and the operator is standing beside the train he is asking about - at the platform it failed to
+     * reach, usually.
+     */
+    private static AtcUnitBlockEntity nearestUnit(ServerLevel level, Vec3 at, boolean running) {
+        AtcUnitBlockEntity best = null;
+        double bestDistance = UNIT_REACH * UNIT_REACH;
+        for (AtcUnitBlockEntity unit : AtcUnitBlockEntity.units(level)) {
+            if (running && !unit.autoRunning()) {
+                continue;
+            }
+            double dx = unit.trainX() + 0.5 - at.x;
+            double dz = unit.trainZ() + 0.5 - at.z;
+            double distance = dx * dx + dz * dz;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = unit;
+            }
+        }
+        return best;
+    }
+
+    /** Prefix of the trace command's language keys. */
+    private static final String TRACE = "command.create_railway_engineering.trace.";
+
+    /** How far from the caller a unit counts as the subject of a command, in blocks. */
+    private static final int UNIT_REACH = 320;
+
+    /** The controller's modes, in ordinal order, for naming why a run stopped. */
+    private static final String[] AUTO_MODES = {"aligning", "running", "braking", "arrived",
+            "stalled", "off-route", "lost", "held"};
 
     /** The sub-level the command source is standing on, or null in the world. */
     private static UUID carOf(CommandSourceStack src) {

@@ -1900,13 +1900,21 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     }
 
     /**
-     * The line's second half: the ground the unit is holding for the run.
+     * The line's second half: how far the train stands off its plan, and what ground is being held.
      *
-     * <p>On the automatic line rather than on a row of its own, because it is the automatic side
-     * that keeps it: a dispatcher who walks away reads one line to know both that the train is
-     * running and that it will still be running when he is out of sight.
+     * <p>On the automatic line rather than on rows of their own, because both are the automatic
+     * side's answers: one says the train is still on its line, the other that it will still be
+     * running when nobody is watching. A dispatcher reads one line and knows both.
      */
     private String keepNote(String text) {
+        int off = menu.offsetTenths();
+        if (off > 0) {
+            // Only while there is something to say: a train on its line does not need a zero, and
+            // a figure that is always there is a figure nobody reads.
+            text = text + " · " + Component.translatable(
+                    "create_railway_engineering.atc.auto.offset",
+                    String.format(java.util.Locale.ROOT, "%.1f", off / 10.0)).getString();
+        }
         int kept = menu.keptChunks();
         if (kept <= 0) {
             return text;

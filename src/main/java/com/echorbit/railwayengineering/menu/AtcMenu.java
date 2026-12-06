@@ -74,7 +74,8 @@ public class AtcMenu extends AbstractContainerMenu {
     public static final int DATA_ROUTE_BLOCK = 13;
     public static final int DATA_ROUTE_SECTIONS = 14;
     public static final int DATA_KEEP = 15;
-    public static final int DATA_COUNT = 16;
+    public static final int DATA_OFFSET = 16;
+    public static final int DATA_COUNT = 17;
 
     /** Scale of the heading slots: a unit vector, to three places. */
     private static final int HEADING_FIXED = 1000;
@@ -226,6 +227,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
             data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
             data.set(DATA_KEEP, unit.keptChunkCount());
+            data.set(DATA_OFFSET, unit.offsetTenths());
         }
     }
 
@@ -449,6 +451,11 @@ public class AtcMenu extends AbstractContainerMenu {
     /** How many world chunks the unit is keeping loaded; 0 when it is keeping none. */
     public int keptChunks() {
         return data.get(DATA_KEEP);
+    }
+
+    /** How far the train stands off its plan, in tenths of a block; 0 while not running. */
+    public int offsetTenths() {
+        return data.get(DATA_OFFSET);
     }
 
     /**

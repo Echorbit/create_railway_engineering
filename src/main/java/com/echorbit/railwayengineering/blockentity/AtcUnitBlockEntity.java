@@ -1,10 +1,12 @@
 package com.echorbit.railwayengineering.blockentity;
 
+import com.echorbit.railwayengineering.CreateRailwayEngineering;
 import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.Couplers;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SableBogeys;
+import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.logic.rail.AutoPilot;
 import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
 import com.echorbit.railwayengineering.logic.rail.BlockSection;
@@ -13,6 +15,7 @@ import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.logic.rail.RouteTable;
+import com.echorbit.railwayengineering.logic.rail.RunLog;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.menu.AtcMenu;
 import com.echorbit.railwayengineering.network.AtcConsistPayload;
@@ -21,17 +24,22 @@ import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -40,6 +48,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -372,6 +381,62 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     /** Ticks since the railway ahead was last asked about. */
     private int roadTimer;
+
+    /**
+     * What the machines along the plan last reported, with the first one that disagreed named.
+     *
+     * <p>Kept beside {@link #roadOpen} rather than instead of it: the controller needs a yes or a no,
+     * and a person needs the machine that said no. Deriving the second from the first after the fact
+     * would mean asking the switches again at a moment that is no longer the one being explained.
+     */
+    private PointMachineIndex.Report switchReport = PointMachineIndex.Report.OPEN;
+
+    /**
+     * The run as it happened, for the half minute before something went wrong.
+     *
+     * <p>Written every tick while the unit is driving and read only when it stops badly. The cost is
+     * one array write per tick; the value is that a train found beside its line can be explained
+     * afterwards, which is otherwise impossible - the controller has stopped by the time anybody
+     * looks, and a standing train says nothing about what it was doing.
+     */
+    private final RunLog runLog = new RunLog();
+
+    /** The mode and road state written last, so a change is noted once instead of every tick. */
+    private AutoPilot.Mode lastMode = AutoPilot.Mode.LOST;
+    private boolean lastRoad = true;
+
+    /** Tick of the last note about drifting off the plan, so a drift is one note every five seconds. */
+    private long lastOffNote;
+
+    /** Switches already written into the record this run, so one switch is one note. */
+    private final Set<BlockPos> loggedSwitches = new HashSet<>();
+
+    /** Consecutive ticks the road ahead has been closed, for noticing a switch that will not move. */
+    private int closedTicks;
+
+    /** Whether this run has already written itself out; a stuck switch writes once, not once a tick. */
+    private boolean dumped;
+
+    /** How far off the plan earns a note; the controller tolerates six before it gives up. */
+    private static final double OFF_NOTE = 2.5;
+
+    /** Ticks a closed road is watched before the run writes itself out. Five seconds. */
+    private static final int CLOSED_DUMP = 100;
+
+    /** Where run records go, under the game directory. */
+    private static final String LOG_DIR = "logs/create_railway_engineering";
+
+    /**
+     * Every unit loaded, by dimension, so a command can find the train it is being asked about.
+     *
+     * <p>Weak in effect rather than in type: a unit takes itself out when it is removed, and the
+     * entry of a chunk that unloaded without that is filtered by checking the level and the removal
+     * flag on the way past. A concurrent map because a command runs on the server thread while the
+     * units tick - the two are the same thread today, and a registry that only works because of that
+     * is a trap for whoever moves the command later.
+     */
+    private static final Map<ResourceKey<Level>, Set<AtcUnitBlockEntity>> UNITS =
+            new ConcurrentHashMap<>();
 
     /** Ticks since the route was last renewed, or last offered again after a refusal. */
     private int holdTimer;
@@ -754,6 +819,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         super.initialize();
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
+            // Registered here rather than on load: this is the point at which the unit is whole -
+            // block entity attached, level known, behaviours ready - and a command that asks for
+            // "the nearest unit" must not be handed one that is still being built.
+            unitsOf(level).add(this);
             check(level);
             samplePosition(level);
             maintainMap(true);
@@ -1287,6 +1356,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return autoStop;
     }
 
+    /** What the controller was doing when the run ended, as an {@link AutoPilot.Mode} ordinal. */
+    public int autoStopModeIndex() {
+        return autoStopMode;
+    }
+
     /** Distance left on the plan, in tenths of a block; 0 while not running. */
     public int autoRemainTenths() {
         return autoRunning ? (int) Math.round(pilot.remaining() * 10) : 0;
@@ -1295,6 +1369,18 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The speed the controller is asking for, in tenths of a block per second. */
     public int autoTargetTenths() {
         return autoRunning ? (int) Math.round(pilot.targetMps() * 10) : 0;
+    }
+
+    /**
+     * How far the train stands off its plan, in tenths of a block.
+     *
+     * <p>Mirrored to the window while a run is in progress: the map draws the plan and the train's
+     * marker, and the distance between the two is the one number that says the train is leaving its
+     * line before the controller gives up on it at six blocks. Rounded down to a tenth because a
+     * figure that flickers in the last digit reads as noise.
+     */
+    public int offsetTenths() {
+        return autoRunning ? (int) Math.round(pilot.offset() * 10) : 0;
     }
 
     /** Whether this train holds its route, as an index: 0 none, 1 held, 2 refused. */
@@ -1706,9 +1792,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // Asked before the first step rather than on the fourth: a train that starts under a signal
         // set against it must not take up the slack first and ask afterwards.
         roadTimer = 0;
-        roadOpen = PointMachineIndex.openAhead(level, pilot);
+        switchReport = PointMachineIndex.report(level, pilot);
+        roadOpen = switchReport.open();
         // The train is about to go somewhere nobody may be standing: take the ground with it.
         keepBegin(level);
+        // And the record starts before the first handle moves: the interesting part of a run that
+        // ends badly is almost always its first few seconds.
+        beginRecord(level, cab);
         check(level);
         return null;
     }
@@ -1760,7 +1850,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // because the answer changes when a player throws points, which is far slower than a tick,
         // and because the walk is over the machines of the whole dimension.
         if (roadTimer++ % ROAD_PERIOD == 0) {
-            roadOpen = PointMachineIndex.openAhead(level, pilot);
+            // One walk, two uses: the verdict the controller acts on, and the machines it has to
+            // write down. The verdict and its evidence together, because a report that only says
+            // "closed" is what left a held train indistinguishable from a broken one for so long.
+            List<PointMachineIndex.Sample> machines =
+                    PointMachineIndex.onPlan(level, pilot, pilot.along());
+            switchReport = PointMachineIndex.report(level, machines, pilot.along());
+            roadOpen = switchReport.open();
+            noteSwitches(level, machines);
             // The other half of "may I go": the block sections the plan runs through, claimed as far
             // as this train could still stop. The release that used to happen here when the road was
             // closed has gone with the route layer - the line is no longer held a braking distance at
@@ -1801,6 +1898,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
                 cab.maxMps(), open, blockAhead);
         applyAuto(cab, command);
+        record(level, command, speed);
         switch (command.mode()) {
             case ARRIVED, STALLED, OFF_ROUTE -> stopAuto(STOP_NONE, command.mode());
             default -> {
@@ -1836,6 +1934,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         autoRunning = false;
         autoStop = stop;
         autoStopMode = mode.ordinal();
+        // A train that stopped because it was no longer on its line is the one case that cannot be
+        // investigated afterwards: it has already stopped, and the switch that took it off the plan
+        // is behind it. The record goes to disk here, before the plan is dropped.
+        if (mode == AutoPilot.Mode.OFF_ROUTE && !dumped) {
+            writeRecord(getLevel(), "off-route");
+        }
         // The road is open again as far as a stopped run is concerned: the next run asks before its
         // first step, and a stale "closed" left behind would brake the next train out of the gate.
         roadOpen = true;
@@ -1859,6 +1963,226 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         holdTimer = 0;
         pilot.reset();
         keepEnd(getLevel());
+    }
+
+    // ------------------------------------------------------------------ the record
+
+    /**
+     * Start the record for a run that has just been granted its line.
+     *
+     * <p>The header is written once, from the things a reader cannot infer from the numbers: which
+     * unit, which train, which plan. A record whose plan is unknown is a table of mileages along a
+     * line nobody can draw.
+     */
+    private void beginRecord(Level level, DriverCabBlockEntity cab) {
+        loggedSwitches.clear();
+        closedTicks = 0;
+        dumped = false;
+        lastMode = AutoPilot.Mode.LOST;
+        lastRoad = roadOpen;
+        lastOffNote = 0;
+        List<String> head = new ArrayList<>();
+        head.add("unit  " + worldPosition.toShortString() + "  train " + cab.displayName());
+        if (route != null) {
+            head.add(String.format(Locale.ROOT,
+                    "plan  %.1f blocks  edges=%d  turns=%d  stops=%s  reverseStart=%s",
+                    route.length(), route.edges(), route.turns(),
+                    route.stops().isEmpty() ? "none"
+                            : route.stops().get(route.stops().size() - 1).name(),
+                    route.reverseStart()));
+        }
+        head.add(String.format(Locale.ROOT, "start x=%.1f y=%.1f z=%.1f  road=%s  switches=%d/%d",
+                trainX(), worldPosition.getY() + 0.5, trainZ(),
+                roadOpen ? "open" : "closed", switchReport.total(), switchReport.against()));
+        runLog.begin(head, level == null ? 0 : level.getGameTime());
+    }
+
+    /**
+     * One tick into the record, and a note for anything that changed.
+     *
+     * <p>The samples are the record; the notes are its index. Everything here is a comparison
+     * against the last tick, because a note per tick would be a second table and a note that fires
+     * on a state rather than on a change would bury the moment it is about.
+     */
+    private void record(Level level, AutoPilot.Command command, double speed) {
+        long tick = level.getGameTime();
+        runLog.add(new RunLog.Sample(tick, pilot.along(), pilot.offset(), Math.abs(speed),
+                command.targetMps(), command.power(), command.brake(), command.reverser(),
+                command.mode().ordinal(), roadOpen, routeState, blockAhead,
+                switchReport.total(), switchReport.against()));
+        if (command.mode() != lastMode) {
+            runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
+                    + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
+                    + " speed=" + fmt(speed));
+            lastMode = command.mode();
+        }
+        if (roadOpen != lastRoad) {
+            runLog.note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame());
+            lastRoad = roadOpen;
+        }
+        if (switchReport.against() > 0) {
+            closedTicks++;
+            // Five seconds at a switch that will not answer is not a train waiting for another
+            // train: a lease is five seconds long and would have moved by now.
+            if (closedTicks == CLOSED_DUMP && !dumped) {
+                writeRecord(level, "held-at-switch");
+            }
+        } else {
+            closedTicks = 0;
+        }
+        if (pilot.offset() > OFF_NOTE && tick - lastOffNote > 100) {
+            lastOffNote = tick;
+            runLog.note(tick, "off-plan " + fmt(pilot.offset()) + " blocks ahead of the train"
+                    + "  along=" + fmt(pilot.along()));
+        }
+    }
+
+    /**
+     * Write down every switch the train is about to pass, once.
+     *
+     * <p><b>The one line that answers the question.</b> A switch that was told one thing and
+     * reported another, and the direction the plan wanted there, are three numbers that only exist
+     * while the train is approaching it. Written as it is passed, they survive the run.
+     */
+    private void noteSwitches(Level level, List<PointMachineIndex.Sample> machines) {
+        if (runLog.size() == 0) {
+            return;
+        }
+        for (PointMachineIndex.Sample sample : machines) {
+            double ahead = sample.along() - pilot.along();
+            if (ahead > 12) {
+                break;
+            }
+            if (!loggedSwitches.add(sample.pos())) {
+                continue;
+            }
+            BlockEntity block = level.getBlockEntity(sample.pos());
+            if (!(block instanceof PointMachineBlockEntity machine) || machine.switchPos() == null) {
+                continue;
+            }
+            int actual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+            runLog.note(level.getGameTime(), String.format(Locale.ROOT,
+                    "switch %s point %s ahead=%.1f target=%d actual=%d planDir=(%.2f,%.2f)"
+                            + " open=%s",
+                    sample.pos().toShortString(), machine.switchPos().toShortString(),
+                    sample.along() - pilot.along(), machine.target(), actual,
+                    sample.dirX(), sample.dirZ(),
+                    machine.openFor(sample.dirX(), sample.dirZ()) ? "yes" : "no"));
+        }
+    }
+
+    /** The nearest machine that disagrees with the plan, as one line. */
+    private String blame() {
+        if (switchReport.first() == null) {
+            return "switches=" + switchReport.total();
+        }
+        return String.format(Locale.ROOT,
+                "switch %s ahead=%.1f target=%d actual=%d  (%d of %d against)",
+                switchReport.first().toShortString(), switchReport.firstAhead(),
+                switchReport.firstTarget(), switchReport.firstActual(),
+                switchReport.against(), switchReport.total());
+    }
+
+    private static String fmt(double value) {
+        return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    /**
+     * Write the record out and tell whoever is near the train where it went.
+     *
+     * <p>Written under the game directory rather than into the world: a record is a diagnostic file
+     * for a bug report, not part of the save, and a player who copies a world should not carry a
+     * stranger's train with him.
+     *
+     * @return the file, or null when it could not be written
+     */
+    public Path writeRecord(Level level, String why) {
+        dumped = true;
+        try {
+            Path file = runLog.write(FMLPaths.GAMEDIR.get().resolve(LOG_DIR),
+                    "run-" + why + "-" + worldPosition.getX() + "_" + worldPosition.getZ());
+            CreateRailwayEngineering.LOGGER.info("run record ({}) written to {}", why, file);
+            if (level instanceof ServerLevel server) {
+                Component line = Component.translatable(
+                        "command.create_railway_engineering.trace.wrote", file.toString());
+                for (ServerPlayer player : server.players()) {
+                    if (player.distanceToSqr(trainX(), player.getY(), trainZ()) < 192 * 192) {
+                        player.displayClientMessage(line, false);
+                    }
+                }
+            }
+            return file;
+        } catch (java.io.IOException e) {
+            CreateRailwayEngineering.LOGGER.warn("could not write the run record: {}", e.toString());
+            return null;
+        }
+    }
+
+    /** The record of the current or last run, for the trace command. */
+    public RunLog runLog() {
+        return runLog;
+    }
+
+    /** What the machines along the plan last reported. */
+    public PointMachineIndex.Report switchReport() {
+        return switchReport;
+    }
+
+    /**
+     * Every machine within reach of the plan, for the audit.
+     *
+     * @param ahead how far ahead of the train to look, in blocks
+     */
+    public List<PointMachineIndex.Audit> auditPlan(double ahead) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || route == null || route.empty()) {
+            return List.of();
+        }
+        // A train standing with a plan but not driving has had its controller reset, so the audit
+        // builds its own geometry from the plan: the question "are these points set for me" is
+        // worth answering before the run starts, which is exactly when nothing is loaded.
+        AutoPilot geometry = pilot;
+        if (!autoRunning) {
+            geometry = new AutoPilot();
+            geometry.begin(route, trainX(), trainZ(), 0);
+        }
+        return PointMachineIndex.audit(level, geometry, ahead);
+    }
+
+    /**
+     * Units loaded in a dimension, for a command that has to find the train it is asked about.
+     *
+     * <p>Filtered on the way out rather than trusted: a unit whose chunk unloaded leaves an entry
+     * behind if its removal hook did not run, and the caller would then be handed a block entity
+     * with no level.
+     */
+    public static List<AtcUnitBlockEntity> units(Level level) {
+        if (level == null) {
+            return List.of();
+        }
+        Set<AtcUnitBlockEntity> units = UNITS.get(level.dimension());
+        if (units == null || units.isEmpty()) {
+            return List.of();
+        }
+        // Pruned on the way past. Create's block entity makes its removal hook final, so a unit
+        // whose chunk unloaded cannot take its own entry out; it is dropped here instead, which is
+        // also the only place a stale entry could hurt.
+        units.removeIf(unit -> unit.isRemoved() || unit.getLevel() != level);
+        return List.copyOf(units);
+    }
+
+    /** The set a unit registers itself in; created on demand, one per dimension. */
+    private static Set<AtcUnitBlockEntity> unitsOf(Level level) {
+        return UNITS.computeIfAbsent(level.dimension(), key -> ConcurrentHashMap.newKeySet());
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        Level level = getLevel();
+        if (level != null && !level.isClientSide) {
+            unitsOf(level).add(this);
+        }
     }
 
     /**
@@ -2436,6 +2760,26 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (routeState != ROUTE_NONE) {
             tooltip.add(GogglePanel.row(Component.translatable(
                     "create_railway_engineering.goggles.atc.route", routeKey())));
+        }
+        // How far the train stands off its own plan, while it is driving itself. The only figure
+        // that shows a train leaving its line before it has left it: six blocks is where the
+        // controller gives up, and a number climbing through two and three is the warning.
+        if (autoRunning) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.atc.off", fmt(pilot.offset()))));
+        }
+        // And when the road is closed, which machine closed it. "Held" is one word, and it is the
+        // same word for a switch set against the plan, a switch that cannot be read, and a machine
+        // that never found its points; the three are a walk to the panel apart, so the unit says
+        // which it is here.
+        if (!roadOpen && switchReport.first() != null) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.atc.blame",
+                    switchReport.first().toShortString(), fmt(switchReport.firstAhead()),
+                    Component.translatable(PointMachineBlockEntity.roadKey(
+                            switchReport.firstTarget())),
+                    Component.translatable(PointMachineBlockEntity.roadKey(
+                            switchReport.firstActual())))));
         }
         // And what the unit is holding for the run, because a driver who walks away has no other way
         // to find out whether the train will still be there when he comes back.
