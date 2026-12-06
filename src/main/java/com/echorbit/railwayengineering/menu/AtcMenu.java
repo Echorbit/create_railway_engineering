@@ -421,6 +421,18 @@ public class AtcMenu extends AbstractContainerMenu {
         }
     }
 
+    /** Cut the train at one of its joints; see {@code AtcUnitBlockEntity#uncouple}. */
+    public void uncouple(Player player, int seam) {
+        if (unit == null) {
+            return;
+        }
+        String refusal = unit.uncouple(seam, player);
+        if (refusal != null && !refusal.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable(refusal).withStyle(ChatFormatting.YELLOW), true);
+        }
+    }
+
     /** The train's engines, as the window was last told. Empty until the first list arrives. */
     public AtcConsistCache.State consist() {
         return AtcConsistCache.get(pos());

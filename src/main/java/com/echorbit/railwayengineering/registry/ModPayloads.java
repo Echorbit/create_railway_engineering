@@ -10,6 +10,7 @@ import com.echorbit.railwayengineering.network.AtcMapRadiusPayload;
 import com.echorbit.railwayengineering.network.AtcConsistCommandPayload;
 import com.echorbit.railwayengineering.network.AtcConsistPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
+import com.echorbit.railwayengineering.network.AtcUncouplePayload;
 import com.echorbit.railwayengineering.network.CabCommandPayload;
 import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
 import com.echorbit.railwayengineering.network.CabControlPayload;
@@ -63,6 +64,8 @@ public final class ModPayloads {
                 AtcMapRadiusPayload::handle);
         registrar.playToServer(AtcConsistCommandPayload.TYPE, AtcConsistCommandPayload.CODEC,
                 AtcConsistCommandPayload::handle);
+        registrar.playToServer(AtcUncouplePayload.TYPE, AtcUncouplePayload.CODEC,
+                AtcUncouplePayload::handle);
         registrar.playToServer(StopMarkerNamePayload.TYPE, StopMarkerNamePayload.CODEC,
                 StopMarkerNamePayload::handle);
         registrar.playToServer(SetCruisePayload.TYPE, SetCruisePayload.CODEC,

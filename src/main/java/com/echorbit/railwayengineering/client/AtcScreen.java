@@ -8,6 +8,7 @@ import com.echorbit.railwayengineering.menu.AtcMenu;
 import com.echorbit.railwayengineering.client.AtcConsistCache;
 import com.echorbit.railwayengineering.network.AtcCommandPayload;
 import com.echorbit.railwayengineering.network.AtcConsistCommandPayload;
+import com.echorbit.railwayengineering.network.AtcUncouplePayload;
 import com.echorbit.railwayengineering.network.AtcPlanPayload;
 import com.echorbit.railwayengineering.network.AtcScreenPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
@@ -162,6 +163,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     /** An engine that is switched out: amber, the same warning colour a held run uses. */
     private static final int ISOLATED = 0xFFE0A33A;
+
+    /** Opening a coupling: the one control in this window that cannot be undone by a second click. */
+    private static final int SEVER = 0xFFE25B4B;
     private static final int GLASS_ROW = 18;
     private static final int SWATCH = 14;
 
@@ -781,6 +785,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                     "create_railway_engineering.atc.consist.empty"), x + 6, y + 20, QUIET, false);
             return;
         }
+        int seamTip = -1;
         for (int i = 0; i < rows; i++) {
             int rowY = y + 17 + i * CARS_STEP;
             if (rowY + CARS_STEP > y + height) {
@@ -798,7 +803,21 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 case AtcConsistCache.HELPER_DEAD -> QUIET;
                 default -> TEXT;
             };
-            graphics.drawString(font, (i + 1) + "  " + name, x + 6, rowY + 1, colour, false);
+            graphics.drawString(font, String.valueOf(i + 1), x + 4, rowY + 1, QUIET, false);
+            // A joint drawn as two ends with a gap: the first row has no joint in front of it, so
+            // the glyph is absent rather than present and dead.
+            boolean seamHover = false;
+            if (i > 0) {
+                int sx = x + 16;
+                seamHover = isOver(sx - 2, rowY, 12, CARS_STEP - 1, mouseX, mouseY);
+                int bar = seamHover ? SEVER : EDGE;
+                graphics.fill(sx, rowY + 2, sx + 1, rowY + CARS_STEP - 2, bar);
+                graphics.fill(sx + 4, rowY + 2, sx + 5, rowY + CARS_STEP - 2, bar);
+                if (seamHover) {
+                    seamTip = i;
+                }
+            }
+            graphics.drawString(font, name, x + 28, rowY + 1, colour, false);
             int bx = x + width - 44;
             // Only on engines that could be pulling: a wagon has no gauge to read, and a switched
             // out engine reads zero because it has been told so rather than because it is idle -
@@ -831,6 +850,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                         false);
             }
         }
+        if (seamTip > 0) {
+            graphics.renderTooltip(font, Component.translatable(
+                    "create_railway_engineering.atc.consist.uncouple", seamTip, seamTip + 1),
+                    mouseX, mouseY);
+        }
     }
 
     /** Whether a click landed on the car list; a switch, the close box, or the frame itself. */
@@ -856,6 +880,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             int rowY = y + 17 + i * CARS_STEP;
             if (rowY + CARS_STEP > y + height) {
                 break;
+            }
+            if (i > 0 && isOver(x + 14, rowY, 12, CARS_STEP - 1, mouseX, mouseY)) {
+                // Server side re-resolves the seam against a rebuilt list, so the index means the
+                // joint at this place in the train rather than the one that was here when drawn.
+                AtcUncouplePayload.sendToServer(menu.pos(), i);
+                return true;
             }
             if (!isOver(x + width - 44, rowY, 38, CARS_STEP - 1, mouseX, mouseY)) {
                 continue;

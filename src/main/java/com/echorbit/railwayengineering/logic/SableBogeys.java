@@ -603,6 +603,21 @@ public final class SableBogeys {
     }
 
     /**
+     * Forget the coupling graph worked out for this tick.
+     *
+     * <p><b>Needed because a coupling can be changed by us.</b> The graph is cached per tick on the
+     * argument that the world cannot recouple twice within one, which is true of the world and not
+     * of a block entity that has just released a coupler on somebody's request: the rest of the same
+     * tick would still answer with the train as it was a moment ago, and the window would redraw the
+     * list it has just finished changing.
+     */
+    public static void invalidateCouplers() {
+        linkLevel = null;
+        linkTick = Long.MIN_VALUE;
+        links = Map.of();
+    }
+
+    /**
      * Coupler connectivity graph: {@code sub-level UUID → opposite UUID}.
      *
      * <p>Several cars are not one rigid body but independent sub-levels joined by

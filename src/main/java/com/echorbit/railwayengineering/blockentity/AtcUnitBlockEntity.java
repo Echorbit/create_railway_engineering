@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.logic.Consist;
+import com.echorbit.railwayengineering.logic.Couplers;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SableBogeys;
 import com.echorbit.railwayengineering.logic.rail.AutoPilot;
@@ -58,6 +59,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     /** How often the unit re-checks its place in the car, in ticks. */
     private static final int CHECK_PERIOD = 10;
+
+    /**
+     * What counts as standing still for uncoupling, in blocks per second - about a kilometre an
+     * hour. A train held on its brakes creeps by a few centimetres; a joint opened at walking pace
+     * is a joint somebody has to chase.
+     */
+    private static final double STANDSTILL = 0.25;
 
     private static final String TAG_STATUS = "atcStatus";
     private static final String TAG_ROLE = "atcRole";
@@ -1056,6 +1064,69 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             return "create_railway_engineering.atc.consist.refused.lead";
         }
         engine.applyTractionCut(cut);
+        sendConsist();
+        return null;
+    }
+
+    /**
+     * Cut the train in two, at the seam behind the car at this row of the window's list.
+     *
+     * <p><b>A seam, not a car.</b> The window lists cars and the couplers live between them, so the
+     * row is read as "the joint in front of this one" - the numbering and the joints line up that
+     * way, and a player pointing at a car means the joint at its nose. The first row has no seam in
+     * front of it, which is why the button is not offered there.
+     *
+     * <p><b>At a stand, and not under an automatic run.</b> Uncoupled cars do not share a brake: the
+     * lead's brake reaches every bogey in its consist, and the moment this call returns there are
+     * two consists, one of which nobody is holding. On a level line that is a shunt; on a grade it is
+     * a runaway, and the run that let go of it was driving a train it believed it still had. Both
+     * conditions are refused with a reason rather than accepted and regretted.
+     *
+     * <p><b>A speed that cannot be read is not evidence of movement.</b> A locomotive with no
+     * gearbox measures nothing, and refusing on that basis would make a dead engine impossible to
+     * cut off - so only a measured speed above the threshold refuses.
+     *
+     * <p><b>The train does not move itself out of the way.</b> This releases the joint and stops
+     * there - the cars are where they are, and pulling one half clear is a shunt, which is a driver's
+     * job with the handles in hand.
+     */
+    public String uncouple(int seam, Player player) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "create_railway_engineering.atc.refused.state";
+        }
+        DriverCabBlockEntity desk = cab();
+        if (desk == null) {
+            return "create_railway_engineering.atc.refused.noCab";
+        }
+        Consist.Info info = Consist.of(level, desk);
+        DriverCabBlockEntity lead = info.lead();
+        if (lead == null || !lead.permitted(player)) {
+            return "create_railway_engineering.cab.refused.key";
+        }
+        if (autoRunning) {
+            return "create_railway_engineering.atc.consist.refused.auto";
+        }
+        double speed = lead.actualMps();
+        if (!Double.isNaN(speed) && Math.abs(speed) > STANDSTILL) {
+            return "create_railway_engineering.atc.consist.refused.moving";
+        }
+        List<ConsistRow> rows = listConsist(level);
+        if (seam <= 0 || seam >= rows.size()) {
+            return "create_railway_engineering.atc.consist.refused.seam";
+        }
+        UUID ahead = rows.get(seam - 1).car();
+        UUID behind = rows.get(seam).car();
+        int released = Couplers.release(level, ahead, behind);
+        if (released == Couplers.POWERED) {
+            return "create_railway_engineering.atc.consist.refused.powered";
+        }
+        if (released <= 0) {
+            return "create_railway_engineering.atc.consist.refused.noCoupler";
+        }
+        // The answer to "which cars are we" has just changed under both halves; the authority cache
+        // and the coupling graph are both per tick, and both would still say "one train".
+        Consist.invalidate();
         sendConsist();
         return null;
     }
