@@ -45,6 +45,74 @@ public final class ModTrackMaterial {
             TrackMaterial.TrackType.STANDARD,
             () -> () -> TrackMaterial.ANDESITE.getModelHolder());
 
+    /**
+     * Controlled retarder track. A separate material for the usual reason: a save records the
+     * connection material by id, so the block a run was laid with has to resolve back to itself.
+     */
+    public static final TrackMaterial CONTROLLED = new TrackMaterial(
+            ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "controlled"),
+            "controlled",
+            () -> () -> ModBlocks.CONTROLLED_RETARDER_TRACK.get(),
+            PARTICLE,
+            Ingredient.EMPTY,
+            Ingredient.EMPTY,
+            TrackMaterial.TrackType.STANDARD,
+            () -> () -> TrackMaterial.ANDESITE.getModelHolder());
+
+    /** Speed section. Same shape of material as the retarder track: its own id, the block resolved by it. */
+    public static final TrackMaterial SPEED = new TrackMaterial(
+            ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "speed"),
+            "speed",
+            () -> () -> ModBlocks.SPEED_TRACK.get(),
+            PARTICLE,
+            Ingredient.EMPTY,
+            Ingredient.EMPTY,
+            TrackMaterial.TrackType.STANDARD,
+            () -> () -> TrackMaterial.ANDESITE.getModelHolder());
+
+    /** Weighing section. A separate material so a save records which block a connection belongs to. */
+    public static final TrackMaterial WEIGH = new TrackMaterial(
+            ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "weigh"),
+            "weigh",
+            () -> () -> ModBlocks.WEIGH_TRACK.get(),
+            PARTICLE,
+            Ingredient.EMPTY,
+            Ingredient.EMPTY,
+            TrackMaterial.TrackType.STANDARD,
+            () -> () -> TrackMaterial.ANDESITE.getModelHolder());
+
+    /**
+     * Section sensor. A separate material for the usual reason -- a save records the connection
+     * material by id, so the block a run was laid with has to resolve back to itself -- and one more:
+     * a section sensor has to be laid as a sensor, not silently replaced by plain track, because the
+     * boundary between two sections is a physical block.
+     */
+    public static final TrackMaterial SECTION = new TrackMaterial(
+            ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "section"),
+            "section",
+            () -> () -> ModBlocks.SECTION_SENSOR.get(),
+            PARTICLE,
+            Ingredient.EMPTY,
+            Ingredient.EMPTY,
+            TrackMaterial.TrackType.STANDARD,
+            () -> () -> TrackMaterial.ANDESITE.getModelHolder());
+
+    /**
+     * Stop marker. A material of its own for the usual reason -- a save records the connection
+     * material by id, so the block a run was laid with has to resolve back to itself -- and one
+     * more: a marker is a fixed point on the line, so it must be laid as a marker and never
+     * silently replaced by plain track.
+     */
+    public static final TrackMaterial STOP = new TrackMaterial(
+            ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "stop"),
+            "stop",
+            () -> () -> ModBlocks.STOP_MARKER.get(),
+            PARTICLE,
+            Ingredient.EMPTY,
+            Ingredient.EMPTY,
+            TrackMaterial.TrackType.STANDARD,
+            () -> () -> TrackMaterial.ANDESITE.getModelHolder());
+
     private ModTrackMaterial() {
     }
 }

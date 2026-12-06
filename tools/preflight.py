@@ -210,7 +210,10 @@ def check_command_lang(rep: Report):
     used = {}
     for p in JAVA.rglob("*.java"):
         text = p.read_text(encoding="utf-8")
-        for m in re.finditer(r'"(create_railway_engineering\.[a-zA-Z0-9_.]+)"', text):
+        # Any namespace in front counts: `message.create_railway_engineering.pot_critical` is just as
+        # easy to mistype as the block keys, and vanilla's own convention puts `message.` there.
+        for m in re.finditer(
+                r'"((?:[a-z0-9_]+\.)*create_railway_engineering\.[a-zA-Z0-9_.]+)"', text):
             used.setdefault(m.group(1), set()).add(p.name)
 
     if not used:
@@ -228,6 +231,67 @@ def check_command_lang(rep: Report):
     rep.note(f"code references {len(used)} language keys, both files complete")
 
     check_goggle_lang(rep, keys)
+    check_built_lang(rep, keys)
+
+
+def _balanced(text: str, start: int) -> str:
+    """The `(...)` group starting at `text[start]`, closing paren included."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
+def check_built_lang(rep: Report, keys: dict):
+    """Keys assembled at runtime from a prefix constant: `KEY + "tail"`.
+
+    The whole-string scan above only sees complete literals, so a key that is never written out in
+    full slips past it. That is exactly how the `/create_railway_engineering pot probe` output
+    shipped with no language entries at all: the command ran, the player got raw keys, and every
+    check stayed green. Resolve both shapes -- `KEY + "tail"` and the parenthesised ternary
+    `KEY + (cond ? "a" : "b")` -- and then verify the result in both files.
+
+    The reverse direction is checked too (a key under such a prefix that no expression builds),
+    except for the goggles prefix, which `check_goggle_lang` already owns.
+    """
+    blob = "\n".join(p.read_text(encoding="utf-8") for p in JAVA.rglob("*.java"))
+    prefixes = dict(re.findall(r'String\s+([A-Z][A-Z0-9_]*)\s*=\s*"((?:[a-z0-9_]+\.)+)"', blob))
+    if not prefixes:
+        rep.err("found no language-key prefix constants -- check the script itself")
+        return
+
+    owned_elsewhere = {"create_railway_engineering.goggles."}
+    resolved = 0
+    for const, prefix in sorted(prefixes.items()):
+        tails = set()
+        for m in re.finditer(re.escape(const) + r"\s*\+\s*([\"(])", blob):
+            if m.group(1) == '"':
+                lit = re.match(r'"([a-zA-Z0-9_.]+)"', blob[m.end() - 1:])
+                if lit:
+                    tails.add(lit.group(1))
+            else:
+                tails.update(re.findall(r'"([a-z][a-zA-Z0-9_.]*)"',
+                                        _balanced(blob, m.end() - 1)))
+        for tail in sorted(tails):
+            key = prefix + tail
+            resolved += 1
+            for name in ("zh_cn", "en_us"):
+                if key not in keys[name]:
+                    rep.err(f"{key} (built as {const} + \"{tail}\") is missing from {name}.json")
+
+        if prefix in owned_elsewhere:
+            continue
+        for name in ("zh_cn", "en_us"):
+            for key in sorted(keys[name]):
+                if key.startswith(prefix) and key[len(prefix):] not in tails:
+                    rep.err(f"{name}.json: {key} is never built from {const}")
+
+    rep.note(f"{len(prefixes)} key prefix(es), {resolved} assembled keys resolved")
 
 
 def check_goggle_lang(rep: Report, keys: dict):
@@ -482,6 +546,9 @@ def check_compile(rep: Report):
         path = os.path.join(jars, name)
         if os.path.isfile(path):
             cmd += ["--extra-cp", path]
+    afn = local_env.afn_jar()
+    if afn:
+        cmd += ["--extra-cp", afn]
     r = subprocess.run(cmd, capture_output=True)
     out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
     # Trusting a "0 errors" line alone hides real failures (that line still prints when the output

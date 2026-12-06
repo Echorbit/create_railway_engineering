@@ -1,6 +1,8 @@
 package com.echorbit.railwayengineering.registry;
 
 import com.echorbit.railwayengineering.CreateRailwayEngineering;
+import com.echorbit.railwayengineering.item.DescribedBlockItem;
+import com.echorbit.railwayengineering.item.DescribedTrackItem;
 import com.echorbit.railwayengineering.item.RetarderPotItem;
 import com.echorbit.railwayengineering.item.RetarderTrackItem;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -9,7 +11,7 @@ import net.minecraft.world.item.Item;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-/** Item registry: two things, nothing else. */
+/** Item registry: the pot, the two retarder tracks, and the two measuring sections. */
 public final class ModItems {
     public static final DeferredRegister<Item> ITEMS =
             DeferredRegister.create(BuiltInRegistries.ITEM, CreateRailwayEngineering.MODID);
@@ -23,6 +25,73 @@ public final class ModItems {
     public static final DeferredHolder<Item, BlockItem> RETARDER_TRACK =
             ITEMS.register("retarder_track", () -> new RetarderTrackItem(
                     ModBlocks.RETARDER_TRACK.get(), new Item.Properties()));
+
+    /** Controlled retarder track: same laying as the retarder track, pots outboard, gated by a redstone signal. */
+    public static final DeferredHolder<Item, BlockItem> CONTROLLED_RETARDER_TRACK =
+            ITEMS.register("controlled_retarder_track", () -> new DescribedTrackItem(
+                    ModBlocks.CONTROLLED_RETARDER_TRACK.get(), new Item.Properties()));
+
+    /** Speed section: laid like ordinary track, reads the speed of whatever passes over it. */
+    public static final DeferredHolder<Item, BlockItem> SPEED_TRACK =
+            ITEMS.register("speed_track", () -> new DescribedTrackItem(
+                    ModBlocks.SPEED_TRACK.get(), new Item.Properties()));
+
+    /** Weighing section: laid like ordinary track, reads axle load and car / train mass. */
+    public static final DeferredHolder<Item, BlockItem> WEIGH_TRACK =
+            ITEMS.register("weigh_track", () -> new DescribedTrackItem(
+                    ModBlocks.WEIGH_TRACK.get(), new Item.Properties()));
+
+    /** Section sensor: laid like ordinary track, reports whether a vehicle stands on the section. */
+    public static final DeferredHolder<Item, BlockItem> SECTION_SENSOR =
+            ITEMS.register("section_sensor", () -> new DescribedTrackItem(
+                    ModBlocks.SECTION_SENSOR.get(), new Item.Properties()));
+
+    /** Stop marker: laid like ordinary track, brakes an approaching physical train onto the mark. */
+    public static final DeferredHolder<Item, BlockItem> STOP_MARKER =
+            ITEMS.register("stop_marker", () -> new DescribedTrackItem(
+                    ModBlocks.STOP_MARKER.get(), new Item.Properties()));
+
+    /**
+     * Dispatch desk: an ordinary block, placed beside the track rather than on it. It carries a
+     * description like the rest -- the desk's whole interaction (cycle, wrench, sneak to unbind) is
+     * written there, and a player who has just crafted one has nowhere else to read it.
+     */
+    public static final DeferredHolder<Item, BlockItem> DISPATCH_DESK =
+            ITEMS.register("dispatch_desk", () -> new DescribedBlockItem(
+                    ModBlocks.DISPATCH_DESK.get(), new Item.Properties()));
+
+    /**
+     * Driver's cab. Described like everything else, and here that matters more than usual: "this
+     * block is the train's engine, shaft it to the bogeys" is not something a player can deduce from
+     * a model of a desk, and the placement rule (on the car, not beside the track) is exactly the
+     * mistake that makes a cab appear to do nothing.
+     */
+    public static final DeferredHolder<Item, BlockItem> DRIVER_CAB =
+            ITEMS.register("driver_cab", () -> new DescribedBlockItem(
+                    ModBlocks.DRIVER_CAB.get(), new Item.Properties()));
+
+    /**
+     * ATC unit.
+     *
+     * <p>Described because its two rules are both invisible from the model: it has to stand next to
+     * a console, and a locomotive takes exactly one. A player who puts it down in the middle of a
+     * car gets a cabinet that reports "no console beside me" and nothing else, which reads as a
+     * broken block unless the item said otherwise first.
+     */
+    public static final DeferredHolder<Item, BlockItem> ATC_UNIT =
+            ITEMS.register("atc_unit", () -> new DescribedBlockItem(
+                    ModBlocks.ATC_UNIT.get(), new Item.Properties()));
+
+    /**
+     * Train gearbox.
+     *
+     * <p>Described for the same reason as the cab: "source into the back, bogeys off the front" is a
+     * rule about which face is which, and a player who fits it the other way round gets a block that
+     * reads the bogeys and drives the windmill, which looks like nothing happening at all.
+     */
+    public static final DeferredHolder<Item, BlockItem> TRAIN_GEARBOX =
+            ITEMS.register("train_gearbox", () -> new DescribedBlockItem(
+                    ModBlocks.TRAIN_GEARBOX.get(), new Item.Properties()));
 
     private ModItems() {
     }

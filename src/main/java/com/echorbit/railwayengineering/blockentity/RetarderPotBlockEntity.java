@@ -82,7 +82,7 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         }
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "step",
                 drive.criticalStep() + 1, RetarderDrive.POT_CRITICAL_STEPS.length)));
-        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", mps())));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE
                 + (state.getValue(RetarderPotBlock.ACTIVE) ? "working.on" : "working.off"))));
         // Same as the track version: the last-pass load rows wait for the trackside information display,
@@ -90,8 +90,8 @@ public class RetarderPotBlockEntity extends BlockEntity implements IHaveGoggleIn
         return true;
     }
 
-    private String kmh() {
-        return String.format(Locale.ROOT, "%.1f", RetarderDrive.blocksPerTickToKmh(drive.criticalSpeed()));
+    private String mps() {
+        return String.format(Locale.ROOT, "%.1f", RetarderDrive.blocksPerTickToMps(drive.criticalSpeed()));
     }
 
     private void syncToClient() {

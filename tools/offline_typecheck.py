@@ -136,19 +136,49 @@ def main():
     for p in args.extra_cp:
         if not os.path.exists(p):
             print("[warn] extra classpath entry does not exist, skipped: %s" % p)
-    cp = ";".join([os.path.abspath(patched)] + extra + [os.path.abspath(j) for j in jars])
+    # Create's own dependencies (Registrate, Ponder, Flywheel) are jarjar-nested inside create.jar,
+    # so javac cannot see them from a flat classpath. `build_offline.py` unpacks them into
+    # build/deps/<name> (exploded directories, marked with a .ok stamp) for exactly this reason;
+    # without them any file that touches a Create signature containing a Registrate type fails with
+    # "cannot access NonNullSupplier" -- a classpath gap, not a code error.
+    nested = sorted(p for p in glob.glob(os.path.join(ROOT, "build", "deps", "*"))
+                    if os.path.isdir(p) and os.path.isfile(os.path.join(p, ".ok")))
+    if nested:
+        print("nested Create dependencies: %s" % ", ".join(os.path.basename(p) for p in nested))
+    # NeoForge's client jar overrides same-named vanilla classes: `ItemBlockRenderTypes` gains
+    # `setRenderLayer(Block, RenderType)`, which Create's own client code relies on. javac takes the
+    # first class of a given name along the classpath, so the vanilla copy (including the
+    # AT-patched one) has to come after the NeoForge jars, or every `setRenderLayer` call fails with
+    # "cannot find symbol". Same rule as `build_offline.prioritize_neoforge`.
+    nf_version = os.environ.get("NEOFORGE_VERSION", "21.1.266")
+    entries = [os.path.abspath(patched)] + extra + [os.path.abspath(j) for j in jars] \
+        + [os.path.abspath(p) for p in nested]
+    head = [p for p in entries if os.path.basename(p).startswith("neoforge-" + nf_version)]
+    cp = ";".join(head + [p for p in entries if p not in head])
 
     srcs = glob.glob(os.path.join(ROOT, "src", "main", "java", "**", "*.java"), recursive=True)
+    # The AFN channel adapter names AFN's types and therefore only compiles with its jar on the
+    # classpath. It is optional at runtime, so a checkout without AFN builds without the adapter
+    # instead of failing here; `build_offline.py` applies the same rule.
+    if not any("afn" in os.path.basename(p).lower() for p in extra):
+        adapter = os.path.join("compat", "afn") + os.sep
+        srcs = [s for s in srcs if adapter not in s]
     out = os.path.join(build, "classes")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out, exist_ok=True)
 
     argfile = os.path.join(build, "javac-args.txt")
     with open(argfile, "w", encoding="utf-8") as f:
-        f.write("-cp " + cp.replace("\\", "/") + "\n")
-        f.write("-d " + out.replace("\\", "/") + "\n")
+        # Every argument is quoted, not only the classpath. javac splits an @argfile on whitespace
+        # unless the argument is enclosed in double quotes, and the test instance's path contains
+        # spaces (".../versions/1.21.1-NeoForge_21.1.266 mod test/mods/[...]create_afn.jar"). Without
+        # the quotes that one entry becomes two arguments and javac stops with
+        # "invalid flag: test/mods/[...]" before compiling anything -- which reads as a code error but
+        # is a quoting error.
+        f.write('-cp "' + cp.replace("\\", "/") + '"\n')
+        f.write('-d "' + out.replace("\\", "/") + '"\n')
         for s in srcs:
-            f.write(s.replace("\\", "/") + "\n")
+            f.write('"' + s.replace("\\", "/") + '"\n')
 
     # Careful: on a Chinese-locale Windows the javac output may be GBK, and decoding it as
     # UTF-8 raises -- which left out_text empty, i.e. "0 errors", turning a failed compile

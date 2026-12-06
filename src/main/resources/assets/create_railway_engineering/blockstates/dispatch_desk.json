@@ -1,0 +1,64 @@
+{
+  "variants": {
+    "facing=north,shape=single": {
+      "model": "create_railway_engineering:block/dispatch_desk_single"
+    },
+    "facing=north,shape=left": {
+      "model": "create_railway_engineering:block/dispatch_desk_left"
+    },
+    "facing=north,shape=right": {
+      "model": "create_railway_engineering:block/dispatch_desk_right"
+    },
+    "facing=north,shape=middle": {
+      "model": "create_railway_engineering:block/dispatch_desk_middle"
+    },
+    "facing=east,shape=single": {
+      "model": "create_railway_engineering:block/dispatch_desk_single",
+      "y": 90
+    },
+    "facing=east,shape=left": {
+      "model": "create_railway_engineering:block/dispatch_desk_left",
+      "y": 90
+    },
+    "facing=east,shape=right": {
+      "model": "create_railway_engineering:block/dispatch_desk_right",
+      "y": 90
+    },
+    "facing=east,shape=middle": {
+      "model": "create_railway_engineering:block/dispatch_desk_middle",
+      "y": 90
+    },
+    "facing=south,shape=single": {
+      "model": "create_railway_engineering:block/dispatch_desk_single",
+      "y": 180
+    },
+    "facing=south,shape=left": {
+      "model": "create_railway_engineering:block/dispatch_desk_left",
+      "y": 180
+    },
+    "facing=south,shape=right": {
+      "model": "create_railway_engineering:block/dispatch_desk_right",
+      "y": 180
+    },
+    "facing=south,shape=middle": {
+      "model": "create_railway_engineering:block/dispatch_desk_middle",
+      "y": 180
+    },
+    "facing=west,shape=single": {
+      "model": "create_railway_engineering:block/dispatch_desk_single",
+      "y": 270
+    },
+    "facing=west,shape=left": {
+      "model": "create_railway_engineering:block/dispatch_desk_left",
+      "y": 270
+    },
+    "facing=west,shape=right": {
+      "model": "create_railway_engineering:block/dispatch_desk_right",
+      "y": 270
+    },
+    "facing=west,shape=middle": {
+      "model": "create_railway_engineering:block/dispatch_desk_middle",
+      "y": 270
+    }
+  }
+}

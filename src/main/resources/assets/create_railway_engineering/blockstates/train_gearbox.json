@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "facing=up": {
+      "model": "create_railway_engineering:block/train_gearbox"
+    },
+    "facing=down": {
+      "model": "create_railway_engineering:block/train_gearbox",
+      "x": 180
+    },
+    "facing=north": {
+      "model": "create_railway_engineering:block/train_gearbox",
+      "x": 90
+    },
+    "facing=south": {
+      "model": "create_railway_engineering:block/train_gearbox",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east": {
+      "model": "create_railway_engineering:block/train_gearbox",
+      "x": 90,
+      "y": 270
+    },
+    "facing=west": {
+      "model": "create_railway_engineering:block/train_gearbox",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

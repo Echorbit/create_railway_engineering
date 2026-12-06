@@ -1,5 +1,1607 @@
 # Changelog
 
+## Unreleased
+
+The first steps towards letting the machine drive, and the ground it needs underneath: a locomotive
+that can say which end it is, a place for the decision to live, and stations a timetable can name.
+
+### Added
+
+- **Stations on stop markers.** A marker has always known how to stop a train on itself; it had no
+  name, so a route could not refer to it. Naming it with a name tag now also puts a `station_point`
+  on Create's track graph - a station that is a name and a place, rather than a `GlobalStation` built
+  around assembling a `Train` that a physicalised rake can never be. The point is re-placed once a
+  second if the graph has been rebuilt underneath it, and taken off every graph when the marker is
+  broken. The point type is registered from its own static initialiser and touched from the mod
+  constructor, because Create looks a saved point's type up by id while loading the network - a type
+  registered later is dropped without an error.
+- **The ATC unit.** A cabinet that stands against a console, one per locomotive, where the automatic
+  side will live. It has no handles: the console keeps writing into the gearbox and the unit will
+  write into the same one on the driver's behalf. It reports its own state instead of refusing to be
+  placed - `wired to a console`, `no console beside it`, `this locomotive already has a unit` - so a
+  unit put down in the wrong place says what is wrong with it. Empty hand and the goggles both read
+  that state.
+- **The lead can be set from the unit.** Pressing an ATC unit with an empty hand puts its locomotive
+  in charge, through the same checked path as the key on the console - throttle at zero, reverser
+  centred, train standing - and moves the authority to the end the unit stands beside. A unit on a
+  helper refuses: the rule is that a helper's unit is worked *by* the lead, not that it can promote
+  itself, and two boxes deciding on their own is the disagreement the one-lead rule exists to stop.
+  The unit reports what it became: `driving, authority at this end`, `driving, authority at the other
+  end`, `helper, under L000001`, or the state it is stuck in.
+- **`/create_railway_engineering cab swap`.** Exchange the two ends of a locomotive, so the Ⅰ end is
+  the one the number plate is on rather than the one the coordinates happen to put first. Gated like
+  a change of ends: driving locomotive, throttle at zero, reverser centred, train standing.
+
+### Changed
+
+- **Which end a desk is, is now stored rather than computed.** It used to fall out of the desk's
+  coordinate along the car, which is deterministic but is a fact about the blueprint and not about
+  the locomotive: a player could not nominate the end that faces the headshunt, and mirroring a
+  design renumbered every engine in the fleet. A double-ended engine now numbers its ends by the
+  order the desks were placed - first one down is Ⅰ, coordinates breaking a tie inside one tick -
+  and once the numbers on a car are a permutation of 1..n they are left alone, which is what lets a
+  swap stick across reloads. Old worlds fall back to coordinate order and are frozen there, so a
+  reload does not shuffle every engine's ends. `cab probe` prints both the stored and the computed
+  end, which is what makes a wrong end diagnosable.
+- **A resolved consist no longer outlives the press that changed it.** The consist is resolved once
+  per tick and cached, because coupling cannot change twice inside one. A claim can: taking the train
+  over wrote the claim, and the very next question - the panel redrawing, the unit answering the
+  player who had just pressed it - was still told who drove *before* the press. Changing the claim or
+  the authority now drops the cache.
+
+## 1.21.0
+
+The console is rebuilt around what a driver actually does with it. It had one seven-position handle,
+which is a control panel's idea of driving: pick a speed off a list and the train does the rest.
+What a driver has under his hands is three separate things - how hard to pull, which way, and how
+hard to stop - plus a row of switches, a key, and one button that un-does a mistake. That is what
+the block is now, and the settings that used to be implicit in the handle are on a panel.
+
+### Fixed
+
+- **The far end of a double-ended locomotive reported itself as a helper.** "Helper" is a property
+  of the *machine*: two engines under one driver, the second repeating what the first says. The
+  consist compared desks instead of locomotives, so the desk at the other end of the same engine -
+  which stands on the same sub-level as the lead - came out as a separate engine and the panel read
+  "helper, under L000017" on the locomotive numbered L000017. The consist now records which car each
+  desk stands on, counts locomotives rather than desks, and answers "is this the driving machine"
+  separately from "is this its driving desk". A twin-desk engine therefore reads 本务, or 单机 when
+  it is alone, and the end row is the only place the two ends differ.
+- **Changing ends could leave both ends unable to drive.** The authority moved to the other desk
+  but the lead was still resolved as "the desk that claimed", and claims are per desk, so after a
+  change of ends the new end was not the lead while the old end no longer held the handles. Claims
+  are now resolved per locomotive (a claim on either end is that machine claiming) and the end that
+  holds the reverser answers, so the resolution follows the authority. Taking over an engine also
+  hands the handles to the end the driver is standing at, rather than to whichever end sorts first.
+- **A locked end was refused as if it were another locomotive.** Working the far end of the lead
+  engine returned "a helper does not drive directly" instead of "this is not the driving end", and
+  the settings page refused it outright even though a locked end is supposed to be able to
+  configure. Both checks now ask the machine, and only the drive interlocks ask the end.
+- **The speedometer and the speed repeater were dead on every client.** Not slow, not wrong: a
+  dash. The reading is measured against the physical bogeys and reached through the gearbox, and
+  the gearbox is found by a sweep over the structure that only the server can make, so on a client
+  the console had no gearbox to ask and answered "no reading" for ever - while the panel beside it,
+  which is fed by the menu's own packet, showed the speed correctly. The console's data now carries
+  the measured figure and repeats it five times a second, which is what the needle, the repeater
+  and the aim tooltip all read.
+- **The needles swept the wrong way.** Zero sat at the right stop and full scale at the left, so
+  every reading was mirrored: a locomotive at a standstill looked like it was at maximum, and the
+  printed red mark at two o'clock was at the far end from full scale instead of beside it. They now
+  start at the lower left and climb clockwise, as a dial is printed. The two needles were also grey,
+  because the tint the renderer had been passing was never used - the speedometer's is red and the
+  brake gauge's white, which is the only thing that tells the two apart at dial size.
+- **The speed repeater read backwards.** A locomotive at 13 km/h showed "Ɛ1": the screen is on the
+  north face, where model +X runs to the driver's left, so laying the digits out along +X reversed
+  their order and mirrored every stroke. The repeater now lays out from the high-X end and mirrors
+  each digit inside its own box, and the load bar fills left to right rather than from the far end
+  backwards.
+- **A frequency board in a switch well did nothing, and Space would not open it.** Two separate
+  faults. AFN addresses a device by the boards in its two frequency slots, but the panel demanded a
+  channel name typed into a text field before it would open an endpoint at all - so a board was an
+  inert item that also happened to join Create's link network. And the wells were painted icons, not
+  slots, so the board's own editor, which AFN opens when Space is pressed over a hovered slot, had
+  nothing to find. The wells are slots now (display-only: an address is still stamped as a likeness
+  and never taken from the player), the panel implements AFN's board-host interface through
+  ``compat.afn.AfnCabMenu``, and the addresses themselves open the endpoint - a board in a well is on
+  AFN, a plain item is on Create's network, and both run at once.
+- **The switch page no longer has an AFN channel row.** With the boards carrying the address, the
+  name that row edited decided nothing; it is gone rather than left as a field that looks like it
+  does something. The control id stays retired at 17 so the numbers below it do not shift.
+- **The switch page's address hint ran through its own caption.** The hint was drawn right-aligned on
+  the same line as "红石频率", and in Chinese both strings are wide enough to meet in the middle, so
+  the two were printed on top of each other. The hint is gone: what it said (a held item stamped as
+  the address, not consumed) is what the two wells are for, and the block's description says it.
+
+### Changed
+
+- **The scale's axle figure says which bogey it belongs to.** "Axle load 3.0" sat beside "car mass
+  12.8, 4 axles", and the two do not multiply out, because the beam split gives the two bogeys
+  different shares of the car and 3.0 is the share of the bogey standing on the section divided by
+  that bogey's two axles - the other bogey carries 3.4. The row now prints the division it performs
+  (bogie share / axles) and the car row prints the bogey count, so the arithmetic closes by eye.
+  The definition is the weighing standard's: an axle load is one wheelset's load, and the vehicle
+  mass is the sum of them; car mass / car axles is only the average.
+- **The scale reports the mean axle load and the worst axle-load spread.** The average the old row
+  implied is now its own row (car mass / axle count), and beside it the largest deviation of any
+  axle from that average as a percentage - the quantity the weighing standard calls 轴重差, which
+  is the one number a yard wants when it is checking whether a loaded car is lopsided. Both are
+  computed from the same lever split, so they cannot disagree with the axle figure above them.
+- **The caps stand on the flat in front of the driver, not between the levers.** The middle of the
+  desk is still behind the levers, so the caps were read over three grips; ahead of them there is
+  nothing between the driver and the caps at all.
+- **The reverser stands a hand's width from the throttle.** The two handles of a driver's
+  controller are worked by one hand, and a hand closing on the throttle was catching the reverser
+  beside it.
+- **The panel's speed rows read km/h.** The actual and the demanded figure were the last two in
+  blocks per second, which made the panel disagree with the repeater above it.
+- **A tooltip is one line, and the detail is behind Shift.** Ten blocks, each described in a
+  paragraph, in a creative tab: the paragraph was skipped and the sentence that says what the thing
+  is went with it. The default line is now that sentence plus a hint; holding Shift shows the full
+  text, broken at sentence ends. The JEI pages keep the long version, which is where it belongs.
+- **The handles are grouped and the switches have the middle of the desk.** Three levers spread
+  evenly across a desk is a row of levers; two together at the left hand and one at the right is a
+  driver's controller and a brake valve, which is what a real cab is. The throttle now stands beside
+  the reverser, and the six caps occupy the flat between the two groups, where nothing swings over
+  them. Before, four of the six sat directly behind a grip and were read through it.
+- **The instruments sit higher on the panel.** Their plates and their cluster moved up by 0.95: the
+  band of blank panel above them was the one place they could go, and the levers reach exactly the
+  height they used to occupy. What is left below is the strip the key and the red button stand in.
+- **A cap's page is a name, two addresses and a reach.** The five function chips are gone, and with
+  them every word on that page that described a click. The name is a field on the page - letters and
+  digits in any script, sixteen code points - so a cap can be called 灯光 without opening anything
+  else.
+- **The panel says 构造速度, and the speed repeater reads km/h.** The rating is a locomotive's
+  rated speed, which is a number on a plate, not the fastest this one has ever gone. The three-digit
+  repeater on the panel face was blocks per second; a driver reads km/h.
+- **The throttle is a lever, not a slide.** The slide was the wrong control for it: it has no
+  handle to rest a hand on, it cannot be found by touch, and its setting is read from a knob lying
+  flat - which at arm's length is a knob seen edge-on. The centre of the desk now carries a brass
+  power lever in a quadrant, standing between two cheeks, and the family: all three controls on
+  this desk are now the same kind of thing, pushed or pulled. The mode switch still decides what
+  the position means - stepless it is a fraction of the rating, nine detents it snaps to the
+  nearest notch - but the gesture is the same in both.
+- **The brake handle reads its own position.** A click ahead of the grip applies, one behind it
+  releases, and the middle of the travel is the middle of the range: push and pull, no modifier.
+  Sneak is kept as the shortcut to a full release, because releasing in one movement is the one
+  thing a click somewhere else cannot express, but nothing requires it any more. The angle is
+  measured from the pivot rather than taken from the height of the hit, because a grip is a box
+  and its top and its side are a unit apart - a height reading gave two different brake settings
+  for one handle position depending on which face the ray caught.
+- **Aiming at a control names it.** One line follows the crosshair: what the thing is and what it
+  is set to - "reverser · forward", "throttle · 62 %". Not an instruction. The console has
+  seventeen working parts on one square metre, and the only thing telling the switch at x=2.8 from
+  the one at x=4.1 is a colour; a player who has to open a menu to find the horn does not use the
+  horn. What a click does was the second line for a while, and it earned its removal: it said the
+  same six words over and over, it hung in the sight line for as long as the crosshair rested, and
+  on the reverser it listed the three positions the first line already carries. The desk, the panel
+  and the hood say nothing, on purpose - a tooltip that appears everywhere stops being information.
+- **Nothing clicks while the panel is being used.** The lever click belongs to a handle being
+  moved, and it plays from the block. A click on a button in the settings panel is not that: the
+  player is typing into a menu, and a lever clacking off to his left has no cause he can see. The
+  block's own controls still click.
+- **The hood has an underside.** The visor reaches back past the panel and overhangs nothing for
+  the last nine tenths of a unit, so from behind, at eye level, its underside is in plain sight.
+  It had five faces and no sixth, which meant the inside of the hood was not drawn at all: the sky
+  came through the gap and the block looked like it had lost a face. The same was true, one unit
+  wide, under the screen and under the brass lip.
+- **The large surfaces are 64 pixels, not 16.** A face fifteen units across samples a window of
+  its own size out of UV space, so on a 16-pixel image one texel is one model unit and a texture
+  can only be a flat colour - anything drawn on it is a patch a full unit wide, which is how this
+  block first came out as a black slab with grey blemishes. At 64 the same face gets a quarter
+  unit per texel, and the cabinet, the desk and the panel carry brushed metal instead of paint.
+
+- **The settings panel opens from the black base and nowhere else.** A driver leans over this
+  block for minutes at a time, so a click that lands on the desk or on the instrument panel while
+  he reaches for a lever must not open a menu: it now answers with a hint instead, and the panel
+  lives behind the cabinet below the desk - the one part of the block nobody touches while driving.
+- **The cabinet and the panel are steel and charcoal, not black with grey patches on them.** The
+  panel carried a ring of four bright screws and the cabinet four rivets; both textures are sampled
+  by faces fourteen units across, so one texel is one model unit and a rivet four pixels wide came
+  out a full unit across and four times over. In daylight the console read as a black slab with
+  blemishes. Both textures are grain only now, the body is mid grey rather than near black, and the
+  structure those marks were standing in for is modelled instead: a steel frame around the
+  instruments, a ledge under the key and the button, louvres and a door seam on the back.
+- **The dials are drawn at 64 pixels, not 16.** The dial's face samples a 5.4 x 4.95 window of UV
+  space, which on a 16-pixel image is under six texels across - not enough for a ring and a scale,
+  and the first attempt proved it by coming out as one cream blob. The window is a fraction of the
+  UV space rather than of the image, so a 64-pixel gauge puts 21.6 texels across the same face and
+  the scale reads.
+- **The switch caps show their own colour.** The button atlas packed six colours into 2x2 blocks,
+  which is smaller than the sampling window the UV check allows, so every cap bled into the next
+  colour and came out amber. The blocks are 4x4 in a 3 by 2 grid.
+
+- **The block is the train operating console, 列车操纵台.** It was "司机台" / "Driver's Cab", which
+  names the room rather than the console: a cab is where the driver stands, the console is what he
+  puts his hands on. Block name, goggles header, command output and all the prose follow. The
+  translation keys and the class names still say `driver_cab` - internal names, nothing a player
+  sees.
+- **The throttle is a slider with two scales, not a seven-notch handle.** Real stock is built one
+  way or the other: a 韶山 controller has numbered notches and a spring-loaded handle, a modern desk
+  has a stepless reference that the computer turns into torque. Both are the same physical handle,
+  so the mode is a setting - nine notches, or continuous - switched by clicking the word beside the
+  section heading. The handle stores a power demand from 0 to 1, never a speed: storing the speed
+  would silently re-scale the handle every time the rating was touched, or the train got longer.
+- **The rating is on the panel, on a brass slider.** Full scale is the maximum speed, 5 to 120 m/s,
+  default 60. It is a scale on the dial, so it gets a slider; the handle is worked on the block, so
+  it does not.
+- **The reverser is its own handle, and it belongs to its own end.** Two consoles on one locomotive
+  are one console, but "forward" at one end is "backward" at the other, so the reverser is the one
+  control that is not copied through the consist. It only moves with the throttle at zero and the
+  train standing, which is the interlock a real reverser has and the reason the red button exists.
+- **The brake is its own handle, and it brakes the whole train.** A physical bogey takes its brake
+  from the redstone level of the block above it, squared - so a console, which cannot supply a
+  signal to a position, would have to fake one. It uses SimuRail's remote channel instead, the same
+  one a hand-held controller uses: the desk writes a demand for every bogey in the consist on every
+  tick, the bogey takes the strongest of all the sources asking, and nothing else's brake is
+  disturbed. The bogey squares what it is given, so the handle is square-rooted on the way out -
+  half travel asks for a quarter of full braking, which is what a brake valve does and what the hand
+  expects. Traction is withheld for as long as the handle is off its stop, and the panel says so on
+  the state line rather than leaving the driver to guess which one wins.
+- **Six switches, and every one of them does something.** A row of caps that only clicks is a prop,
+  and a prop on a control desk is worse than an empty panel: the driver reaches for it once, nothing
+  happens, and from then on he stops trusting the rest. Each cap is assignable to headlight, tail
+  light, panel light or horn; clicking a cap throws it, the panel decides what it is wired to, and a
+  cap left unwired refuses with a reason instead of swallowing the click. Sanding and the blower are
+  absent on purpose: they would have to change SimuRail's wheel-rail model to mean anything.
+- **The red button returns traction to zero and centres the reverser.** It is not labelled as an
+  emergency brake, because it is not one - the brake is the brake handle, and a button that claimed
+  to stop the train while only lifting off the power would be a lie told in the one place a driver
+  looks when something is going wrong.
+- **The key decides who may drive, and it is off by default.** Authorisation is a server matter, so
+  the default is the single-player answer: everyone at the desk may work it. Turn it on and the
+  console binds the player who turned it on, and only he may touch the handles; changing ends still
+  goes through the panel, so an engine can be handed over without walking round it.
+- **Settings on one panel, controls on the machine.** Clicking the desk opens the panel - throttle
+  mode, maximum speed, what each cap is wired to, authorisation. The throttle slot, the two levers,
+  the caps, the key and the red button are all on the block and are worked by clicking them, the way
+  Dashpanels does it. What differs from Dashpanels is that this console is one machine rather than
+  six independent widgets, so it gets one screen instead of a screen per cap.
+- **The handles move.** Each one is eased toward the position it has been commanded to, so a lever
+  swung by a click travels instead of teleporting, and a handle the interlock refuses stays where it
+  is rather than twitching.
+
+### Fixed
+
+- **The console's outline and collision volume turn with it.** The shape was stated once, facing
+  north, and returned unchanged for all four facings while the blockstate rotated the model: on
+  three of them the selection outline floated beside the desk and the player walked into air. The
+  boxes are still stated once, in model units, and are now turned by the same quarter turn the
+  renderer applies - `(x, z) -> (16 - z, x)` - so the outline hugs the model on every facing. The
+  hood over the dials and the front lip of the desk were also missing from it, which left the tallest
+  part of the block with no volume at all.
+- **The switch labels were drawn outside the panel.** All six were placed with
+  `leftPos`/`topPos` already included, inside a label pass whose pose is already translated to the
+  panel origin, so each one landed at twice the offset: the caps looked empty, their captions sat on
+  the inventory behind the screen, and clicking a caption did nothing because the buttons were
+  somewhere else. The panel now keeps one set of relative coordinates and converts them once
+  (`ax`/`ay`), in both the drawing and the hit tests.
+- **The panel is wide enough for its own words.** 176 pixels is a width measured for English; a CJK
+  glyph is nine wide against six, so the readouts, the six cap captions and the two actions on a row
+  were touching. The panel is 208 by 240 now, with a table of baselines, a rule between sections,
+  captions for both speed readings, and the cap captions inside their own cells. The two tall rows
+  that used to fall off the bottom edge are no longer at it.
+- **The handles, the caps, the key and the red button are solid.** They were left out of the block's
+  collision volume, so the ray passed straight through them and landed on the desk behind: how far
+  behind depended on the angle, and for a lever grip standing two units above the desk it was five
+  units - past every click box, which meant clicking a lever opened the settings panel instead of
+  moving it. A fixed amount of "reach back" past each control had been papering over this, which is
+  right for flat caps and wrong for anything taller. The controls are now part of the shape
+  (`CabPanel.VOLUMES` is read by both the shape and the click test), the ray stops on the surface
+  aimed at, and the outline of the block is the outline of the model.
+
+### Added
+
+- **Instruments: a speedometer, a digital repeater, a load bar and three telltales.** The console had
+  painted dials that always read the same thing, which is a picture of an instrument rather than an
+  instrument. The dial faces are now printed scales only, and the needles are drawn each frame from
+  the block entity: speed against the 120 m/s full scale, brake against the handle. Between them,
+  three seven-segment digits repeat the speed for reading at a glance, a ten-segment bar shows the
+  throttle demand, and the telltales show lead engine, brake applied and traction asked for.
+- **The desk is painted steel, not a void.** At (32, 35, 39) it was darker than the cabinet under it,
+  so the console read as one black mass with brass edges and the black grips disappeared into it.
+  The desk is now a light grey three values clear of the cabinet and one clear of the panel: light
+  enamel inside, one dark panel for the instruments, black for anything the hand grips - which is how
+  a real cab is finished, and also what makes the piece legible.
+- **The console, its caps and the train take names.** A number is how the mod tells two locomotives
+  apart; it is not how a driver tells them apart. The cab and the train now carry a name of their
+  own - letters, digits, spaces and the three marks `-`, `_` and `·`, sixteen characters at most,
+  Chinese included - edited by clicking the field on the settings panel, and each of the six caps
+  can be named the same way. The name is what shows. The allocated number is still there and still
+  the identity the consist and the save file use, and it is what the field falls back to until
+  somebody types over it, which is why an un-named console has one field and not two.
+- **A named cap drops its slot number and says on or off.** `Switch 3` becomes `Headlight`: once
+  the cap is called something, the number is a fact about the block rather than about the lamp, and
+  it only comes back when the name is cleared. The state is written out beside it - `Headlight · On`
+  - rather than left to the coloured pip the row used to carry, because a pip has to be learned and
+  `on` does not; the two words come from the same keys the aim tooltip uses, so the panel and the
+  crosshair cannot disagree about a cap. What the cap is wired to is no longer repeated in the
+  cell: it is a setting, it changes while the player is in this panel, and the number, the function
+  and the state written together overflow a ninety-pixel cell in Chinese and by half in English.
+  The function is one hover away, on the cell and on the cap itself. All six start unnamed.
+- **A cap can be wired to a redstone frequency, and to an AFN channel.** Clicking a cap now opens a
+  page for it rather than walking its function in place: five function keys to pick from, the two
+  frequency slots under them, and a channel name below those. The two slots are Create's own
+  addressing - put the same pair of items in a Redstone Link and this cap drives it, 15 while it is
+  thrown and 0 while it is not - and with AFN installed the same pair also carries a named channel,
+  so a cap can be addressed by board and channel instead of by two items. The pairs are stored on
+  the console and put on Create's network by a transmitter of this mod's own, because a Create
+  `LinkBehaviour` serialises into two flat keys - six of them on one block read back the last one's
+  pair on load - and draws a value box wherever it is told to, which here would be six boxes over
+  the instruments. A cap with a frequency but no function still throws, and still transmits.
+- **Reach can be set per cap: `By distance` or `Any distance`.** Create filters a link by the
+  server's `linkRange` in a static method that compares the two ends' positions, and offers no
+  per-link hook to widen it - so the cap keeps doing the ordinary network update, and on `Any
+  distance` it also writes the same strength to every listener on the network itself. Nearer links
+  behave exactly as before, because the value pushed is still the highest transmitted strength on
+  the network rather than this cap's own, so a second transmitter is never overridden by one that
+  merely happens to be farther away. The far push is repeated once a second while the cap is thrown,
+  which is what catches a receiver placed out of range after the cap was already on; turning the
+  option off clears what was forced, and so does taking the console down.
+- **The gearbox owns the direction, and the reverser no longer waits for a stand.** A cab now hands
+  over two numbers - how hard to pull, and which way - and the gearbox keeps the direction of its own
+  output shaft. A request for the other way is remembered rather than refused: the drive is brought
+  to zero, the train is allowed to run down, and the sign is changed once the shaft and the wheels
+  have both stopped, which is the sequence the cab used to make the driver carry out by hand. The
+  console's own reverser still has to be worked with the throttle closed, because a handle that cuts
+  the load without being asked to is a worse surprise than one that refuses; what is gone is the
+  requirement to be at a complete stand before the handle will move at all. The direction is saved
+  with the gearbox, so a consist has one direction rather than one per desk, and the gearbox's own
+  panel slider now goes through the same door, so the two cannot disagree about which way is
+  forward. In the probe line the direction appears as `dir=-1`, with `pending=+1` while a reversal
+  is waiting.
+
+### Removed
+
+- **A switch has no function any more.** It carried one of four: headlight, tail light, instrument
+  light, horn. All four are gone, and with them the lamps on the block and the blaring. The reason
+  is that the caps now transmit: a switch has an address and a name, and what answers on that
+  address is the player's business, not the console's. A cap that also insisted on lighting
+  something on its own block would be two switches in one, and the second one only worked for the
+  four things this mod happened to draw.
+- **The two frequency wells are not slots.** A slot holds an item: whatever goes in comes out of
+  the player's inventory and comes back when it is taken out again. An address is not held, it is
+  copied - the player holds a brass ingot up to the console and says "this is the frequency", and
+  the ingot stays in his hand. Stamping with an empty hand clears the address, and clearing gives
+  nothing back, because nothing was taken.
+- **The console no longer has a goggle readout.** Every value it printed - rating, brake, reverser,
+  the caps' wiring, the key, the state line - is on the console's own panel, one click away on the
+  block the player is already looking at, and the goggles could not show the part that matters: the
+  controls. Sixteen translation keys went with it.
+
+## 1.20.5
+
+### Changed
+
+- **The redstone strip stops two sixteenths short of each end plate.** 1.20.4 stopped it at 1 and 15
+  so that it did not run over the rims, but its last lit pixel still landed on the rim's own edge
+  and the band read as welded to the plates. It is now drawn from 2 to 14 sixteenths, which leaves a
+  dark gap at either end and keeps the lit part clearly between the plates rather than against them.
+
+## 1.20.4
+
+Both ends of the gearbox were being judged by a question narrower than the one the physics asks.
+The ends now walk the drive line with Create's own pair test, and the strip stops where the housing
+stops.
+
+### Fixed
+
+- **The output stops reading "no bogeys" on a drive line with a chain drive in it.** 1.20.3 walked
+  the line with an axis test - two blocks are joined when each reports a shaft towards the other.
+  That covers shafts, cogwheels and Create's gearboxes, but not a chain drive: it is a two-block
+  unit whose halves sit one above the other and are joined by the chain itself, so neither half
+  reports a shaft up or down and the walk died at the first one. `gearbox -> chain drive -> [chain]
+  -> chain drive -> bogey` is the ordinary way to drop a shaft by one block; on that build the
+  panel reported a missing bogey while the wheels were being driven. The walk now asks
+  `RotationPropagator.isConnected`, which is the same function Create runs when it decides which
+  blocks share a speed, from both ends; chain drives, cog trains, large-gear ratios and any mod's
+  `isCustomConnection` are followed exactly as rotation follows them.
+- **The input end is walked, not glanced at.** It used to ask the single block against the input
+  face whether it was a generator, had a network, or was turning. A source is normally further
+  along, and the two answers that could have looked further both fail for a source that is wired but
+  not started: Create assigns a network only around rotation that already exists, and a stopped
+  source reports neither a source list nor a speed. A portable engine with no fuel therefore read as
+  "no source" on a machine that was fully connected. The input is now walked block by block with the
+  same pair test and records the first generator it meets - turning or not - so "connected" means
+  wired, and the RPM line beside it says whether it is running.
+- **A bogey beside the output no longer reads as a missing one.** New verdict
+  `the bogey beside this end is not on its axle`, for the case the two old answers could not
+  separate: a bogey pressed against the block whose axle points elsewhere. The fix for that is a
+  right-angle transmission, not a longer drive line.
+
+### Changed
+
+- **The redstone strip stops at the housing's end plates.** It used to be drawn 0..16 along the
+  axis, so it ran over both one-unit rims and read as a band that turned the corner onto the plates.
+  It now spans 1..15, exactly the exposed housing between them.
+
+### Added
+
+- **`gearbox probe` prints `in-src=`**, the source the input walk found, or `none`. `src=no` alone
+  could not say whether there was no source at all or one that was merely not running.
+
+## 1.20.3
+
+The gearbox is a partition of one kinetic network into two, and the two halves have to hold one
+kind of thing each. That rule is now the rule the block is built on.
+
+### Changed
+
+- **A bogey bolted to the housing no longer counts as a drive.** 1.20.1 answered "connected" for any
+  physical bogey touching the block, on the argument that a locomotive's final drive is a
+  right-angle transmission. The argument was about locomotives and wrong about this machine: it let
+  a gearbox drive a bogey it was merely resting on, so the panel said "connected" for a mounting
+  with no drive line. The output now has to reach the bogey's axle through shafts that meet face to
+  face, which is Create's own test and the same test the bogey applies at its own end. Ordinary
+  shafts, cogs and gearboxes carry the rotation there; air does not, and neither does the bogey's
+  casing.
+- **Nothing connects through a side of the block.** All four sides answer no to a shaft, so the
+  block has exactly one connection at each end of one axis. It splits a network; it is not a shaft
+  with a texture on it.
+
+### Added
+
+- **The output's drive path must be passive, and that is now checked.** A power source on the
+  output side means Create has already put that source and the bogeys on one network, and a source
+  turns its network at its own speed: the wheels answer to the motor and the governor controls
+  nothing. The walk stops at a source and the whole output is stood down - no speed is generated and
+  the panel says why - rather than reporting a connection that is really a bypass.
+- **A bogey on the input's network is a fault as well.** The input half is meant to be the source's
+  own line. A bogey on it means the source already reaches a wheel set without passing through the
+  block, which is the same bypass seen from the other end.
+- **The goggles name those two faults** - `a bogey is on the source's network` at the input,
+  `a source is on the drive line` at the output - instead of falling back to "connected" or "no
+  bogeys".
+- **`gearbox probe` prints `in-path=` and `path=`**, each `ok`, `none`, or the offending block's
+  coordinates. `bogeys=0` alone could not say whether the drive line was simply missing or had a
+  motor spliced into it; these two fields can.
+
+## 1.20.2
+
+A gearbox that was finally fitted correctly crashed the server on its first tick.
+
+### Fixed
+
+- **No more crash when a gearbox starts turning.** `notifyStressCapacityChange` in
+  `GeneratingKineticBlockEntity` is one line, `getOrCreateNetwork().updateCapacityFor(...)`, with no
+  null check, and `TorquePropagator.getOrCreateNetworkFor` deliberately returns null for a block
+  entity that has no network id yet. The first tick that produced an output reported its upstream
+  capacity before `updateGeneratedRotation` had attached the block, so the call threw a
+  `NullPointerException` inside a block entity tick - which repeats on every reload and locks the
+  world. The method is now overridden with a null check, and the capacity is reported after the
+  speed has been published, so the network exists by the time the number is handed over.
+- **A gearbox whose governor settles below half a RPM now attaches to its network.** Attaching only
+  happened inside the 0.4 RPM dead band that keeps the per-tick governor off the packet path, so a
+  gearbox holding a fraction of a revolution never joined a network at all: it looked healthy and
+  drove nothing. Attaching is a one-off, so it is now allowed past the dead band.
+
+## 1.20.1
+
+Two verdicts on the gearbox panel were wrong in opposite directions, and both came from asking
+Create's questions in the wrong order.
+
+### Fixed
+
+- **The output now drives a bogey bolted to it, at any angle.** `RotationPropagator` decides a pair
+  is connected only when both blocks report a shaft towards the other, and SimuRail's
+  `PhysicsBogeyBlock.hasShaftTowards` accepts only the ends of its own axle. A gearbox mounted on
+  the bogey's housing - its side, its top - therefore had no edge in Create's graph at all, even
+  though the two blocks were plainly touching, and the panel correctly reported nothing because
+  there was nothing: the block was inert. `propagateRotationTo` is asked before that axis test and a
+  non-zero answer is taken as the connection, which is the same hook the rocketry mods use for
+  their links, and it is how a final drive works on a real locomotive. Adjacent bogeys only, and
+  never across the input face.
+- **The input no longer reports a source that is not aimed at it.** All three of the old tests asked
+  "is a source at that position", and a Creative Motor answers all three yes whichever way it
+  points: it is a generating block entity, its generated speed is the dial, and its network has it
+  as a source. A motor bolted beside the input block, shaft running past the face, read as
+  connected. `hasShaftTowards` is the only one of Create's questions that knows about direction and
+  is now asked first.
+
+### Changed
+
+- **`gearbox probe` prints `adj=`**, the faces that have a physical bogey bolted to the block, and
+  `shaft=bogey` when the output face holds one. `adj=` is what separates "no bogey" from "a bogey
+  on the wrong face" without another round of screenshots.
+
+## 1.20.0
+
+A controlled retarder section had one setting and no way to change it.
+
+### Added
+
+- **The controlled retarder track's critical speed is set on a slider in its editor.** The panel
+  used to carry only the two frequency addresses. The section then braked at whatever step the block
+  entity happened to be saved with, and nothing in the game could change it -- the goggles reported
+  the step, so it read as adjustable and was not. The row sits below the addresses on the same brass
+  slider the instruments use for full scale, is notched at the four steps, and reads the critical
+  speed out in m/s. It writes the whole section rather than the block: a section shares one enable,
+  so it shares one setting, and a run that braked at four different speeds depending on which
+  sleeper a wagon was over is a run nobody can reason about.
+- **`pot probe` finds a controlled section as well**, and prints whether the section has its
+  signal, whether the caps are pressed, and how many blocks the section is, next to the same speed
+  and contact lines every other retarder prints.
+
+### Changed
+
+- **A block laid against a run takes the run's critical speed** instead of keeping its own default.
+  Building a long section one block at a time now ends with one setting rather than fifty, and
+  placing a block can no longer reset a setting made from the editor.
+
+## 1.19.3
+
+A gearbox fitted backwards still ran the train. It should not, and now it does not.
+
+### Fixed
+
+- **Only the output face carries a kinetic shaft.** Create asks both blocks of a pair whether they
+  have a shaft towards the other (`RotationPropagator.getRotationSpeedModifier`, the
+  `connectedByAxis` flag), and this block answered yes at both ends. That made it look like an
+  ordinary shaft from either side: with the drive reversed, the source reached it through the face
+  meant to be the output, the block joined the source's network and took its speed, and the bogeys
+  were turned by the source rather than by the governor. Reported as "swapping input and output
+  still works". The input face now answers no, so the source's network ends there, in either
+  orientation.
+- **The input is still read with nothing attached to it.** The input face carries no shaft now, so
+  nothing is connected to it; the neighbouring speed is taken from the block itself, and when that
+  block is a source that has not attached to a network yet, from `getGeneratedSpeed()`. Without that
+  fallback a freshly placed source would read as absent for a tick, and a drive line built before
+  the engine was wired up would look dead on the panel.
+
+## 1.19.2
+
+The probe could not see a machine that was standing on a car, which is where every gearbox is.
+
+### Fixed
+
+- **Both probes now look for the machine on the car the caller is standing on.** A sub-level keeps
+  its blocks in a plot and only moves the pose, so the caller's world coordinates are nowhere near
+  the blocks they are standing among; the old world sweep around that position found nothing, and
+  "no train gearbox within 8 blocks" was reported for a gearbox under the player's feet. Sable's
+  `getContaining(Entity)` answers which sub-level the caller is in, and the machine is read from
+  that sub-level's block list. The world sweep remains as the second chance, for a gearbox that is
+  genuinely standing in the world.
+- **`gearbox probe` and the new `cab probe` print the car's block map**: its id, how many block
+  entities it holds, and how many of them are gearboxes. Every "it cannot see the machine" report
+  comes down to that map being empty, partial, or keyed differently from what the caller expects,
+  and this is the one number that tells the three apart.
+
+### Changed
+
+- **The redstone strip is dim red, not a lit lamp.** The peak is held at 0.62 with green and blue at
+  0.14 and 0.10 of it, so the band reads as an indicator on a machine rather than as an alarm: it
+  stays clearly lit without throwing light on the wall beside it, and the five rhythms stay
+  distinguishable, which they do not near white.
+
+## 1.19.1
+
+A shaft socketed into the wrong face is not a drive line, and the walk was still counting it as one.
+
+### Fixed
+
+- **The output walk now applies Create's own connection test, edge by edge.** Touching faces are not
+  a connection: `RotationPropagator.getRotationSpeedModifier` accepts a pair only when both blocks
+  carry a shaft towards each other (`hasShaftTowards` on each side of the shared face). The walk
+  checked nothing but adjacency, so a shaft laid against the flank of a bogey - visible, and
+  carrying nothing - was reported as a wired output. That was the last remaining way the panel could
+  claim "bogeys connected" over an output the gearbox cannot actually turn. A physical bogey is
+  narrow about this: `PhysicsBogeyBlock.hasShaftTowards` accepts only faces along its own horizontal
+  axis, so a shaft driven into its side is refused, and now reported as refused.
+- **The probe prints `shaft=`**, the one fact that separates "no shaft" from "shaft aimed the wrong
+  way": `yes` for a shaft facing the gearbox, `no:<face>` for one in the wrong face, `no-rotate` for
+  a block that is not kinetic, `air` for nothing at all.
+
+## 1.19.0
+
+The gearbox reported connections it did not have. Reading Sable's and Simulated's sources showed that
+two of the three assumptions behind that were wrong, and the third only half right.
+
+### Fixed
+
+- **"Output - bogeys connected" no longer means "this car has bogeys".** The fallback that drove every
+  bogey of the gearbox's own sub-level whenever the drive-line walk came up empty has been removed.
+  It made two different machines answer the same way: a gearbox with a shaft running to its bogey, and
+  a gearbox with air in front of its output face. The verdict and the drive now come from the same
+  evidence, so an unwired gearbox drives nothing and says so.
+- **The walk no longer skips empty blocks.** It used to look up to three blocks along the axis for
+  something to start on. Create's own propagation only ever considers the six face neighbours
+  (`RotationPropagator.getPotentialNeighbourLocations` iterates `Iterate.directions`) and requires the
+  two shaft directions to meet (`getRotationSpeedModifier`, `connectedByAxis`), so a gap is not a
+  connection that was being missed - it is not a connection at all. The skip was manufacturing the
+  false positives above.
+- **Neighbour lookups go through the level again, and find blocks inside a car.** `blockAt` used the
+  sub-level block map first, and that map is rebuilt on a period: for up to ten ticks after a drive
+  line was finished the gearbox was still reading the old one. Sable registers a sub-level's chunks
+  into the parent `ServerLevel`'s chunk map at their plot coordinates and marks them loaded
+  (`ServerLevelPlot.addChunkHolder`), and `ServerChunkCacheMixin` intercepts `getChunkNow`, `hasChunk`,
+  `getChunkFutureMainThread` and `isPositionTicking` for them, so `level.getBlockEntity` is exact on a
+  plot coordinate. The map is kept as a second chance only.
+
+### Changed
+
+- **Create's network is now consulted as well, where it can be.** Counted bogeys are the union of the
+  walk and the members of the output block's kinetic network. That covers a belt between two pulleys
+  and a line that turns a corner through an encased gearbox, neither of which a face-to-face walk can
+  cross. It cannot be the primary answer and the code says why: `propagateNewSource` skips a neighbour
+  when both conveyed speeds are zero, so a drive line standing still has no network at all.
+- **Asking Sable which car a block belongs to costs one call, so it is now the first question.**
+  `blocksOf` and `subLevelOf` used to compare object identities across every sub-level and every block
+  in it. `Sable.HELPER.getContaining(BlockEntity)` answers the same thing directly - it reads the
+  entity's level and position, looks the chunk up in the container and returns the plot's sub-level -
+  and the cross-structure kinetics reference (aeronautics-utility-objects,
+  `SubLevelReferenceHelper.findContainingSubLevelId`) resolves it the same way. The identity comparison
+  is kept as the fallback, because it is the one answer that cannot be wrong.
+- **Asking Sable which car a block belongs to costs one call, so it is now the first question.**
+  `blocksOf` and `subLevelOf` used to compare object identities across every sub-level and every block
+  in it. `Sable.HELPER.getContaining(BlockEntity)` answers the same thing directly - it reads the
+  entity's level and position, looks the chunk up in the container and returns the plot's sub-level -
+  and the cross-structure kinetics reference (aeronautics-utility-objects,
+  `SubLevelReferenceHelper.findContainingSubLevelId`) resolves it the same way. The identity comparison
+  is kept as the fallback, because it is the one answer that cannot be wrong.
+- `gearbox probe` prints `drive=line` or `drive=network` instead of `drive=line|car`, and `out-to=`
+  now names the block the output face actually touches rather than one up to three blocks away.
+
+
+## 1.18.1
+
+Two ends of the same mistake: "on this train" was decided too narrowly for the cab and too loosely
+for the gearbox.
+
+### Fixed
+
+- **A cab could only see a gearbox in one of its six neighbours.** A desk and its gearbox are usually
+  fitted side by side, but not always: a console with the gearbox behind a partition, or a cab at the
+  end of a desk run, had a gearbox that was wired to the source and to the bogeys and still refused
+  to acknowledge the desk. The neighbour check is still tried first - it is the precise answer for a
+  console - and when it finds nothing, the nearest gearbox in the cab's own sub-level is used. The
+  search is scoped to that sub-level, which is one rigid body, so it cannot reach another car.
+- **"Output - bogeys connected" could be true with air in front of the output face.** Besides the
+  drive-line walk, the bogey count used to consult the gearbox's own kinetic network once it was
+  attached. A network can contain a bogey that the output face does not point at - the gearbox is a
+  member of the network for other reasons - and the panel then reported a connection that was not
+  there. The count now comes from the walk alone. A car whose gearbox is not wired through a shaft is
+  still covered by the sub-level fallback, and that one is labelled as such on the panel.
+- **The probe prints the bogeys the walk reached.** `walk=` lists their coordinates, so a count that
+  disagrees with what the player sees can be checked against where the scan actually went, instead of
+  being an unfalsifiable number.
+
+
+## 1.18.1
+
+Two ends of the same mistake: "on this train" was decided too narrowly for the cab and too loosely
+for the gearbox.
+
+### Fixed
+
+- **A cab could only see a gearbox in one of its six neighbours.** A desk and its gearbox are usually
+  fitted side by side, but not always: a console with the gearbox behind a partition, or a cab at the
+  end of a desk run, had a gearbox that was wired to the source and to the bogeys and still refused
+  to acknowledge the desk. The neighbour check is still tried first - it is the precise answer for a
+  console - and when it finds nothing, the nearest gearbox in the cab's own sub-level is used. The
+  search is scoped to that sub-level, which is one rigid body, so it cannot reach another car.
+- **"Output - bogeys connected" could be true with air in front of the output face.** Besides the
+  drive-line walk, the bogey count used to consult the gearbox's own kinetic network once it was
+  attached. A network can contain a bogey that the output face does not point at - the gearbox is a
+  member of the network for other reasons - and the panel then reported a connection that was not
+  there. The count now comes from the walk alone. A car whose gearbox is not wired through a shaft is
+  still covered by the sub-level fallback, and that one is labelled as such on the panel.
+- **The probe prints the bogeys the walk reached.** `walk=` lists their coordinates, so a count that
+  disagrees with what the player sees can be checked against where the scan actually went, instead of
+  being an unfalsifiable number.
+
+
+## 1.18.0
+
+The gearbox's panel claimed the input had no source on a machine that was wired and running, and its
+settings opened on a bare right-click.
+
+### Fixed
+
+- **The goggles reported "input - no source" on a working input, on the client only.** The verdict
+  was computed where it was drawn: the panel asks whether the input face's network has a source, and
+  a client only receives the block entities it needs in order to draw them - the source on the far
+  side of the input shaft is not one of them, so the query returned nothing and the panel denied a
+  source that the server could see. The lamp strip, which is decided on the server, was showing a
+  long blink at the same time, which is its "both ends wired" rhythm: the two were disagreeing about
+  the same machine. The answer is now computed on the server each tick and mirrored as one flag, the
+  same way the cab's link state already was.
+- **A source with nothing downstream yet counts as a source.** The check required the input's network
+  to already list a generator, and a freshly placed source with no consumer attached has no network
+  worth listing yet - a normal state during assembly. The check now falls back to the neighbour's own
+  generated speed, and then to its measured rotation, before answering "no source".
+- **Turning a gearbox end for end left its old output network attached.** Kinetic states were
+  compared by axis, and a turn that swaps the facings keeps the axis, so Create considered the two
+  states equivalent and did not rewire. The two ends are not interchangeable on this block: the
+  facing decides which end drives. States with different facings are now non-equivalent, so a turn
+  detaches and rebuilds as it should.
+
+### Changed
+
+- **The settings open on sneak plus wrench; a plain wrench right-click turns the block.** A bare
+  right-click used to open the menu, which meant any attempt to place a block against a full cube -
+  or to straighten its facing - landed in a panel instead. Sneak plus wrench is the gesture Create
+  already uses for "the less common thing", and it cannot be reached by accident.
+- **At an end the wrench swaps input and output; at a side it turns a quarter turn.** Create's rule
+  turns a directional block until its axis no longer matches the face that was hit, which on an end
+  is already true and so does nothing. Here it is the end that matters: flipping the facing is how a
+  gearbox fitted the wrong way round is corrected without breaking it. The side behaviour is Create's
+  own, unchanged.
+- Sneak-wrench no longer breaks the block; mining it still returns it.
+
+
+## 1.17.1
+
+The lamp strip crashed the client the first time it lit up.
+
+### Fixed
+
+- **The lamp strip wrote vertices without a normal.** `entityCutoutNoCull` declares position,
+  colour, uv, overlay, light *and* normal, and `BufferBuilder` does not default the ones a caller
+  omits: at `endLastVertex` it checks the accumulated element flags and throws
+  `IllegalStateException: Missing elements in vertex: Normal`, which takes the whole client down as
+  a rendering crash rather than a single bad quad. Every vertex is now complete, with the face's own
+  normal, so the strip also shades as part of the housing instead of as a flat sprite in front of
+  it. The fault only appeared once the lamp had a rhythm to show - before that the renderer returned
+  early on a dark strip and never built a vertex at all.
+
+
+## 1.17.0
+
+A gearbox fitted to a physical car could not see the car's bogeys, and the reason was that two
+different faults were being reported as one.
+
+### Fixed
+
+- **A gearbox inside a Sable sub-level now drives that car's physical bogeys.** The drive-line walk
+  only follows kinetic blocks, and a car body is full of blocks that are not: the moment the route
+  from the output face to the bogey crosses one, the walk ended and the gearbox reported "no
+  bogeys" while the bogey was three blocks away on the same car. The walk is still tried first, and
+  when it reaches nothing the bogeys of the gearbox's own sub-level are used instead. A sub-level
+  is one rigid body and its bogeys share one command, so the car is the correct fallback unit; it
+  is scoped to that sub-level, so it can never reach a coupled car or another train. The panel and
+  the probe both say which of the two answers is in use.
+- **"No bogeys" and "no source" are now separate lines.** The tick returned on a dead input before
+  it had counted a single bogey, so a gearbox whose source was missing or whose input shaft stood
+  still reported that the output had no bogeys - the one diagnosis that sends a fitter to the wrong
+  end of the machine. Both ends are read before anything is decided, and the bogey count survives a
+  dead input, because it is a fact about the output rather than about the input.
+- **A bogey whose speed cannot be read still counts as a bogey.** The count used to be incremented
+  after the speed read, so any unreadable bogey silently vanished from the total and produced the
+  same "no bogeys" message from a second direction.
+- **The JEI plugin loaded its distribution class from the Forge package.** `net.minecraftforge`
+  classes are on the compile classpath for legacy reasons and resolve at build time, then fail at
+  runtime with `NoClassDefFoundError`, which killed the plugin's GUI handler registration.
+
+### Changed
+
+- **The goggles panel is two verdicts instead of a description.** One line per end: input - source
+  connected or no source; output - bogeys connected or no bogeys. The "aiming at ..." line, the ring
+  colours and the trailing explanations are gone: a player reading goggles wants to know whether an
+  end is wired, not where its ring is painted. A missing end is red, a connected one is the panel's
+  own grey.
+- The lamp line now names the rhythm only; what each rhythm means is no longer repeated next to it.
+- `/create_railway_engineering gearbox probe` prints whether the gearbox landed inside a sub-level
+  or in the world, how many physical bogeys that sub-level holds, and a one-line dump of every
+  figure the block is working from.
+
+
+## 1.16.0
+
+Two connection tests were asking the wrong question, and both of them answered "not connected" for
+machines that were wired up correctly.
+
+### Fixed
+
+- **The output no longer reports "no bogeys" when the bogey is one block clear.** The drive-line
+  walk started on the block immediately outside the output face and stopped at the first empty one,
+  so a gearbox mounted a block above its bogey - a normal way to build - read as pointing at air.
+  The walk now steps along the output's own axis past empty blocks, at most three, and never
+  sideways, so it still cannot reach a bogey the gearbox is not lined up with.
+- **The input no longer calls a bare driveline a power source.** The test used to be "the
+  neighbouring shaft has a kinetic network", on the assumption that Create only builds a network
+  around a source. It does not - a network exists as soon as blocks are attached, so a driveline
+  that is coasting or simply built before the engine is wired in has members and no source, and the
+  strip claimed the input was powered. It now asks Create's own question: is
+  `KineticNetwork.sources` non-empty. That is also the map `calculateCapacity` sums, so "has a
+  source" and "can carry load" now agree by construction.
+- The upstream capacity reading uses the same test, and keeps its previous figure instead of
+  dropping to zero when the network is mid-rebuild.
+
+### Changed
+
+- **The output now faces where the player is looking when the block is placed**, with sneak
+  reversing it. Create's convention points directional blocks away from the player, which is
+  harmless for a shaft - its two ends are identical - and wrong here, where one end drives the
+  train and the other only reads a source. Looking down at a bogey and placing now points the
+  output at it, instead of at the sky.
+- The probe report now names the block the output is looking at (`out-to=`) and whether the input
+  has a source (`src=`), so a mis-aimed gearbox can be identified without guessing.
+
+## 1.15.0
+
+The two ends of the gearbox are now named everywhere a player can read about them, and the item form
+grew the one part Create's clutch keeps out of its block model.
+
+### Added
+
+- **The goggle panel says which end is under the crosshair** - output (yellow ring, to the bogeys),
+  input (blue ring, to the source), or side. The block is symmetric from the outside apart from a
+  one-pixel ring, so a panel reading "no bogeys on the output" while the player is looking at the
+  blue end is a panel about a face they cannot see. The face is taken from the same pick result
+  Create's own goggle renderer used, because `IHaveGoggleInformation` has no overload that carries
+  a direction and the hit face is discarded on the way in.
+- **The block's description names both ring colours**, so the two ends can be identified from the
+  item's tooltip before the block is placed.
+
+### Changed
+
+- **The item model is its own model, not the block model.** It is laid along Z, carries a
+  continuous 6..10 shaft from z=0 to z=16, and takes Create's `display.fixed` angle. This follows
+  `create:block/clutch/item`: a block never needs to draw its own shaft because whatever it is
+  bolted to always supplies one, so `gearshift/block` has no shaft element at all - but an item has
+  no neighbour, and without a shaft it reads as a painted cube. The block model keeps its two short
+  stubs, which is what makes the machine's axis visible in the world.
+
+## 1.14.0
+
+The gearbox gets the one thing it was missing to be readable from outside: a redstone strip that
+reports how much of the machine is wired, and how far along a cab's request the train is.
+
+### Added
+
+- **A redstone strip on all four sides**, animated in five rhythms and evaluated on the client, per
+  frame, from the world clock - one integer is synced, and only when the stage changes:
+
+  | strip | meaning |
+  | --- | --- |
+  | off | the output network has no bogeys on it |
+  | short blink | bogeys found, but the input is not connected to a source |
+  | long blink | both ends connected, but no driver's cab on this structure |
+  | pulse | wired end to end and a cab is present - driveable |
+  | steady | a cab is asking for a speed the train has not reached yet |
+
+  The stages are supersets of each other, so a fitter can read the installation off the light without
+  opening a panel, and the strip walks them in the order the parts are usually fitted.
+- **The strip is a renderer, not a block state.** A gearbox lives inside a Sable sub-level, where
+  setting a block state on the block entity's own coordinates writes to the parent world at the same
+  coordinates - not to the plot the block is in. Server-computed animation would also mean a packet
+  every few ticks per gearbox to move two pixels of light.
+
+### Fixed
+
+- **The redstone band ran across the axis instead of along it.** The clutch art is drawn for a block
+  whose axis runs through the picture, so its band is a horizontal stripe; with the model built along
+  +Y that stripe ended up as a collar perpendicular to the shaft. The four sides now use the same
+  quarter-turn Create's own gearshift puts on the same texture, so the band is parallel to the force.
+- **The block had no shaft.** It was modelled from the clutch's parent model, which is a housing and
+  two end plates and nothing else - the shaft of a clutch belongs to whatever it is bolted to. A
+  gearbox is the thing the shaft passes through, so both ends now carry a stub standing a third of a
+  unit proud of the end plate, drawn with Create's own axis textures. Two stubs rather than one bar:
+  the middle of a bar would be inside a solid housing and never drawn, while still having to satisfy
+  the uv window rule.
+
+## 1.13.0
+
+The desk stops being an engine. Create and its addons already build power sources; a cab that
+generated its own rotation was a second source bolted to the same shaft, and it is gone.
+
+### Changed
+
+- **The driver's cab is a controller, not a power source.** It has no shaft, generates no stress, and
+  joins no kinetic network. The drive line is now what it always should have been: a power source the
+  player builds, a shaft into the train gearbox's input, and the gearbox's output to the bogeys. The
+  handle only says how fast.
+- **A cab without a gearbox commands nothing.** That is the honest consequence of the above and both
+  surfaces say it in as many words: the panel's state line reads "no gearbox / no drive" in amber, and
+  the goggles say the cab makes no stress. Previously the desk silently drove the bogeys itself when
+  no gearbox was fitted, which hid the fact that the two blocks are one console.
+- **The handle sets a speed, in m/s, everywhere.** The seven positions are -12 / -4 / 0 / 4 / 10 / 25 /
+  60 m/s on the panel, the goggles, the tooltips and the probe report; the RPM figures are gone,
+  because there is no shaft on the desk to quote.
+- **Train gearbox appearance.** Modelled and textured after Create's clutch, which is what a
+  transmission ought to look like: the two shoulder bands beside the red friction band are silver grey
+  instead of brown, and the ring visible between each end plate and the block's rim is blue on the
+  input end and yellow on the output end. The two ends of a gearbox are no longer told apart by
+  remembering which way it was placed.
+- **The gearbox model is now drawn along its axis' Y**, with the blockstate rotating it onto the
+  block's facing, the way Create builds its shafts and rods. The old model was drawn along Z and
+  faked the shaft with two stub boxes.
+
+### Fixed
+
+- **The handle asked for twenty times the speed it showed.** The panel reads blocks per second; the
+  gearbox's governor works in blocks per tick. The notch value was passed straight through, so
+  selecting 4 m/s asked the gearbox for 80. The conversion now happens once, where the request is
+  written, and the cab and the gearbox panel finally agree.
+- **The cab's goggles reported "no gearbox" whenever they were drawn on a client**, because the client
+  cannot see the neighbouring block. The verdict is now resolved on the server and mirrored, like the
+  consist verdict it sits next to.
+
+## 1.12.0
+
+One driver per train, one end per locomotive. Both are real operating rules rather than conveniences,
+and both change how a rake can be driven.
+
+### Added
+
+- **Consists.** Cars joined by couplers are one train, and the mod now resolves that from the coupler
+  graph rather than from anything about how the blocks look: two identical locomotives built from the
+  same blueprint stay two locomotives until a coupler joins them. A consist has exactly one lead at
+  every moment, and the answer is recomputed each tick, because coupling and uncoupling happen in the
+  world at any time.
+- **Lead and helper.** The lead's handle drives the train; every helper in the consist locks its
+  handle, follows the lead's notch, and shows which locomotive it is under. "Take lead" on the panel
+  moves the job, which is the game's version of a dispatcher designating the leading engine. With
+  nothing designated the lowest locomotive number drives, so a consist always has a driver and both
+  ends of the argument agree without a tie-break on tick order.
+- **Ⅰ end and Ⅱ end.** A double-ended locomotive is one desk with one handle, but only one end is the
+  driving end at a time - a real engine carries a single reverser key, and it can only be inserted or
+  removed with the handle at zero. The other end now refuses the handle and says why; "Change end"
+  hands the key over, and only with the train standing and the handle at zero.
+- **Train numbers belong to the consist.** The lead's train number is written through to every engine
+  in the train, and only the lead accepts a name tag. A helper that is renamed says so instead of
+  silently losing the change on the next tick.
+
+### Note
+
+- **The two rules are nested, not alternatives.** A helper's ends are both locked, because a helper
+  has no driver; a lead's second end is locked, because one desk cannot be driven from two places. The
+  panel states which of the two locks is in the way, so a driver who clicks a dead handle learns why.
+
+### Fixed
+
+- **Both ends of a double-ended locomotive could move the handle at once.** The two ends shared one
+  handle value but not one authority, so whichever end was touched last won. That is not how the
+  machine works and it hid the reverser interlock entirely.
+
+## 1.11.0
+
+Every locomotive has a number, both ends are one cab, and the blocks inside a car can finally see
+each other.
+
+### Fixed
+
+- **Blocks inside a car could not find their neighbours.** A sub-level's blocks live in a
+  `LevelPlot`, so `level.getBlockEntity(localPos)` looks at the parent level at that coordinate -
+  normally air. The cab therefore never found its gearbox and the gearbox never found its input
+  shaft, which made the whole train-gearbox feature inert on an actual locomotive while looking
+  perfectly fine in code. Blocks on a car are now read from the sub-level's own map
+  (`SableBogeys.blocksBySubLevel` / `blocksOf`), and interactions fall back to it when the ordinary
+  lookup misses, since the position handed to an interaction may be either coordinate space.
+- **The goggles showed the handle as neutral on the client.** The notch was withheld from the client
+  packet, so the overlay - which is drawn client-side - always read the default. Every value the
+  overlay shows now travels in the packet; the server remains the only writer.
+
+### Added
+
+- **Locomotive numbers.** A new locomotive is allocated `L000001`, `L000002`, ... from save-level
+  data. Numbers are never reused, even for a scrapped locomotive, because every note and signal
+  setting written against the old one would otherwise silently point at the new one.
+- **One number per physical structure.** A double-ended locomotive has a desk at each end; the second
+  desk to tick inherits the first one's number rather than drawing a new one, so moving between ends
+  never changes which locomotive the panel claims to be.
+- **Train numbers.** A named name tag on the desk sets the train number (not consumed). Left unset,
+  it defaults to the locomotive number with a `T` prefix, so a train always has something a
+  dispatcher can address. Written to every desk on the same locomotive at once.
+- **Handle linkage.** Moving the handle at one end moves the other end. Both are one cab; a far-end
+  handle disagreeing with what the train is doing would be a lie the panel tells.
+- The panel grew an identity row (locomotive on the left, train on the right) and the goggles gained
+  the same line.
+
+### Note
+
+- A train number belongs to the locomotive, not to a discovered consist. Two locomotives coupled
+  together each keep their own number; picking which one represents the train is left for the
+  dispatch work, where the coupling itself will have to be known anyway.
+
+## 1.10.1
+
+The gearbox actually drives, and the cab can read the speed it is asking for.
+
+### Fixed
+
+- **The gearbox could never output anything.** It found its bogeys through
+  `getOrCreateNetwork().members`, but `TorquePropagator.getOrCreateNetworkFor` returns null while the
+  block has no network id (verified against Create 6.0.10: it looks the id up, it does not create
+  one), and the network is only created when the block attaches as a source, which needs a non-zero
+  generated speed, which is withheld while no bogey has been found. That is a closed loop with no
+  exit: the block stood there generating nothing, forever. The drive line is now walked outward from
+  the output face instead, which answers from the blocks themselves and has no ordering dependency.
+- **The cab panel read one field more than the open packet wrote.** `fromNetwork` consumed a
+  `held` boolean that `useWithoutItem` never wrote, so the panel consumed the following byte as part
+  of the flag. Both sides now carry the same four values.
+- **The governor's default conversion was seven times too high.** SimuRail's
+  `axleTargetSpeedFactor` defaults to 0.25 in units of blocks per **second** per RPM (its config
+  declares it with the `velocity` unit, annotated `/s`), i.e. 0.0125 blocks per tick per RPM. The
+  shipped 0.09 made the feed-forward ask for a seventh of the RPM actually needed, and the integral
+  spent the first fifteen seconds of every trip walking up to the answer.
+
+### Added
+
+- **Actual speed on the cab.** The panel and the goggles now show what the gearbox's bogeys are
+  measuring, next to the requested figure. The cab's own shaft is stopped while a gearbox drives, so
+  it has no speed of its own to report; `NaN` is shown as a dash rather than 0.0 m/s, which would
+  claim the train is standing still instead of saying nobody is measuring it. The handle and the
+  interlock go out on change, the speed on a four-tick period, with a jump of 0.5 m/s or more
+  bypassing the period so a brake application is seen as it happens.
+
+### Note
+
+- **One physical structure, one signal path.** A gearbox reads only the bogeys reachable from its
+  own output face, inside its own level. Two locomotives built from identical blocks are still two
+  Sable sub-levels, so neither the drive-line walk nor the cab-to-gearbox neighbour lookup can cross
+  between them, and the panel's state packet is matched by container id rather than by position.
+  A's handle cannot move B.
+
+## 1.10.0
+
+The train gets a real transmission, and the driver gets a speed rather than a shaft.
+
+### Added
+
+- **Train gearbox.** A new block between the power source and the bogeys. The face it points at is
+  the **output** (to the bogeys); the back is the **input** (to the source). Both carry a shaft and
+  look connected, but only the output side joins a kinetic network -- the input side is *read*, not
+  joined. That asymmetry is the whole device: with both sides in one network there is one speed and
+  nothing to control.
+- **Cruise governor.** The gearbox takes a target speed in m/s and holds it. SimuRail derives an
+  axle's target speed from the network speed (`axleTargetSpeedFactor * bogey.getSpeed()`), so network
+  speed is a speed command, not a gear -- a fixed ratio only holds a speed on level ground at a fixed
+  load. The governor measures the train and moves the shaft until the two agree, so a gradient that
+  costs speed is answered by opening up, and a gradient that adds speed by backing off.
+- **No calibration required.** The RPM-to-speed constant is a SimuRail config value that differs with
+  the wheel radius. Rather than read it once and be wrong on the next train, the factor is learned
+  from observations, with a feed-forward term to land near the right RPM immediately and an integral
+  term to remove what is left.
+- **Stress capacity republished, not stress drawn.** The gearbox declares no stress impact of its
+  own, so the source's network never sees the train as a load and keeps turning exactly as it did
+  before the gearbox was fitted. What crosses the boundary is **capacity**: the upstream network's
+  capacity is republished on the downstream network, which is what the bogeys spend. A weak source
+  and a heavy train therefore end in Create's own stress overload -- same smoke, same goggles line --
+  rather than in a train that is mysteriously slow.
+- **Cab integration.** A cab placed next to a gearbox stops generating and writes its handle
+  position as a speed instead: R2 / R1 / N / F1..F4 become -12 / -4 / 0 / 4 / 10 / 25 / 60 m/s. The
+  desk keeps its seven notches; it is the drivetrain behind it that changed. A cab with no gearbox
+  next to it keeps working exactly as it did in 1.9.0.
+- **Stop marker interlock covers the gearbox.** A marker braking a rake now cuts the gearbox's
+  traction as well as the cab's, on the same three-tick expiry. Braking a car whose gearbox is still
+  pushing is the one thing this interlock exists to prevent.
+
+### Changed
+
+- The gearbox panel is a speed dial spanning both directions, with a centre tick for "hold still".
+  It previews during a drag and sends one packet on release: the gearbox rebuilds kinetic state when
+  its speed changes, so a packet per frame would have it rebuilding twenty times a second.
+
+### Notes
+
+- Two gearboxes fed from one source each receive the full capacity rather than a share of it. That
+  is the price of leaving the source untouched; splitting it would require declaring an impact,
+  which is exactly what the source is not supposed to feel.
+- The output speed is still bounded by Create's `maxRotationSpeed` (256 by default). A train that
+  needs more than that needs the server config raised, and the panel will read as capped rather than
+  quietly under-delivering.
+
+## 1.9.0
+
+The mod learns to move a train, not just to stop one.
+
+### Added
+
+- **Driver's cab.** A block that is both the desk and the engine: build it on the car, shaft it to
+  the bogeys, and the handle sets how fast and which way the shaft turns. Seven positions --
+  R2, R1, N, F1, F2, F3, F4 -- at -96 / -32 / 0 / 32 / 64 / 128 / 256 RPM. Forward notches are
+  blue, reverse notches red, neutral grey, and the selected one is brass, so a seven-cell row is
+  readable without counting from one end.
+- **A traction source, because there is nothing else to drive.** SimuRail's physical bogey exposes
+  brake, steer and stress overrides and no traction command at all; Create's `Train.throttle` and
+  `targetSpeed` belong to the logic-train system, which a physics rake bypasses. Rotational force is
+  the only input a bogey takes, so the cab generates it the way Create's creative motor does --
+  meaning a cab with no shaft to a bogey visibly does nothing, rather than appearing to work.
+- **Handle positions, not a speed dial.** What a train does with a given shaft speed depends on load,
+  gradient and friction, none of which the cab knows. Publishing "40 m/s" would be a promise the
+  physics does not keep; publishing "F2" is what a driver's desk says and it stays true. The steps
+  double, so the first notch creeps and the fourth is full power; a linear set gives two notches
+  that do nothing and two that jump.
+- **The desk panel**: one row of handles, the shaft speed on a brass plate, and a state line. Drawn
+  in vanilla's container palette, like the frequency editor -- the notches are keys that drop into a
+  detent, not a slider, because there is no 100 RPM setting between 64 and 128 to drag to.
+- **Interlock between the marker and the cab.** A stop marker that is braking a rake cuts traction in
+  that rake's cab every tick it acts, and the cut expires after three ticks without a refresh. One
+  end pushing while the other brakes is not a braking profile: at low brake levels the two cancel and
+  the train runs past the mark, at high ones the wheels slip or the couplers take the difference.
+  The cut is pushed marker-to-cab because a cab inside a Sable sub-level cannot see out of its car --
+  it cannot list players, find its bogeys, or scan for the marker.
+
+### Notes
+
+- A cab cannot report the train's speed. Reading it means finding the bogeys, which means reaching
+  the world from inside a sub-level, which the block entity has no path to. Speed is still readable
+  on the speed section under the rails and from the yard.
+- The panel is pushed to the client through its own packet rather than through block entity data:
+  a cab on a car has no world position for the client to fetch it from, so the open menu is the only
+  handle the client has on it.
+
+## 1.8.0
+
+The mod learns to stop a train on a mark, not just to slow it down.
+
+### Added
+
+- **Stop marker.** A board on the track at the point where the head of a train has to stand. A
+  physicalised train that comes within 64 blocks of it is braked along a deceleration profile and
+  held on the mark; empty hand releases it, a wrench changes the deceleration step (0.4 / 0.6 / 0.9 /
+  1.3 m/s²). Laid like ordinary track; straight runs only, like every other machine here.
+- **A deceleration curve, not a trigger.** The marker brakes when the train is above
+  `v = sqrt(2 a d)` for the chosen `a` and `d` the distance still to run, and coasts below it. A
+  single fixed-distance trigger had to either overshoot at speed or crawl in slowly, because the
+  distance a train needs depends on how fast it arrived; the curve is the same thing a driver does
+  by eye. This is what makes a bogey that can only be braked -- there is no traction command in
+  SimuRail's remote interface -- still stop accurately: it never has to accelerate, only to stop
+  braking earlier on the next pass.
+- **Distance measured to the head bogey**, projected onto the marker's own track heading. The mark
+  means "the leading bogey stands on this block", which is something a player can see and check;
+  a body-corner offset would depend on which car happened to be first.
+- **Braking goes to the whole rake**, not just the head: SimuRail's override is per bogey, so a
+  head-only application would brake a fraction of the train's weight. Bogeys are grouped into a
+  rake by gaps in their along-track spacing, so two trains standing on the same line are two
+  rakes and only the one approaching the mark is braked.
+- **Held, not left to friction.** While the train stands on the mark the marker keeps full brake
+  applied, refreshed every tick (the override expires after two). The hold is released by hand, and
+  the marker then stays out until the track is empty, so releasing does not immediately re-capture
+  the train.
+- **Overshoot is reported, not hidden.** A run that passes the mark gets full brake and the panel
+  reads how far past it went -- that number is the feedback for choosing the deceleration step.
+- **Engineer's Goggles panel**: state, distance to the mark, speed against what the curve allows,
+  brake level, deceleration step and how many bogeys make up the train. Brake level and speed
+  together are the whole verification that the profile is being followed.
+- **A lamp on the board**, lit while the marker is braking or holding, with redstone dust off it,
+  so a marker in action is visible from the platform rather than only through goggles.
+
+### Notes
+
+- Nothing here routes or authorises anything: there is no path, no route and no interlocking. This
+  is deliberately the first half -- whether a physical train can be brought to a stand on a mark at
+  all is the thing a route is worth planning around, and it is settled without one.
+- The step is a step rather than a free number because it is the value that has to be tuned against
+  the ground, and four named steps are quicker to walk through with a wrench than a text field.
+
+## 1.7.6
+
+The scales are widened to what a physicalised train actually does, and the slider that sets them
+becomes logarithmic to match.
+
+### Changed
+
+- **The speed box runs to 300 m/s, not to Simulated's 50.** 50 was picked when the only thing on
+  these rails was a Create train, whose ceiling is 40 m/s (`CTrains.poweredTrainTopSpeed`; 28 for an
+  unpowered train). A physicalised bogey is driven by force and has no speed clamp, so a box that
+  stops at 50 reads 15 from the first metre of any serious run. 300 clears anything those rails are
+  likely to see. It costs resolution -- one redstone step is 20 m/s at full scale -- which is why
+  the scale belongs to each instrument and the default stays at 10.
+- **The mass box now runs to 100,000,000 kpg.** A consist of loaded hoppers is hundreds of thousands
+  of kpg, and the old box stopped at 5000. The box is still counted in steps of 100 kpg, so it now
+  holds a million of them; the two instruments no longer share one index range, and both are clamped
+  to their own ceiling on read and on write.
+- **The slider's travel is logarithmic.** On a linear travel across a million steps a single car --
+  1000 kpg -- would sit one tenth of one percent from the left end, and every setting below a
+  hundred thousand kpg would be crammed into the first few pixels. Every decade of the box now takes
+  the same distance: a car sits a sixth of the way along a scale car, 100,000 kpg halfway, the
+  ceiling at the right end. The speed slider uses the same travel, which puts its default 10 m/s at
+  two fifths instead of at the far left.
+- **The graduations follow the same logarithm**, so a mark always stands where its number is: 1-2-5
+  per decade while the box is three and a half decades wide or less -- the speed box reads
+  1/2/5/10/20/50/100/200 -- and 1 and 5 for the wider mass box, 100k/500k/1M/5M through 100M.
+  Decades are drawn as the longer marks. Twenty marks do not fit across a hundred and forty pixels
+  as a 1-2-5 sequence, hence the wider spacing on the mass instrument.
+- **The mass readout is grouped** -- `100,000,000 kpg` rather than eight digits with nothing to
+  break them up. Speed values never exceed three digits and are left alone.
+- **The retarder's signal plate now stands on the foot.** It had come to rest at mid-height of the
+  body face, where it read as a label on the working part and shared a band with the collar above
+  it. The plate now fills the lowest band of the casting, flush with the rust foot and a sixth of
+  the casting's height: that band is the one with nothing standing proud of it, and brass on the
+  base is how a piece of plant marks its tell-tale. The red dust that comes off it follows the plate
+  down, so the particles no longer spring from the middle of the machine.
+
+## 1.7.5
+
+The frequency editor stops imitating its neighbours and starts looking like a machine panel.
+
+### Changed
+
+- **The panel is drawn in vanilla's greys instead of being nine-sliced from
+  `textures/gui/container/inventory.png`.** The face of that texture is not a flat grey: between the
+  armour column and the crafting grid it carries the black plate the player model is rendered over,
+  plus eight slot frames and an arrow. Stretching it to this panel's height stretched all of that
+  too, so the editor came up with a black rectangle across the channel labels and a set of half-size
+  slots floating on the grey. The frame is now four strips and a face -- one pixel of black, two of
+  white on the top and left, two of `#555555` on the bottom and right, `#C6C6C6` between -- measured
+  off the container texture and reproduced with fills. That is also, pixel for pixel, the frame
+  Create's own `gui/player_inventory.png` uses, so the editor sits in the same family as a Create
+  screen rather than merely next to one.
+- **The slots are drawn the same way**: `#373737` frame, `#8B8B8B` well, one pixel of white on the
+  right and bottom. That is the pixel pattern of a vanilla slot, so a slot here and a slot under the
+  player's own items are indistinguishable.
+- **The slider is a graduated brass bar in Create's palette.** Vanilla's slider sprites are a
+  near-black trough built for the dark options screen, and they say nothing about where the value
+  sits except where the handle happens to be. The track is now a brass bar outlined in
+  `#2A1408`, graduated every five units of the scale -- 5, 10, 15 m/s; 500, 1000, 1500 kpg -- with a
+  longer mark at each half, and the part the value has reached filled in `#CEA05A` against the
+  `#8A5A33` trough. The knob is cream `#E9D7BC` with a copper foot and a dark line down its middle,
+  so it is a pointer standing on a mark. Hovering whitens it.
+- **The full-scale readout sits on a brass plate**, sized to the number, which is how Create reports
+  a value on its own machines. The caption stays in vanilla's dark grey beside it.
+- The panel grew from 184 to 188 pixels to seat the plate and keep four pixels between the slider's
+  foot and the inventory title.
+
+### Fixed
+
+- The caption row, the channel labels and the two address slots no longer sit on top of stretched
+  foreign sprites.
+
+## 1.7.4
+
+The rod goes one shade darker.
+
+### Changed
+
+- **The sliding rod and flange drop another step**, from 188 to 176 against the cap's 207 and the
+  body's 110 -- the same construction, the palette one stop lower. Still bright enough to read as
+  turned steel rather than as the cast iron behind it.
+
+## 1.7.3
+
+The retarder's signal plate moves down again, to the foot.
+
+### Changed
+
+- **The plate now sits at the very bottom of the body casting, immediately above the rust-red
+  foot.** At the mid height it read as a label on the working part; down here it belongs to the
+  base, the way a tell-tale on a piece of plant does. Still clear of the collar and the outer
+  bracket, which stand proud of the same face higher up.
+
+## 1.7.2
+
+The sliding rod gets its own shade of steel.
+
+### Changed
+
+- **The rod and flange are one step darker than the cap, and still lighter than the body.** Both
+  used to sample `retarder_cap_steel`, whose sampling window lands on the highlight, so the part
+  that travels was as bright as the cap sitting on top of it -- the machine read as one pale block
+  with a seam. The rod now samples `retarder_piston`: the same turned-cylinder construction, every
+  stop of the palette lowered, and a floor above the cast iron behind it. Measured on the faces as
+  they are sampled in the model, that is 188 against the cap's 207 and the body's 110 -- a shade
+  under the cap, nowhere near the casing.
+- The cap face keeps the brightest texture, so the top of the machine is still the top.
+
+## 1.7.1
+
+The retarder's signal plates move down to the foot of the machine.
+
+### Changed
+
+- **The plate is now on the fixed body casting, low beside the foot, instead of on the sliding
+  cap.** Up beside the cap it competed with the cap face itself for the eye and read as a bright
+  patch stuck on the moving part; down on the body it reads as the tell-tale a piece of plant
+  carries below its working part, and it is clear of both the cap flange and the outer bracket,
+  which stand proud of the same face a little higher up. The plate is wider and lower than it was,
+  since the face it sits on is that way round.
+- The plate no longer travels with the piston, so the dust it gives off stays at one height while a
+  wheel presses the cap. `TrackLamps.retarder` dropped its `lowered` flag with it.
+
+## 1.7.0
+
+The frequency editor stops being its own visual language and joins the game's.
+
+### Changed
+
+- **The panel is now vanilla's container texture.** The editor used to fill a flat near-black
+  plate and paint its own slot frames as grey rectangles, which read as a black hole with slots
+  floating on it next to every other interface in the game. It now nine-slices
+  `textures/gui/container/inventory.png` -- the same texture a chest uses -- so it keeps the
+  two-pixel highlight, the shadow down the lower and right edges and the inset frame around each
+  slot, and it follows a resource pack that re-skins the interface. Text is vanilla's dark grey on
+  grey; the two channel names stay red and blue, in the deeper tints that hold up against grey.
+- **The player's inventory slots are cut from that texture too**, the 18x18 square at (7,83), so a
+  slot here is pixel-for-pixel the slot under the player's own items.
+- **The two full-scale buttons are one slider.** Forty-nine presses to cross 1..50, and the value
+  was written beside the buttons rather than on anything the player could point at. Dragging now
+  puts the whole range under the hand. While the handle moves the readout above it follows locally;
+  the packet is sent once, on release -- one value per drag instead of one per pixel, which would
+  have had the block entity notify its neighbours and broadcast to the link network hundreds of
+  times a second. The slider is rendered with vanilla's own `widget/slider` sprites, highlighted on
+  hover, so it matches every other slider in the game.
+- The panel grew from 180 to 184 pixels so the slider and the inventory title are not flush against
+  each other.
+
+### Removed
+
+- **The frequency items hovering over the track.** The block entity renderer drew the two address
+  stacks above the rails, where they looked like debris left on the ballast and could only be read
+  from a distance anyway. The address is visible where it is set -- in the editor -- so the track
+  now uses Create's own renderer and nothing is drawn over it.
+
+## 1.6.0
+
+The full-scale dial leaves the track and joins the frequency editor.
+
+### Removed
+
+- **The copper dial on the speed track and the track scale.** A third fitting in the four-foot, made
+  of a different metal from anything beside it, read as debris dropped on the track rather than as a
+  control. The full scale was one of the two things this screen already edits, so it moved there
+  with the addresses.
+
+### Added
+
+- **Full-scale buttons in the frequency editor.** Two 20 px buttons either side of the value step
+  through the same 1..50 box the dial offered: m/s for the speed track, 100..5000 kpg in steps of
+  100 for the track scale. A press is one packet; the server clamps the value again before writing
+  it to the block entity, and the value comes back to an open panel through the same block entity
+  update the readings use, so the screen cannot show a number the device is not using.
+- **A shorter panel on the controlled retarder.** It has no full scale to set, so it gets no row and
+  no buttons -- 160 px instead of 180, rather than a gap where a control would have been.
+
+### Changed
+
+- **The instructions under the slots are gone from the panel** and live on the empty slot's tooltip
+  instead. Keeping the paragraph and making room for the full-scale row would have pushed the panel
+  to 196 px -- taller than vanilla's inventory screen -- for text that describes a single click.
+- **The two channel labels no longer collide in English.** They are centred on their slots, which
+  were 56 px apart, and "Frequency 1" is about 60 px wide: the Chinese pair fitted, the English pair
+  did not. The slots are 72 px apart now, which clears both languages by about 10 px.
+
+## 1.5.1
+
+The frequency editor's own layout.
+
+### Fixed
+
+- **The instructions no longer run through the "Inventory" title.** The hint was a full sentence
+  wrapped to the panel width, which came out as three rows at 8 px and put the last of them on top
+  of the inventory label. It is one short sentence now, centred under the slots; the detail that
+  the held item is kept moved into a tooltip on an empty slot, where it only occupies space when
+  the player is actually about to make that decision.
+- **The two channel labels are centred on their slots.** They were placed a fixed 14 px left of
+  each slot, which is right for neither language: "Frequency 1" and "频率 1" are different widths,
+  so one of them sat off centre on every locale.
+
+## 1.5.0
+
+The frequency editor stops charging for addresses, the signal indicator moves onto the machine, and
+the controlled retarder finally stands on the ground.
+
+### Fixed
+
+- **Setting a frequency no longer eats the item.** The two slots were real container slots, so a
+  click moved whatever was in the player's hand into them -- and vanilla took it out of the hand.
+  They are read-only now: a click copies the carried stack into the address and leaves the hand
+  untouched. An empty-handed click clears the address, which is the only way left to take one back.
+  Shift-click, number keys, drags and double-click gather do nothing on those two slots.
+- **The player's inventory is drawn.** The panel has no background texture, and only the two address
+  slots were being drawn, so the backpack items floated over a flat surface with no grid under them.
+  All 36 slots are drawn with the same one-pixel frame now, and the panel grew by 12 px to give the
+  wrapped hint room.
+
+### Changed
+
+- **The signal indicator is on the machine, not between the rails.** The two lamps that replaced the
+  old frequency cups stood in the four-foot, where they belonged to none of the three devices and
+  had to be raised onto the weighing platform to stay visible. Each device now carries its own plates
+  on the face a train meets: the front of each axle-counter head, both end faces of the weighing
+  platform, the outer face of each retarder piston.
+- **The controlled retarder stands on the ground.** Its base casting stopped a fifth of a block above
+  the sleeper bottom, so the machine hung in the air beside the track. The cast foot now runs down to
+  the bed and the cylinder starts from the top of that foot, which keeps the cylinder the tall part
+  instead of ending up with a base taller than the machine.
+
+### Added
+
+- **Red dust off a lit signal plate.** The plates give off `DustParticleOptions.REDSTONE` while the
+  block is `POWERED`, the same cue vanilla's redstone torch gives, so a live device reads from a
+  distance without looking straight at it. The dust leaves from the plates themselves, on all four
+  straight shapes: the block carries no facing, so `TrackShape` is replayed into the same swap and
+  45-degree turn the model went through.
+
+## 1.4.0
+
+JEI support, and the frequency editor finished off. The editor's slots left the block surface in
+1.3.0 and moved into a menu; this release makes that menu behave the way a player expects from a
+modded GUI: JEI knows where it is and accepts drops into its slots.
+
+### Added
+
+- **JEI information pages** — every item carries a page built from the same
+  `<block id>.desc` key its tooltip uses, so the two can never disagree. The three addressable
+  blocks (train speedometer, track scale, controlled retarder track) get one extra line describing
+  the frequency editor, because that is the step nothing in the world tells a player about.
+- **JEI knows the frequency editor's panel** — the ingredient list is laid out around the reported
+  panel instead of over it, so the second slot is no longer covered.
+- **Drag and drop from JEI into the frequency editor** — either slot accepts an ingredient dragged
+  out of JEI. The drop becomes a payload to the server, which writes it through the player's open
+  menu, so it lands on the same `LinkBehaviour.setFrequency` a mouse drag uses. Any item works, as
+  before: the address is the item itself.
+- JEI is declared as an **optional** dependency. The plugin is found by JEI's own annotation scan
+  and nothing else in the mod names a JEI type, so a pack without JEI loads exactly as it did; the
+  offline build drops `compat/jei` when the jar is absent.
+
+### Fixed
+
+- The item descriptions for the speedometer, the scale and the controlled retarder still described
+  two slots modelled between the rails. Those pads are gone; the text now says that an empty-hand
+  right-click opens the frequency editor.
+
+## 1.1.0
+
+Two measuring sections and a redstone-controlled retarder track. All three are ordinary track to
+lay, drive and connect; the measuring sections read SimuRail's physical bogeys, so they need the
+same optional dependency the braking does.
+
+### Added
+
+- **Train Speedometer** — reads how fast a train passes: the speed on the section now, that
+  train's peak, and the last passage. Engineer's Goggles show all three, with a dash where nothing
+  has been measured yet.
+- **Track Scale** — reads axle load, car mass and the mass of the whole train,
+  from the same load distribution the retarder uses (the car as a beam on equally stiff bogey
+  supports).
+- **Controlled Retarder Track** — retarder track whose pots stand outside each rail and work
+  only while the section has a redstone signal. No signal, no braking: the caps are drawn sunk and
+  no brake override is created; cutting the signal releases one that is already applied in the same
+  tick. Critical speed still cycles with Create's wrench.
+- **Wireless frequency slots between the rails** — all three new blocks carry Create's two frequency
+  slots in the four-foot, between two sleepers, where a player can reach them without standing on the
+  track. The slots are **modelled, not just hit-tested**: a red pad for the first frequency, a blue
+  one for the second, on a thin plate laid on the sleepers, the same way Create's own redstone link
+  shows its two slots. The fitting stands 0.028 of a block proud of the ties, so it reads as an
+  inlay rather than a box on the track. An empty slot is therefore visible from above, and the pair
+  lies across the track on all four level straight shapes. Both measuring sections are transmitters: the speed section sends the live speed,
+  the track scale sends the mass of the car on it, each as a 0–15 strength against a full scale set
+  with the same value box a velocity sensor uses. The controlled retarder section is a receiver, and
+  a received strength is treated exactly like a redstone signal on its section — one frequency board
+  switches a whole run, and wireless and redstone can be mixed on the same run. Because the slots are
+  Create's own `LinkBehaviour`, they work with a wireless redstone terminal and with AFN frequency
+  boards, which substitute for the same two item stacks.
+- **Speed output range copied from Create: Aeronautics** — the speed section's full scale offers
+  1–50 m/s and defaults to 10, the exact range Simulated's velocity sensor offers. Set both to the
+  same value and the same train reports the same strength at either instrument. The reading itself is
+  never clipped: the scale only sets where the output saturates, so the goggles still show what the
+  train was actually doing.
+- **One enable per run** — blocks that are physically continuous share a single signal, so a lever
+  anywhere along the run switches all of it. A fifty block installation needs one lever, not fifty,
+  and cutting the run in two gives two independently controlled sections. The goggles panel shows
+  the length of the section you are looking at.
+- Both are laid like any other track, including the four level straight shapes; curves, slopes and
+  switches are laid as plain `create:track`, so a line runs through them uninterrupted.
+- **Speed unit, switched with the wrench** — a speed section's readout cycles between `m/s` and
+  `km/h` on a wrench right-click, `m/s` by default. Only the display changes: readings are stored in
+  metres per second, the unit Create: Aeronautics prints, so switching a section never re-scales a
+  measurement and two sections cannot disagree about the same train. The choice is saved with the
+  block entity and shown on the goggles panel, unit included in every row.
+- Readings are stored in the block entity and survive a save reload: a section reports the last
+  train that passed, not dashes, after the world is reopened.
+- Both are in Create's `create:tracks` block and item tags, so a run can be extended from an
+  existing section by clicking it.
+
+### Changed
+
+- Readings use the same units as Create: Aeronautics, so the panel agrees with the instruments a
+  player already reads: speed in metres per second (the same ×20 conversion Simulated's velocity
+  sensor applies) and mass in `kpg`, the number Simulated prints for a contraption's mass. Both were
+  previously shown as km/h and tonnes, which made the same train read two different ways.
+- Items and descriptions now use railway engineering terminology, in both languages. The two 1.0.0
+  items become a **Hydraulic Retarder** and a **Retarder Train Track**; the new pair are a
+  **Train Speedometer** and a **Track Scale**, and the redstone-gated one is a
+  **Controlled Retarder Track**. Only display names changed — registry ids, track
+  materials and existing worlds are untouched.
+- The gated track no longer talks about being "powered". A retarder is hydraulic: it needs a
+  redstone signal to stand its caps up, not a supply of electricity, so the panel now reads
+  "braking off (caps withdrawn)" and the description says a signal stands the section ready rather
+  than that the section is switched on. Same behaviour, accurate wording.
+- Item tooltips are back to one line: the long dark-grey usage hint under each description is gone
+  from every item in the mod. It ran to four wrapped lines and pushed the description off the tooltip
+  it was supposed to support. The same information stays in the goggles panel and the chat feedback.
+- The goggles panel on the measuring sections shows only measurements now. The two setting lines at
+  the bottom — full scale and the transmitted wireless strength — are gone: both describe how the
+  block is signalled rather than what it read, and the modelled slots show the connections directly.
+- **The full-scale dial is copper now.** The plate itself is unchanged — same 3.2-unit footprint in
+  the four-foot, same inset cap on top — but it is painted with Create's own copper valve handle
+  sheet (`create:block/valve_handle/valve_handle_copper`) instead of the mod's iron. At three
+  texels across, an iron plate with painted tick marks collapsed into one grey stripe that
+  disappeared into the ballast, and grey was the one colour the fitting could not be: the frame,
+  the cups' walls and the ties around it are all grey. Copper separates it from the ballast, sits
+  in the same palette as the red and blue cups, and is the metal the mod already uses for anything
+  a player turns. The uv window is taken from the sheet's solid copper corner rather than the
+  panel's usual one, because the sheet's transparent gap sits at u = 6 and the default window would
+  run across it.
+- **The dial's readout fits the dial.** The floating number on the full-scale slot was drawn at
+  `ValueBoxTransform`'s default font scale (1/64), which is sized for a slot on the face of a whole
+  block: Create normalises every readout to nine glyph units wide before applying it, so "10" came
+  out 3.4 model units across on a 3.2-unit plate and hung off two edges. The dial slot now reports
+  a font scale of 1/96, which draws the same number 2.25 units wide, inside the plate's 2.8-unit
+  cap. The two frequency pads keep the default -- an item is drawn in those, not a number.
+- **The three fittings now say whether they are live.** Each plate carries two redstone strips, one
+  down each outer edge outside the frequency pads, and they switch from dark to lit when the block
+  is actually doing something: on a speed or weighing section when it is transmitting a strength,
+  on a controlled retarder track when the section has its redstone signal. Nothing about the fitting
+  changed shape, so the strips sit where Create's redstone link puts its own band — along the rim of
+  the controller — and the two states are the same pair of sheets that link switches between
+  (`redstone_bridge.png` / `redstone_bridge_powered.png`): the sheet's red band goes from 86,1,1 to
+  205,0,0, about two and a half times the brightness with the same hue and the same seams. The state
+  is a blockstate property driven by the block entity, exactly as `RedstoneLinkBlockEntity` cycles
+  its own `POWERED`, so it reaches every client without a renderer of our own: `powered` on the two
+  measuring sections (new), and the existing one on the gated track, which now also picks between
+  four models per shape — strips lit or dark, combined with caps up or sunk.
+
+### Fixed
+
+- **The frequency pads still only answered a straight-down look.** The reported hit point had been
+  moved onto the click plane, which made the comparison exact — but only for clicks that reach that
+  plane at all. A track's selection shape is a 4/16 plate, so a ray from three or more blocks away
+  meets the plate's *side* before its top and lands at a height between 0 and 0.25, where no pad is
+  drawn: the y term rejected it and Create's handler did nothing. The pads worked from directly
+  above and were dead from where a player actually stands, on all three blocks. `TrackLinkInteraction`
+  now takes those clicks: where Create's own test fails, it intersects the view ray with the plane
+  the pads lie in — which is inside the block, so the ray always crosses it, and the crossing point
+  does not move with the viewing angle — and sets the frequency there. It never runs where Create
+  succeeds, so no click writes twice or plays two sounds, and it keeps Create's gates: no sneak, no
+  spectator, no wrench and no linked controller in hand.
+- **The slots only answered the cursor when looked at from almost straight above.** A track's
+  selection shape is `TrackVoxelShapes.orthogonal` — a plate from y 0 to 4/16 — so every click from
+  above samples y = 0.25, while the pads and the dial are drawn at 0.162 and 0.1725 on the sleeper
+  plane, *inside* that plate. The hit test compared the click point with the drawn position, which
+  put the two 0.088 apart; projected through the view that is 0.09 of a block of horizontal error at
+  45 degrees and 0.15 at 30, against a 0.10 hit radius. Standing on the track and looking down
+  worked; standing beside it and looking across did not, on any of the three slots. Create's own
+  top-face slots never hit this because their block's face is where the cursor lands
+  (`RedstoneLinkFrequencySlot` is tested at 3.01/16, on the face). The transforms now report the
+  **click plane** to the hit test and override `transform` to draw at the fitting, so the comparison
+  is exact at every angle and the pad, the item and the hover outline still sit on the ties.
+- `/create_railway_engineering pot probe` printed raw language keys instead of words. The command
+  and its report were written against a key prefix (`command.create_railway_engineering.probe.`)
+  that was never added to either language file, so every line — header, SimuRail link state, speed
+  scale, contacts, verdicts — came out as `command.create_railway_engineering.probe.header`. All
+  twenty four entries now exist in both languages. The resource check also resolves keys assembled
+  as `PREFIX + "tail"` (and the ternary form `PREFIX + (cond ? "a" : "b")`) from now on, in both
+  directions, so a command can no longer ship with keys that live only in the code.
+
+- **Frequency slot items were invisible.** Everything drawn at a slot — the two frequency items and
+  the full-scale readout — came out at zero size. The slot transform shadowed
+  `ValueBoxTransform`'s own `scale` field, which that class initialises by calling `getScale()`
+  *before* the subclass constructor runs; the override therefore returned 0 and every
+  `transform()` call ended in `ms.scale(0, 0, 0)`. The items had been placed correctly the whole
+  time. The transform now assigns the inherited field, and the block entity renderer calls Create's
+  `LinkRenderer.renderOnBlockEntity` directly instead of re-implementing it.
+- **The slots were too high.** The fitting used to stand on a 1.35-unit pedestal above the ballast,
+  which put the pads level with the rail heads. They are now a plate and two low pads lying on the
+  sleeper plane, 0.45 model units tall in total.
+- **The slot hardware was drawn standing on edge.** Everything in a value box — the item, the
+  outline, the label — is drawn in the box's own XY plane, and the slot transform only turned it
+  about y, so on a horizontal pad the whole lot stood upright. Create's top-face slots add a quarter
+  turn about x after a half turn about y; that is now done here too. This was not only a look: an
+  upright item is what a player aims at, while the click is resolved against the block's flat
+  selection shape at 4/16, so aiming at the part of the item sticking up put the ray past the pad
+  and a filled slot stopped responding — the frequency could be set once and never replaced.
+- **The track scale's pads sat a block and a quarter too low.** The slot transform took its surface
+  height from the sensor kind, but `addBehaviours` runs inside the block entity's `super(...)` call,
+  before the constructor assigns that kind, so the weigh track laid its pads at ballast height —
+  under the weighing platform they are drawn on, burying both the pads and their items. The surface
+  is now read from the block state, which is also what keeps the settings board from labelling a
+  mass scale "m/s".
+- **Settings opened without being aimed at.** A track's selection shape is a flat plate at 4/16, so
+  every click from above samples the same height no matter what it is aimed at; the old test ignored
+  height entirely and accepted a click anywhere on the block. A hit now has to land on that top face
+  *and* inside the pad it is aimed at, so looking at the side of the ballast no longer opens it.
+
+### Notes
+
+- Straight level runs only, and not a limitation of convenience: the weighing distribution assumes
+  level track, and keeping both sections to the same rule means one run can hold either.
+- Without Create SimuRail both sections place and animate but report dashes — there are no physical
+  bogeys to read.
+- Existing 1.0.0 worlds are fine: nothing about the retarder, its block entity data or the track
+  material changed.
+
 ## 1.0.0
 
 Initial release.

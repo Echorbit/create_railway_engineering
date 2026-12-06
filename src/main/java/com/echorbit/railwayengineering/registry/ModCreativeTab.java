@@ -19,6 +19,15 @@ public final class ModCreativeTab {
                     .displayItems((params, out) -> {
                         out.accept(ModItems.RETARDER_POT.get());
                         out.accept(ModItems.RETARDER_TRACK.get());
+                        out.accept(ModItems.CONTROLLED_RETARDER_TRACK.get());
+                        out.accept(ModItems.SPEED_TRACK.get());
+                        out.accept(ModItems.WEIGH_TRACK.get());
+                        out.accept(ModItems.SECTION_SENSOR.get());
+                        out.accept(ModItems.STOP_MARKER.get());
+                        out.accept(ModItems.DISPATCH_DESK.get());
+                        out.accept(ModItems.DRIVER_CAB.get());
+                        out.accept(ModItems.ATC_UNIT.get());
+                        out.accept(ModItems.TRAIN_GEARBOX.get());
                     })
                     .build());
 

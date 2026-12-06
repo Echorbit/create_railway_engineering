@@ -21,8 +21,9 @@ import net.minecraft.world.phys.Vec3;
  *       plus the KinematicContraptions inside it" — it <b>does not merge in neighbouring cars</b>. So
  *       one sub-level's mass is "the mass of one car".</li>
  *   <li>Block mass: {@code PhysicsBlockPropertyHelper.getMass} reads
- *       {@code PhysicsBlockPropertyTypes.MASS} (1.0 by default, 0 for non-solid blocks). The unit is
- *       Sable's internal mass unit; this mod displays 1 unit as roughly 1 tonne.</li>
+ *       {@code PhysicsBlockPropertyTypes.MASS} (1.0 by default, 0 for non-solid blocks). The value is
+ *       Sable's internal mass unit, which is exactly the number Simulated prints as {@code kpg} in
+ *       its contraption diagram — so it is reported verbatim, with no conversion.</li>
  *   <li>Centre of mass: {@code MassTracker.build} accumulates in sub-level local block coordinates,
  *       so {@code getCenterOfMass()} is in <b>sub-level local coordinates</b> and must go through
  *       {@code logicalPose().transformPosition()} to world space before the longitudinal projection.</li>
@@ -42,11 +43,16 @@ import net.minecraft.world.phys.Vec3;
  * what actually needs the system solved, and that is also the sensible approximation of the
  * statically indeterminate case. When a negative reaction appears (centre of mass outside the support
  * span) that support is dropped and the system solved again, at most n iterations.
+ *
+ * <p><b>What one axle carries</b>: the same definition the weighing standard uses — an axle load is the
+ * load on one wheelset, i.e. the sum of its two wheel loads (TB/T 2782, {@code 机车车辆重量测定方法},
+ * 7.2), and the vehicle mass is the sum of those axle loads (7.3a). A wheelset inside a bogie is taken
+ * to carry its bogey's share divided by the bogey's axle count, which is what equal-stiffness primary
+ * suspension gives. {@code carMass / carAxles} is the <i>average</i> axle load and matches an individual
+ * axle only when the two bogey shares happen to be equal; the panel therefore reports the bogey on the
+ * scale, not the average.
  */
 public final class TrainLoad {
-    /** Sable mass unit to tonnes. 1 unit = the default mass of one block. */
-    public static final double UNITS_PER_TONNE = 1.0;
-
     /** The load on one bogey. */
     public record BogeyLoad(BlockEntity entity, SimuRailBridge.BogeyInfo info, double along, double load) {
     }
@@ -61,11 +67,16 @@ public final class TrainLoad {
      * @param fleetCars  number of cars in the train
      * @param bogey      the bogey that last passed this device (may be null)
      * @param axleLoad   axle load of that bogey (may be NaN)
+     * @param axleAverage car mass divided by the car's axle count -- the mean axle load (may be NaN)
+     * @param axleSpread worst axle's deviation from {@code axleAverage}, as a fraction of it (NaN when
+     *                   the per-bogey split was not computed)
      */
     public record Report(double carMass, int carBogeys, int carAxles,
                          double fleetMass, int fleetCars,
-                         BogeyLoad bogey, double axleLoad) {
-        public static final Report EMPTY = new Report(Double.NaN, 0, 0, Double.NaN, 0, null, Double.NaN);
+                         BogeyLoad bogey, double axleLoad,
+                         double axleAverage, double axleSpread) {
+        public static final Report EMPTY = new Report(Double.NaN, 0, 0, Double.NaN, 0, null,
+                Double.NaN, Double.NaN, Double.NaN);
 
         public boolean known() {
             return !Double.isNaN(carMass) && carMass > 0;
@@ -125,6 +136,19 @@ public final class TrainLoad {
             pos[i] = project(bogeys.get(i), com, ax, az);
         }
         double[] loads = distribute(pos, r.carMass());
+        // Mean over axles is not "over bogeys": a car may carry a two-axle and a three-axle bogey, in
+        // which case the mean is weighted by axle count. Σ(load) is the car mass, so the weighted mean
+        // is exactly car mass / car axles.
+        double average = r.carAxles() > 0 && r.carMass() > 0
+                ? r.carMass() / r.carAxles() : Double.NaN;
+        double spread = Double.NaN;
+        if (!Double.isNaN(average)) {
+            spread = 0;
+            for (int i = 0; i < bogeys.size(); i++) {
+                int axles = Math.max(1, SimuRailBridge.bogeyInfo(bogeys.get(i).entity()).axles());
+                spread = Math.max(spread, Math.abs(loads[i] / axles - average) / average);
+            }
+        }
         for (int i = 0; i < bogeys.size(); i++) {
             if (bogeys.get(i).entity() != focus) {
                 continue;
@@ -134,7 +158,7 @@ public final class TrainLoad {
             return new Report(r.carMass(), r.carBogeys(), r.carAxles(),
                     r.fleetMass(), r.fleetCars(),
                     new BogeyLoad(focus, info, pos[i], loads[i]),
-                    loads[i] / axles);
+                    loads[i] / axles, average, spread);
         }
         return r;
     }
@@ -218,11 +242,15 @@ public final class TrainLoad {
                 if (!massByCar.containsKey(id)) {
                     continue; // coupled to a block without bogeys, counted for total mass only
                 }
+                int axles = axlesByCar.getOrDefault(id, 0);
+                // The mean needs no geometry, so it is known even when no bogey is being focused on;
+                // the spread does, and stays NaN until a focus is asked for.
+                double average = axles > 0 && !Double.isNaN(m) && m > 0 ? m / axles : Double.NaN;
                 out.put(id, new Report(m,
                         bogeysByCar.getOrDefault(id, 0),
-                        axlesByCar.getOrDefault(id, 0),
+                        axles,
                         Double.isNaN(fleet) ? Double.NaN : fleet,
-                        block.size(), null, Double.NaN));
+                        block.size(), null, Double.NaN, average, Double.NaN));
             }
         }
         cachedLevel = level;

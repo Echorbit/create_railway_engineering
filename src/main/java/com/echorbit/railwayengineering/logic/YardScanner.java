@@ -37,8 +37,16 @@ public final class YardScanner {
      * @param lateral lateral offset (blocks, absolute value)
      * @param wx/wy/wz world coordinates (fractional)
      */
+    /**
+     * One bogey as a device sees it.
+     *
+     * <p>{@code subLevelId} is the car the bogey belongs to, or {@code null} for a bogey that stands
+     * in the world rather than in a Sable sub-level. It is carried because "the same train" and "the
+     * same cab" are both answered by it: a cab is a block inside that car, and there is no world
+     * position to find it by.
+     */
     public record Contact(BlockPos pos, BlockEntity entity, double along, double lateral,
-                          double wx, double wy, double wz) {
+                          double wx, double wy, double wz, java.util.UUID subLevelId) {
         public double distSqrTo(double px, double py, double pz) {
             double dx = wx - px, dy = wy - py, dz = wz - pz;
             return dx * dx + dy * dy + dz * dz;
@@ -94,6 +102,21 @@ public final class YardScanner {
      */
     public static List<Contact> contacts(Level level, BlockPos center, double ax, double az,
                                          int radius, double lateralTol) {
+        return contacts(level, center, ax, az, radius, lateralTol, radius);
+    }
+
+    /**
+     * Same, with the world-block scan radius given separately from the along-track range.
+     *
+     * <p>Needed by the station stop marker, which has to watch a long stretch of line: a train is
+     * picked up 64 blocks out, but scanning a 64 block cube of block entities every tick is
+     * quadratic and pointless when the bogeys it is looking for live in a Sable sub-level and are
+     * already cached per tick. So the world scan can be kept to a few blocks while the along-track
+     * filter stays wide, and the sub-level pass -- which is a cached list walk, not a scan -- does
+     * the real work.
+     */
+    public static List<Contact> contacts(Level level, BlockPos center, double ax, double az,
+                                         int radius, double lateralTol, int worldRadius) {
         double len = Math.hypot(ax, az);
         if (len < 1.0E-6) {
             ax = 0;
@@ -110,8 +133,8 @@ public final class YardScanner {
         double cz = center.getZ() + 0.5;
 
         // 1) Overworld block positions: for bogeys that do not live in a sub-level (or other mods' physics cars)
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
+        for (int dx = -worldRadius; dx <= worldRadius; dx++) {
+            for (int dz = -worldRadius; dz <= worldRadius; dz++) {
                 for (int dy = -1; dy <= 2; dy++) {
                     BlockPos p = center.offset(dx, dy, dz);
                     BlockEntity be = level.getBlockEntity(p);
@@ -119,7 +142,7 @@ public final class YardScanner {
                         continue;
                     }
                     add(found, p, be, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
-                            cx, cy, cz, ax, az, lateralTol, radius);
+                            cx, cy, cz, ax, az, lateralTol, radius, null);
                 }
             }
         }
@@ -130,7 +153,7 @@ public final class YardScanner {
                 continue;
             }
             add(found, b.localPos(), b.entity(), b.x(), b.y(), b.z(),
-                    cx, cy, cz, ax, az, lateralTol, radius);
+                    cx, cy, cz, ax, az, lateralTol, radius, b.subLevelId());
         }
         return found;
     }
@@ -138,7 +161,8 @@ public final class YardScanner {
     private static void add(List<Contact> found, BlockPos localPos, BlockEntity be,
                             double wx, double wy, double wz,
                             double cx, double cy, double cz,
-                            double ax, double az, double lateralTol, int radius) {
+                            double ax, double az, double lateralTol, int radius,
+                            java.util.UUID subLevelId) {
         if (Math.abs(wy - cy) > 2.5) {
             return;
         }
@@ -151,7 +175,7 @@ public final class YardScanner {
         if (Math.abs(along) > radius + 1.5 || lateral > lateralTol) {
             return;
         }
-        found.add(new Contact(localPos, be, along, lateral, wx, wy, wz));
+        found.add(new Contact(localPos, be, along, lateral, wx, wy, wz, subLevelId));
     }
 
     /**
@@ -193,7 +217,7 @@ public final class YardScanner {
     /** The old block-position estimate, kept for callers without world coordinates. */
     public static double speed(Level level, BlockEntity be, BlockPos pos) {
         return speed(level, new Contact(pos, be, 0, 0,
-                pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+                pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, null));
     }
 
     /** Average speed from the oldest sample in the window to the newest. */

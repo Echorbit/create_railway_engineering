@@ -43,3 +43,24 @@ type = "optional"
 versionRange = "[0.1.4,)"
 ordering = "NONE"
 side = "BOTH"
+
+# AFN (Advanced Frequency Network) is a separate mod that gives the two frequency slots a typed
+# channel beside the 0-15 redstone link: a measuring section can then send the reading itself, and a
+# controlled retarder can be switched by AFN's own devices. Entirely optional -- the adapter that
+# names AFN's types is loaded by name, and without the mod every block behaves as it did before.
+[[dependencies.create_railway_engineering]]
+modId = "create_afn"
+type = "optional"
+versionRange = "[1.1.6,)"
+ordering = "AFTER"
+side = "BOTH"
+
+# JEI is optional and compile-time only: the plugin is found by JEI's own annotation scan, so a pack
+# without JEI never links a JEI type. 19.x is the 1.21.1 line; AFTER keeps the plugin's recipe
+# registration behind this mod's own registries.
+[[dependencies.create_railway_engineering]]
+modId = "jei"
+type = "optional"
+versionRange = "[19,)"
+ordering = "AFTER"
+side = "BOTH"

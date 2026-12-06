@@ -2,8 +2,14 @@ package com.echorbit.railwayengineering.logic;
 
 import com.echorbit.railwayengineering.block.RetarderPotBlock;
 import com.echorbit.railwayengineering.block.RetarderTrackBlock;
+import com.echorbit.railwayengineering.block.SectionSensorBlock;
+import com.echorbit.railwayengineering.block.SensorTrackBlock;
+import com.echorbit.railwayengineering.block.StopMarkerBlock;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
+import com.echorbit.railwayengineering.blockentity.SectionSensorBlockEntity;
+import com.echorbit.railwayengineering.blockentity.SensorTrackBlockEntity;
+import com.echorbit.railwayengineering.blockentity.StopMarkerBlockEntity;
 import com.echorbit.railwayengineering.registry.ModItems;
 import com.simibubi.create.AllSoundEvents;
 import com.simibubi.create.content.equipment.wrench.WrenchItem;
@@ -24,17 +30,21 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /**
- * Wrench interaction: critical-speed step change and pot removal, all with Create's wrench only.
+ * Wrench interaction: critical-speed step change, speed-unit switch and pot removal, all with Create's
+ * wrench only.
  *
  * <p>The split follows Create's own habit — wrench right-click is "adjust", sneak + wrench is "remove":
  * <ul>
- *   <li>Not sneaking + wrench: advance the critical-speed step. Shared by trackside pots and
- *       track-mounted pots. A wrench is required so an empty-hand misclick cannot scramble the steps of
- *       a whole line;</li>
- *   <li>Sneaking + wrench: take off a pot that was "fitted afterwards" (drops one Retarder Pot item) and
- *       restore the block to Create's ordinary straight track, carrying shape / HAS_BE / waterlogged over
- *       unchanged so the track graph stays intact. An integrated one (laid with Retarder Track) cannot be
- *       removed; the player is told to break the whole block, otherwise the track would be torn apart.</li>
+ *   <li>Not sneaking + wrench on a speed section: switch the display unit between m/s and km/h. The
+ *       reading does not change, only how it is written out;</li>
+ *   <li>Not sneaking + wrench on a retarder: advance the critical-speed step. Shared by trackside pots
+ *       and track-mounted pots. A wrench is required so an empty-hand misclick cannot scramble the steps
+ *       of a whole line;</li>
+ *   <li>Sneaking + wrench on a retarder: take off a pot that was "fitted afterwards" (drops one Retarder
+ *       Pot item) and restore the block to Create's ordinary straight track, carrying shape / HAS_BE /
+ *       waterlogged over unchanged so the track graph stays intact. An integrated one (laid with Retarder
+ *       Track) cannot be removed; the player is told to break the whole block, otherwise the track would be
+ *       torn apart.</li>
  * </ul>
  *
  * <p>{@code RightClickBlock} is used rather than overriding {@code Block#useItemOn}: a wrench is item
@@ -65,6 +75,54 @@ public final class WrenchInteraction {
             event.setCancellationResult(InteractionResult.SUCCESS);
             if (!level.isClientSide && level.getBlockEntity(pos) instanceof RetarderPotBlockEntity pot) {
                 announce(level, pos, player, pot.cycleCritical());
+            }
+            return;
+        }
+
+        // ---------------------------------------------------------- Speed section
+        if (state.getBlock() instanceof SensorTrackBlock sensor) {
+            // Only the speed section has a unit; the track scale reads mass and has nothing to switch.
+            // Sneak is Create's "pick the block up" gesture, so it is left alone.
+            if (sensor.kind() != SensorKind.SPEED
+                    || (player != null && player.isShiftKeyDown())) {
+                return;
+            }
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (!level.isClientSide && level.getBlockEntity(pos) instanceof SensorTrackBlockEntity be) {
+                announceUnit(level, pos, player, be.cycleUnit());
+            }
+            return;
+        }
+
+        // ---------------------------------------------------------- Section sensor
+        if (state.getBlock() instanceof SectionSensorBlock) {
+            // Sneak is Create's "pick the block up" gesture, so it is left alone. Not sneaking cycles
+            // the section name: a yard names its tracks (3G, 5G) and a section that reports occupancy
+            // has to be identifiable from the ground, without opening anything.
+            if (player != null && player.isShiftKeyDown()) {
+                return;
+            }
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (!level.isClientSide && level.getBlockEntity(pos) instanceof SectionSensorBlockEntity be) {
+                announceSection(level, pos, player, be.cycleName());
+            }
+            return;
+        }
+
+        // ---------------------------------------------------------- Stop marker
+        if (state.getBlock() instanceof StopMarkerBlock) {
+            // Sneak is Create's "pick the block up" gesture, so it is left alone. Not sneaking
+            // cycles the deceleration step: it is the one number a driver tunes against the ground,
+            // and it is easier to click four steps than to type a value into anything.
+            if (player != null && player.isShiftKeyDown()) {
+                return;
+            }
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            if (!level.isClientSide && level.getBlockEntity(pos) instanceof StopMarkerBlockEntity marker) {
+                announceDecel(level, pos, player, marker.cycleStep());
             }
             return;
         }
@@ -107,16 +165,60 @@ public final class WrenchInteraction {
         }
     }
 
-    /** Feedback after a successful change: the new step (km/h) plus the wrench-turning sound. */
+    /** Feedback after a successful change: the new step (m/s) plus the wrench-turning sound. */
     private static void announce(Level level, BlockPos pos, Player player, double blocksPerTick) {
         AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
         if (player == null) {
             return;
         }
-        double kmh = RetarderDrive.blocksPerTickToKmh(blocksPerTick);
+        double mps = RetarderDrive.blocksPerTickToMps(blocksPerTick);
         player.displayClientMessage(
                 Component.translatable("message.create_railway_engineering.pot_critical",
-                        String.format(Locale.ROOT, "%.1f", kmh)), true);
+                        String.format(Locale.ROOT, "%.1f", mps)), true);
+    }
+
+    /**
+     * Feedback after a unit switch.
+     *
+     * <p>The message states the unit, not the reading: the reading is already on the panel behind the
+     * goggles and on the next row down, and printing it here would make a display preference look like
+     * a measurement.
+     */
+    private static void announceUnit(Level level, BlockPos pos, Player player, SpeedUnit unit) {
+        AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
+        if (player == null) {
+            return;
+        }
+        player.displayClientMessage(
+                Component.translatable("message.create_railway_engineering.speed_unit", unit.label()), true);
+    }
+
+    /**
+     * Feedback after a section name change.
+     *
+     * <p>The message states the new name, not the new reading: what changed is the label. The
+     * occupancy behind it is on the panel, and printing it here would make a naming action look like
+     * a measurement.
+     */
+    private static void announceSection(Level level, BlockPos pos, Player player, int nameIndex) {
+        AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
+        if (player == null) {
+            return;
+        }
+        player.displayClientMessage(
+                Component.translatable("message.create_railway_engineering.section_name",
+                        nameIndex + "G"), true);
+    }
+
+    /** Feedback after a deceleration step change. */
+    private static void announceDecel(Level level, BlockPos pos, Player player, double decel) {
+        AllSoundEvents.WRENCH_ROTATE.playOnServer(level, pos, 0.6f, 1.0f);
+        if (player == null) {
+            return;
+        }
+        player.displayClientMessage(
+                Component.translatable("message.create_railway_engineering.stop_decel",
+                        String.format(Locale.ROOT, "%.1f", decel)), true);
     }
 
     /** Take off a pot that was fitted afterwards: swap the block back to Create's plain straight track and drop one pot. */

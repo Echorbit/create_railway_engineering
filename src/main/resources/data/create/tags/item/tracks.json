@@ -1,5 +1,10 @@
 {
   "values": [
-    "create_railway_engineering:retarder_track"
+    "create_railway_engineering:retarder_track",
+    "create_railway_engineering:speed_track",
+    "create_railway_engineering:weigh_track",
+    "create_railway_engineering:controlled_retarder_track",
+    "create_railway_engineering:section_sensor",
+    "create_railway_engineering:stop_marker"
   ]
 }

@@ -33,7 +33,7 @@ public final class ProbeReport {
         out.add(Component.translatable(KEY + "header",
                 Component.translatable(labelKey), pos.toShortString(), axis.getName(),
                 step + 1, RetarderDrive.POT_CRITICAL_STEPS.length,
-                kmh(critical), fixed(critical, 3)));
+                mps(critical), fixed(critical, 3)));
         out.add(Component.translatable(KEY + "simurail", simuRail()));
         out.add(Component.translatable(KEY + "unit", fixed(RetarderDrive.factor(), 0),
                 Component.translatable(KEY + (RetarderDrive.calibrated()
@@ -56,7 +56,7 @@ public final class ProbeReport {
             out.add(Component.translatable(KEY + "contact",
                     fixed(c.wx(), 1), fixed(c.wy(), 1), fixed(c.wz(), 1),
                     signed(c.along()), fixed(c.lateral(), 1),
-                    kmh(v), source, verdict));
+                    mps(v), source, verdict));
         }
         if (contacts.isEmpty()) {
             out.add(Component.translatable(KEY + "empty"));
@@ -90,7 +90,7 @@ public final class ProbeReport {
         return String.format(Locale.ROOT, "%+.1f", value);
     }
 
-    private static String kmh(double blocksPerTick) {
-        return fixed(RetarderDrive.blocksPerTickToKmh(blocksPerTick), 1);
+    private static String mps(double blocksPerTick) {
+        return fixed(RetarderDrive.blocksPerTickToMps(blocksPerTick), 1);
     }
 }

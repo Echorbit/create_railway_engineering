@@ -81,7 +81,14 @@ def base_classpath() -> str:
             "Missing build/javac-args.txt (the Minecraft/NeoForge classpath).\n"
             "Run ./gradlew compileJava once, or generate one from .minecraft/libraries.")
     text = open(ARGS, encoding="utf-8", errors="replace").read()
-    return prioritize_neoforge(re.search(r"-cp\s+(\S+)", text).group(1))
+    # The value may be quoted, and a quoted one may contain spaces: the test instance's path is
+    # ".../versions/1.21.1-NeoForge_21.1.266 mod test/mods/...", so the AFN jar alone would cut the
+    # classpath short at the first space. offline_typecheck writes it quoted for exactly that reason;
+    # both forms are accepted here because the file is also written by hand and by Gradle.
+    match = re.search(r'-cp\s+(?:"([^"]+)"|(\S+))', text)
+    if match is None:
+        raise SystemExit("build/javac-args.txt has no -cp entry")
+    return prioritize_neoforge(match.group(1) or match.group(2))
 
 
 def prioritize_neoforge(cp: str) -> str:
@@ -141,11 +148,54 @@ def main() -> int:
         import shutil
         shutil.copy2(args.create, local_create)
 
-    cp = ";".join([base_classpath(), local_create] + deps)
+    # AFN is a compile-time-only dependency: the channel API lives in its jar, and the adapter that
+    # uses it is loaded by name at runtime, so nothing here needs AFN installed to run. When the jar
+    # is missing the adapter source is left out and the blocks fall back to Create's redstone link.
+    local_afn = None
+    afn = local_env.afn_jar()
+    if afn and os.path.isfile(afn):
+        local_afn = os.path.join(DEPS, "afn.jar")
+        if not os.path.isfile(local_afn) or os.path.getsize(local_afn) != os.path.getsize(afn):
+            import shutil
+            shutil.copy2(afn, local_afn)
+    else:
+        print("      note: no AFN jar found, building without the channel adapter")
+
+    # JEI is optional in the same two ways AFN is: the plugin is loaded by JEI's annotation scan and
+    # never by us, and the whole compat/jei package is left out when the jar is missing. JEI's jar
+    # lives in the pack, not in the Gradle cache, so it is taken from local_env like AFN's.
+    local_jei = None
+    jei = local_env.jei_jar()
+    if jei and os.path.isfile(jei):
+        local_jei = os.path.join(DEPS, "jei.jar")
+        if not os.path.isfile(local_jei) or os.path.getsize(local_jei) != os.path.getsize(jei):
+            import shutil
+            shutil.copy2(jei, local_jei)
+    else:
+        print("      note: no JEI jar found, building without the JEI plugin")
+
+    cp = ";".join([base_classpath(), local_create] + deps
+                  + ([local_afn] if local_afn else [])
+                  + ([local_jei] if local_jei else []))
     srcs = sorted(glob.glob(os.path.join(ROOT, "src/main/java/**/*.java"), recursive=True))
+    if not local_afn:
+        adapter = os.path.join("compat", "afn") + os.sep
+        srcs = [s for s in srcs if adapter not in s]
+    if not local_jei:
+        plugin = os.path.join("compat", "jei") + os.sep
+        srcs = [s for s in srcs if plugin not in s]
     argfile = os.path.join(ROOT, "build", "javac-build.txt")
+    # One argument per line, each quoted: javac splits an @argfile on whitespace, so any argument
+    # that contains a space has to be quoted or it arrives as two arguments. The classpath is the one
+    # that bites -- it picks up the AFN jar straight out of the test instance, whose path contains
+    # " mod test/mods/[...]", and javac then stops with "invalid flag" before compiling anything.
+    def q(value: str) -> str:
+        return '"' + value.replace("\\", "/") + '"'
+
     with open(argfile, "w", encoding="utf-8") as f:
-        f.write("\n".join(["-cp", cp, "-d", CLASSES, "-encoding", "UTF-8", "-proc:none"] + srcs))
+        for arg in ["-cp", q(cp), "-d", q(CLASSES), "-encoding", "UTF-8", "-proc:none"] \
+                + [q(s) for s in srcs]:
+            f.write(arg + "\n")
 
     print(f"[2/3] compiling {len(srcs)} source files")
     proc = subprocess.run([javac, "-J-Duser.language=en", "@" + argfile],

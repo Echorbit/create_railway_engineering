@@ -1,0 +1,2282 @@
+package com.echorbit.railwayengineering.blockentity;
+
+import com.echorbit.railwayengineering.block.DriverCabBlock;
+import com.echorbit.railwayengineering.logic.CabControl;
+import com.echorbit.railwayengineering.logic.CabNumbers;
+import com.echorbit.railwayengineering.logic.CabPanel;
+import com.echorbit.railwayengineering.logic.Consist;
+import com.echorbit.railwayengineering.logic.DriveControls;
+import com.echorbit.railwayengineering.logic.GogglePanel;
+import com.echorbit.railwayengineering.logic.NameRules;
+import com.echorbit.railwayengineering.logic.SableBogeys;
+import com.echorbit.railwayengineering.logic.SimuRailBridge;
+import com.echorbit.railwayengineering.logic.SwitchLink;
+import com.echorbit.railwayengineering.logic.channel.ChannelPort;
+import com.echorbit.railwayengineering.logic.channel.ChannelPorts;
+import com.echorbit.railwayengineering.menu.DriverCabMenu;
+import com.echorbit.railwayengineering.registry.ModBlockEntities;
+import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
+import com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
+import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import net.createmod.catnip.data.Couple;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.Container;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * Block entity of the train operating console: a throttle, a reverser, a brake, six named
+ * switches, a key and an emergency button.
+ *
+ * <p><b>A controller, not a source.</b> The train is turned by whatever power source the player has
+ * built - a motor, a steam engine, anything Create or its addons provide - and that rotation reaches
+ * the bogeys through a train gearbox. The console's job is to say how fast, and nothing else: it has
+ * no shaft, generates no stress, and cannot move a train on its own. Fitting one without a gearbox
+ * beside it is therefore a console that commands nothing, which is stated on the panel rather than
+ * hidden behind a shaft that pretends to be an engine.
+ *
+ * <p><b>Three handles, three meanings.</b> The throttle is a power demand, 0..1, which the gearbox
+ * turns into a shaft speed for the speed it is asked to hold. The reverser is a direction, and only
+ * a direction: it is per desk on purpose, because on a double-ended locomotive the two ends' "forward"
+ * are opposite, so copying it across the consist - as the throttle and the brake are copied - would
+ * have the far end driving backwards. The brake is a train-pipe demand and is applied to every bogey
+ * of the consist through SimuRail's remote brake override, which is the same channel the redstone
+ * signal above a bogey feeds; see {@link #applyBrake}.
+ *
+ * <p><b>The throttle and the brake cannot both be working.</b> A handle asking for power while the
+ * brake is applied asks the gearbox to fight the brake, and whichever refreshes last wins. So the
+ * brake outranks the throttle in {@link #targetMps}, and the panel says so. This is the real
+ * interlock on a locomotive, not a convenience.
+ *
+ * <p><b>The interlock is pushed in, not looked for.</b> A console cannot find the train it is on: the
+ * block entity lives in a Sable sub-level and has no way to walk out to the world through the car it
+ * belongs to. The stop marker, which is an ordinary world block and already scans bogeys, calls
+ * {@link #cutTraction()} while it holds the rake.
+ */
+public class DriverCabBlockEntity extends SmartBlockEntity
+        implements MenuProvider, IHaveGoggleInformation {
+
+    private static final String TAG_POWER = "power";
+    private static final String TAG_BRAKE = "brake";
+    private static final String TAG_REVERSER = "reverser";
+    private static final String TAG_STEPPED = "stepped";
+    private static final String TAG_MAX = "maxMps";
+    private static final String TAG_SW_ON = "swOn";
+    /** Six names, one per cap, keyed {@code swName0} .. {@code swName5}. */
+    private static final String TAG_SW_NAME = "swName";
+
+    /** Six flags: whether each cap ignores the redstone link range. Keyed {@code swFar0} .. */
+    private static final String TAG_SW_FAR = "swFar";
+
+    /** How often an unlimited cap repeats its strength, in ticks. One second. */
+    private static final int FAR_PERIOD = 20;
+    /** How often the measured speed is repeated to watching clients, in ticks. */
+    private static final int SPEED_PERIOD = 5;
+    /** Two frequency items per cap, keyed {@code swFreq0} .. {@code swFreq11}. */
+    private static final String TAG_SW_FREQ = "swFreq";
+    /** AFN's device id for this console; the six endpoints derive their own from it. */
+    private static final String TAG_DEVICE = "device";
+    private static final String TAG_AUTH = "auth";
+    private static final String TAG_KEY_OWNER = "keyOwner";
+    private static final String TAG_KEY_NAME = "keyName";
+
+    /** The old seven-position handle, read once so a world built before 1.21 keeps its setting. */
+    private static final String TAG_LEGACY_NOTCH = "notch";
+
+    private static final String TAG_HELD = "held";
+    private static final String TAG_CAB = "cab";
+    private static final String TAG_CAB_NAME = "cabName";
+    private static final String TAG_TRAIN = "train";
+    private static final String TAG_TRAIN_NAME = "trainName";
+    private static final String TAG_LEAD = "lead";
+    private static final String TAG_ACTIVE_END = "activeEnd";
+
+    /** Which end of its locomotive this desk is: 1 for Ⅰ, 2 for Ⅱ. Absent on older saves. */
+    private static final String TAG_END_ORDER = "endOrder";
+
+    /** When this desk was put down, in game ticks. Order of placing decides which end is Ⅰ. */
+    private static final String TAG_PLACE_ORDER = "placeOrder";
+    private static final String TAG_SHOWN_LEAD = "shownLead";
+    private static final String TAG_SHOWN_LEAD_NO = "shownLeadNo";
+    private static final String TAG_SHOWN_SIZE = "shownSize";
+    private static final String TAG_SHOWN_LINKED = "shownLinked";
+    /** Measured speed, m/s, riding on the block entity's data so the client can draw it. */
+    private static final String TAG_ACTUAL = "actual";
+
+    /** Longest train number accepted from a name tag; a panel is not a sign. */
+
+    /**
+     * How long a cut survives without being refreshed, in ticks.
+     *
+     * <p>Three, the same margin SimuRail uses for its own two-tick overrides with a tick to spare:
+     * the marker refreshes every tick, so anything above two leaves room for one missed tick between
+     * two levels whose tick order is not guaranteed.
+     */
+    private static final int HOLD_TICKS = 3;
+
+    // ---------------------------------------------------------------- handles
+
+    /** Throttle position, 0..1 of {@link #maxMps}. */
+    private double power;
+
+    /** Brake handle, 0..1 of full service. */
+    private double brake;
+
+    /** Reverser: -1 reverse, 0 neutral, +1 forward. */
+    private int reverser;
+
+    /** Whether the throttle answers in nine detents or continuously. */
+    private boolean stepped;
+
+    /** Speed the throttle's far end asks for, blocks per second. */
+    private double maxMps = DriveControls.DEFAULT_MAX_MPS;
+
+    /** Whether each cap is switched on. */
+    private final boolean[] switchOn = new boolean[CabPanel.SWITCHES];
+
+    /**
+     * Whether the key is authenticated.
+     *
+     * <p><b>Off by default, because a single-player world has nobody to authenticate against.</b>
+     * Turned on, the console remembers one driver and refuses everybody else; that is a server
+     * concern, so it is a setting rather than the out-of-the-box behaviour.
+     */
+    private boolean authEnabled;
+
+    /** The registered driver, or null when nobody is registered. Server-authoritative. */
+    private UUID keyOwner;
+
+    /** The registered driver's name, carried so the panel can say who it is. */
+    private String keyOwnerName = "";
+
+    /**
+     * What the player calls each cap, or empty for "unnamed" - in which case the panel shows the
+     * function instead. A name is a label, never an address: nothing in the block dispatches on it,
+     * so renaming a switch cannot break a wiring.
+     */
+    private final String[] switchName = new String[CabPanel.SWITCHES];
+
+    /**
+     * The two frequency items of each cap, in order: {@code index * 2} then {@code index * 2 + 1}.
+     *
+     * <p><b>Stored here rather than in a Create behaviour.</b> A {@code LinkBehaviour} writes its
+     * pair into two flat keys of whatever tag it is given, so six of them on one block would all
+     * read back the last one's frequency. Owning the stacks means the panel, the network and AFN all
+     * read one array, and there is nothing to keep in step but this.
+     */
+    private final ItemStack[] switchFreq = new ItemStack[CabPanel.SWITCHES * 2];
+
+    /**
+     * Whether each cap ignores Create's link range, or empty for "respect it".
+     *
+     * <p>A property of the cap, not of the console: a yard cap talking to a signal at the far end of
+     * the yard wants the whole map, while the one switching a lamp on its own car does not.
+     */
+    private final boolean[] switchFar = new boolean[CabPanel.SWITCHES];
+
+    /** One link per cap, or null until the console is loaded on a server. Not persisted. */
+    private final SwitchLink[] switchLink = new SwitchLink[CabPanel.SWITCHES];
+
+    /** One AFN endpoint per cap, created on the server and closed when the console goes away. */
+    private final ChannelPort[] switchPort = new ChannelPort[CabPanel.SWITCHES];
+
+    /** AFN's device id, allocated on first use and kept so a reload is not a new device. */
+    private UUID deviceId;
+
+    /** Ticks since the unlimited caps last repeated their strength, see {@link #reassertFar}. */
+    private int farTimer;
+    /** Ticks since the measured speed was last repeated to clients. */
+    private int speedTimer;
+
+    /**
+     * Suppresses the lever click while an instruction is being carried out for the settings panel.
+     *
+     * <p>Not persisted: it is raised and lowered inside one call on the server thread, and a save
+     * that happened to catch it raised would only silence the next click after a reload.
+     */
+    private boolean quiet;
+
+    // ---------------------------------------------------------------- identity
+
+    /** This locomotive's number, {@code L000001}, or empty until it has been allocated. */
+    private String cabName = "";
+    private String cabNumber = "";
+
+    /** The train number the locomotive is running under, e.g. {@code T000001}. */
+    /** The player's name for the train; empty means "show the number". */
+    private String trainName = "";
+    private String trainNumber = "";
+
+    /** Whether this desk asks to drive its consist. */
+    private boolean leadClaim;
+
+    /** Whether this end is the one in charge on its locomotive, mirroring the reverser key. */
+    private boolean activeEnd;
+
+    /**
+     * Which end of its locomotive this desk is, 1 for the Ⅰ end; 0 until it has been resolved.
+     *
+     * <p><b>Stored, where it used to be computed.</b> The end number used to fall out of the desk's
+     * coordinate along the car's long axis, which is deterministic but wrong in the way that
+     * matters: it is a fact about the blueprint, not about the locomotive. A player who builds an
+     * engine and later decides that the other cab is the Ⅰ end - because that is where the number
+     * plate goes, or because that is the end that faces the headshunt - had no way to say so, and
+     * worse, mirroring a design flipped every end number in the fleet.
+     *
+     * <p>The default is still the first desk placed, see {@link #maintainEndOrder()}, so a
+     * double-ended engine built end-on works out its ends without being told.
+     */
+    private int endOrder;
+
+    /**
+     * When this desk was put down, in game ticks; {@link #PLACE_UNKNOWN} until known.
+     *
+     * <p>The order the two desks of a locomotive were placed in is what makes "first one placed is
+     * the Ⅰ end" a rule rather than a guess. It is not a coordinate, so it survives the player
+     * moving the engine, and it is monotonic per world, so it does not depend on which desk
+     * happened to tick first.
+     *
+     * <p>Zero on a save written before this field existed. Those fall back to coordinate order - the
+     * old answer, and the only one available - and are then frozen, so a reload does not shuffle the
+     * ends of every engine in the world.
+     */
+    private long placeOrder = PLACE_UNKNOWN;
+
+    /** Whether traction is cut this tick; mirrored to the client so the panel agrees with the desk. */
+    private boolean held;
+    /** Server only: game time the current cut expires at. */
+    private long heldUntil = Long.MIN_VALUE;
+
+    /** Who drives, as the client is told it. */
+    private boolean shownLead = true;
+
+    /** The lead's number when this desk is a helper; empty when it is the lead. */
+    private String shownLeadNumber = "";
+
+    /** How many locomotives answer to the lead; 1 for a lone engine. */
+    private int shownConsistSize = 1;
+
+    /**
+     * Measured speed as the client was last told, m/s.
+     *
+     * <p>Only ever meaningful on the client: the figure is measured against the physical bogeys,
+     * which only the server can see, so this is the console's own copy of a number it cannot work
+     * out for itself.
+     */
+    private float shownActual = Float.NaN;
+
+    /** Whether a gearbox stood beside this desk, as the client was last told. */
+    private boolean shownLinked;
+
+    /** A gearbox standing next to this desk, or null. */
+    private TrainGearboxBlockEntity gearbox;
+
+    /** Ticks until the neighbour sweep runs again. */
+    private int linkTimer;
+
+    /** How long a gearbox found once is trusted without re-checking, in ticks. */
+    private static final int LINK_PERIOD = 20;
+
+    /** "No placing time recorded yet", as opposed to zero, which means "written before we kept it". */
+    private static final long PLACE_UNKNOWN = Long.MIN_VALUE;
+
+    public DriverCabBlockEntity(BlockPos pos, BlockState state) {
+        super(ModBlockEntities.DRIVER_CAB.get(), pos, state);
+        for (int i = 0; i < switchOn.length; i++) {
+            switchPort[i] = ChannelPort.NONE;
+        }
+        for (int i = 0; i < switchFreq.length; i++) {
+            switchFreq[i] = ItemStack.EMPTY;
+        }
+    }
+
+    // ---------------------------------------------------------------- reading the handles
+
+    /** Throttle position, 0..1. */
+    public double power() {
+        return power;
+    }
+
+    /** Brake handle, 0..1. */
+    public double brake() {
+        return brake;
+    }
+
+    /** Reverser: -1, 0 or +1. */
+    public int reverser() {
+        return reverser;
+    }
+
+    /** Whether the throttle answers in nine detents. */
+    public boolean stepped() {
+        return stepped;
+    }
+
+    /** The throttle's far end, blocks per second. */
+    public double maxMps() {
+        return maxMps;
+    }
+
+    /** The detent the throttle is standing at, 0..8, whichever mode it is in. */
+    public int detent() {
+        return DriveControls.detent(power);
+    }
+
+    public boolean switchOn(int index) {
+        return index >= 0 && index < switchOn.length && switchOn[index];
+    }
+
+    /** Whether the key is authenticated against a registered driver. */
+    public boolean authEnabled() {
+        return authEnabled;
+    }
+
+    /** The registered driver's name; empty when nobody is registered. */
+    public String keyOwnerName() {
+        return keyOwnerName;
+    }
+
+    /** Whether the acting player is the one this console answers to. */
+    public boolean permitted(Player actor) {
+        if (!authEnabled || keyOwner == null) {
+            return true;
+        }
+        return actor != null && keyOwner.equals(actor.getUUID());
+    }
+
+    /**
+     * Speed the gearbox is asked to hold, blocks per second, signed.
+     *
+     * <p><b>The brake outranks the throttle, and a marker outranks both.</b> Both are written as a
+     * zero request rather than by stopping the push, because the gearbox keeps its own interlock and
+     * a desk that went on asking for speed while something else braked the rake would leave the two
+     * fighting on whichever tick refreshed second.
+     */
+    public double targetMps() {
+        if (held || brake > DriveControls.ZERO) {
+            return 0;
+        }
+        return DriveControls.speed(power, reverser, maxMps);
+    }
+
+    /** Whether a stop marker has traction cut right now. */
+    public boolean isHeld() {
+        return held;
+    }
+
+    /**
+     * Whether a gearbox is fitted beside this desk.
+     *
+     * <p><b>Not a convenience: the desk is useless without one.</b> Nothing here generates rotation,
+     * so a cab with no gearbox beside it is a handle that commands nothing.
+     */
+    public boolean linkedToGearbox() {
+        Level level = getLevel();
+        if (level != null && level.isClientSide) {
+            return shownLinked;
+        }
+        return gearbox != null && !gearbox.isRemoved();
+    }
+
+    /** The locomotive number, {@code L000001}; empty until allocated. */
+    /** The player's name for switch {@code index}, or empty. */
+    public String switchName(int index) {
+        if (index < 0 || index >= switchName.length) {
+            return "";
+        }
+        return switchName[index] == null ? "" : switchName[index];
+    }
+
+    /**
+     * Rename this locomotive.
+     *
+     * <p>Per engine rather than per consist: two engines coupled together are still two engines, and
+     * a dispatcher needs to tell them apart. The number is untouched - see {@link #cabName()}.
+     *
+     * <p>An empty name is accepted and means "go back to the number", which is the only way to undo
+     * a name. It is not a refusal: a player who clears the field is asking for the default, not
+     * making a mistake.
+     */
+    public String renameCab(String raw, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        String name = NameRules.clean(raw);
+        if (!name.equals(cabName)) {
+            cabName = name;
+            notifyUpdate();
+            sendData();
+        }
+        return null;
+    }
+
+    /**
+     * Rename the train.
+     *
+     * <p>Shared, because a train number is the consist's identity: the helpers report it too, and a
+     * train whose two ends disagree is a train whose dispatcher cannot find it.
+     */
+    public String renameTrain(String raw, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (!onLeadLocomotive()) {
+            return "create_railway_engineering.cab.refused.helper";
+        }
+        String name = NameRules.clean(raw);
+        if (!name.equals(trainName)) {
+            for (DriverCabBlockEntity cab : consist().cabs()) {
+                cab.applyTrainName(name);
+            }
+        }
+        return null;
+    }
+
+    /** Rename one switch cap. A label, not wiring - see {@link #switchName}. */
+    public String renameSwitch(int index, String raw, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (index < 0 || index >= switchName.length) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        switchName[index] = NameRules.clean(raw);
+        notifyUpdate();
+        sendData();
+        return null;
+    }
+
+    // ---------------------------------------------------------------- switch wiring
+
+    /** The two frequency items of cap {@code index}, in slot order. Never null, may be empty. */
+    public ItemStack switchFrequency(int index, int slot) {
+        int at = index * 2 + slot;
+        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1
+                || at < 0 || at >= switchFreq.length) {
+            return ItemStack.EMPTY;
+        }
+        return switchFreq[at] == null ? ItemStack.EMPTY : switchFreq[at];
+    }
+
+    /** Whether cap {@code index} carries a frequency at all. */
+    public boolean switchWired(int index) {
+        return !switchFrequency(index, 0).isEmpty() || !switchFrequency(index, 1).isEmpty();
+    }
+
+    /** Whether cap {@code index} reaches the whole level instead of only the link range. */
+    public boolean switchFar(int index) {
+        return index >= 0 && index < switchFar.length && switchFar[index];
+    }
+
+    /**
+     * Turn the distance filter off or on for one cap.
+     *
+     * <p>Only the frequency path has a distance at all: AFN addresses by channel name and never
+     * checked one, so this touch does nothing to a cap that has no items in its slots.
+     */
+    public String setSwitchFar(int index, boolean far, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (index < 0 || index >= switchFar.length) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        if (switchFar[index] == far) {
+            return null;
+        }
+        switchFar[index] = far;
+        SwitchLink link = switchLink[index];
+        if (link != null) {
+            link.setFar(far);
+            link.signal();
+        }
+        notifyUpdate();
+        sendData();
+        return null;
+    }
+
+    /**
+     * The pair of item stacks that addresses cap {@code index}, as Create's network sees it.
+     *
+     * <p>An empty slot becomes {@link Frequency#EMPTY}, which is how Create means "half a pair":
+     * a link with one item set is on the network of that one item and no other.
+     */
+    private Couple<Frequency> switchKey(int index) {
+        return Couple.create(Frequency.of(switchFrequency(index, 0)),
+                Frequency.of(switchFrequency(index, 1)));
+    }
+
+    /**
+     * Put an item into one frequency slot, or take it out, on behalf of the settings panel.
+     *
+     * <p>The stack is stored at one item: the count is not part of the address, and keeping a stack
+     * of sixty-four in the slot would only invite the player to lose it.
+     */
+    public void setSwitchFrequency(int index, int slot, ItemStack stack, Player actor) {
+        int at = index * 2 + slot;
+        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1
+                || at < 0 || at >= switchFreq.length) {
+            return;
+        }
+        if (settingsLock(actor) != null) {
+            return;
+        }
+        switchFreq[at] = stack == null || stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        rekeySwitch(index);
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
+     * Stamp one address of a cap with what the player is holding - or clear it on an empty hand.
+     *
+     * <p><b>The item is not taken.</b> An address on this console is a *likeness*: the brass ingot
+     * in the player's hand says which frequency, the console remembers the shape of it and the ingot
+     * stays where it was. Nothing is consumed, so nothing has to be given back when the address is
+     * cleared - which is the whole reason the two wells are not slots: a slot would take the item
+     * into the block and hand it back on removal, and a player who put his only brass ingot in would
+     * be unable to reach it from the cab.
+     *
+     * <p>The cursor is preferred over the hand, because the panel is a menu and an item dragged onto
+     * the cursor is the closest thing a screen has to "this one".
+     */
+    public String stampSwitch(int index, int slot, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        ItemStack held = actor.getMainHandItem();
+        if (actor instanceof ServerPlayer server && !server.containerMenu.getCarried().isEmpty()) {
+            held = server.containerMenu.getCarried();
+        }
+        setSwitchFrequency(index, slot, held, actor);
+        if (actor instanceof ServerPlayer server) {
+            PacketDistributor.sendToPlayer(server, new CabSwitchKeyPayload(worldPosition, index,
+                    switchFrequency(index, 0), switchFrequency(index, 1)));
+        }
+        return null;
+    }
+
+    /**
+     * Re-address one cap on Create's network after its frequency changed.
+     *
+     * <p>The handler keys its map on the pair, so a changed pair is a different network: leaving and
+     * joining again is the only honest way to move, and {@code leave} also pushes the old network's
+     * strength back down for whoever was listening to it.
+     */
+    private void rekeySwitch(int index) {
+        SwitchLink link = switchLink[index];
+        if (link != null) {
+            link.leave();
+            if (switchWired(index)) {
+                link.join();
+                link.signal();
+            }
+        }
+        syncPort(index);
+    }
+
+    /**
+     * Keep one cap's AFN endpoint in step with its two addresses.
+     *
+     * <p><b>A cap is on AFN when it carries a frequency, full stop.</b> There used to be a separate
+     * channel name that had to be typed before an endpoint existed at all, which meant a frequency
+     * board in a well did nothing: the boards <i>are</i> the address - AFN reads its own boards out
+     * of the two stacks, exactly as Create reads plain items - and the name was only ever an
+     * identity salt. That row is gone; the addresses open the endpoint.
+     */
+    private void syncPort(int index) {
+        ChannelPort port = switchPort[index];
+        if (!ChannelPorts.available() || !switchWired(index)) {
+            if (port != null && port.active()) {
+                port.shutdown();
+            }
+            switchPort[index] = ChannelPort.NONE;
+            return;
+        }
+        if (port == null || !port.active()) {
+            rebuildPort(index);
+            return;
+        }
+        port.setFrequencies(switchFrequency(index, 0), switchFrequency(index, 1));
+        port.send(signalOf(index));
+    }
+
+    /** What cap {@code index} is transmitting: 15 while it is switched on, 0 otherwise. */
+    private int signalOf(int index) {
+        return index >= 0 && index < switchOn.length && switchOn[index] ? 15 : 0;
+    }
+
+    /**
+     * Announce one cap's state to the two networks.
+     *
+     * <p>Called from the one place a cap is thrown, so "the switch is on" and "15 is on the wire"
+     * cannot drift apart. Both calls are cheap and both are no-ops when the cap is unwired.
+     */
+    private void notifySwitch(int index) {
+        SwitchLink link = switchLink[index];
+        if (link != null) {
+            link.signal();
+        }
+        ChannelPort port = switchPort[index];
+        if (port != null && port.active()) {
+            port.send(signalOf(index));
+        }
+    }
+
+    /**
+     * Identity salt for every cap's endpoint.
+     *
+     * <p>Not an address: AFN addresses by the two boards, and this name only seeds the endpoint's
+     * id. One constant is enough because {@link #switchDevice} already makes the id unique per block
+     * and per cap.
+     */
+    private static final String PORT_ID = "switch";
+
+    /** AFN endpoint of one cap, opened once and then only re-addressed. Server side only. */
+    private void rebuildPort(int index) {
+        ChannelPort old = switchPort[index];
+        if (old != null) {
+            old.shutdown();
+        }
+        if (!(getLevel() instanceof net.minecraft.server.level.ServerLevel server)
+                || !ChannelPorts.available() || !switchWired(index)) {
+            switchPort[index] = ChannelPort.NONE;
+            return;
+        }
+        ChannelPort port = ChannelPorts.sender(PORT_ID);
+        port.attach(server, worldPosition, switchDevice(index));
+        port.setFrequencies(switchFrequency(index, 0), switchFrequency(index, 1));
+        port.send(signalOf(index));
+        switchPort[index] = port;
+    }
+
+    /**
+     * AFN's device id for one cap.
+     *
+     * <p>Six endpoints on one block with one id would be one device claiming six channels; the id is
+     * derived from the console's own so it is stable across reloads without six more tags in the
+     * save file.
+     */
+    private UUID switchDevice(int index) {
+        UUID base = deviceId();
+        long low = base.getLeastSignificantBits() ^ (0x9e37L * (index + 1));
+        return new UUID(base.getMostSignificantBits(), low);
+    }
+
+    private UUID deviceId() {
+        if (deviceId == null) {
+            deviceId = UUID.randomUUID();
+        }
+        return deviceId;
+    }
+
+    /**
+     * The frequency slots of one cap, as a container a menu can edit.
+     *
+     * <p>Server side this writes straight through {@link #setSwitchFrequency}; client side every
+     * read is empty and every write is dropped, because on the client the panel is showing the
+     * stacks the server pushed into the menu's slots, not a second copy of the truth.
+     */
+    public Container switchFrequencyView(int index, Player actor) {
+        return new Container() {
+            @Override
+            public int getContainerSize() {
+                return 2;
+            }
+
+            @Override
+            public boolean isEmpty() {
+                return switchFrequency(index, 0).isEmpty() && switchFrequency(index, 1).isEmpty();
+            }
+
+            @Override
+            public ItemStack getItem(int slot) {
+                return switchFrequency(index, slot);
+            }
+
+            @Override
+            public ItemStack removeItem(int slot, int amount) {
+                ItemStack current = switchFrequency(index, slot);
+                if (current.isEmpty()) {
+                    return ItemStack.EMPTY;
+                }
+                setSwitchFrequency(index, slot, ItemStack.EMPTY, actor);
+                return current;
+            }
+
+            @Override
+            public ItemStack removeItemNoUpdate(int slot) {
+                return removeItem(slot, 1);
+            }
+
+            @Override
+            public void setItem(int slot, ItemStack stack) {
+                Level level = getLevel();
+                if (level == null || level.isClientSide) {
+                    return;
+                }
+                setSwitchFrequency(index, slot, stack, actor);
+            }
+
+            @Override
+            public void setChanged() {
+                DriverCabBlockEntity.this.setChanged();
+            }
+
+            @Override
+            public boolean stillValid(Player player) {
+                return true;
+            }
+
+            @Override
+            public void clearContent() {
+                setItem(0, ItemStack.EMPTY);
+                setItem(1, ItemStack.EMPTY);
+            }
+        };
+    }
+
+    /** Wire the caps to Create's network. Server side; called once the console is loaded. */
+    private void joinSwitchLinks() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        for (int i = 0; i < CabPanel.SWITCHES; i++) {
+            if (switchLink[i] == null) {
+                int cap = i;
+                switchLink[i] = new SwitchLink(level, worldPosition,
+                        () -> signalOf(cap), () -> switchKey(cap));
+            }
+            switchLink[i].setFar(switchFar[i]);
+            switchLink[i].leave();
+            if (switchWired(i)) {
+                switchLink[i].join();
+                switchLink[i].signal();
+            }
+            rebuildPort(i);
+        }
+    }
+
+    /**
+     * Put an unlimited cap's strength back on the wire, once a second.
+     *
+     * <p>Create only pushes when something changes, and a listener placed out of range after the cap
+     * was already thrown changes nothing it knows about: it joins the network, the handler pushes
+     * the in-range members, and the far one sits at zero until the cap is flipped again. Nothing can
+     * subscribe to "a link was placed", so the cheapest honest answer is to repeat the walk while
+     * there is something to repeat. Cheap: it runs only for caps that are both unlimited and thrown,
+     * and each walk is one map lookup over a handful of members.
+     */
+    /**
+     * Repeat the measured speed to the clients watching this desk.
+     *
+     * <p>Repeated rather than sent on change: a client that has just walked into range has no value
+     * at all until the next repeat, and a speedometer that reads a dash for a second every time a
+     * driver turns round is worse than the traffic. Five ticks is four packets a second, against a
+     * needle the renderer eases toward anyway.
+     */
+    private void pushSpeed() {
+        if (++speedTimer < SPEED_PERIOD) {
+            return;
+        }
+        speedTimer = 0;
+        sendData();
+    }
+
+    private void reassertFar() {
+        if (++farTimer < FAR_PERIOD) {
+            return;
+        }
+        farTimer = 0;
+        for (int i = 0; i < CabPanel.SWITCHES; i++) {
+            if (switchFar[i] && switchOn[i] && switchLink[i] != null) {
+                switchLink[i].broadcast();
+            }
+        }
+    }
+
+    /** Unhook both networks: the console is going away, and nothing should keep transmitting. */
+    private void leaveSwitchLinks() {
+        for (int i = 0; i < CabPanel.SWITCHES; i++) {
+            if (switchLink[i] != null) {
+                switchLink[i].leave();
+            }
+            if (switchPort[i] != null) {
+                switchPort[i].shutdown();
+                switchPort[i] = ChannelPort.NONE;
+            }
+        }
+    }
+
+    /**
+     * The player's name for this engine, or empty for "the number stands in for it".
+     *
+     * <p><b>A name is not a number.</b> The number is allocated by the mod and never changes - it is
+     * how one engine is told from another across save files and across a consist. The name is what
+     * the player calls it. Keeping them apart means renaming an engine to 东风 does not break the
+     * reference the dispatcher's board holds, and it also gives the honest default: an engine nobody
+     * has named is called by its number, which is what a real roster shows before it is in service.
+     */
+    public String cabName() {
+        return cabName;
+    }
+
+    /** What the panel, the goggles and the consist line call this engine. */
+    public String displayName() {
+        return cabName.isEmpty() ? cabNumber : cabName;
+    }
+
+    public String cabNumber() {
+        return cabNumber;
+    }
+
+    /** The train number this locomotive runs under, {@code T000001}; never empty once allocated. */
+    /** The player's name for the train, or empty. */
+    public String trainName() {
+        return trainName;
+    }
+
+    /** What the panel and the consist line call this train: its name, else its number. */
+    public String displayTrainName() {
+        return trainName.isEmpty() ? trainNumber : trainName;
+    }
+
+    public String trainNumber() {
+        return trainNumber;
+    }
+
+    // ---------------------------------------------------------------- consist
+
+    /** Whether this desk claims to drive its consist; resolved by {@link Consist}. */
+    public boolean claimsLead() {
+        return leadClaim;
+    }
+
+    private Consist.Info consist() {
+        Level level = getLevel();
+        if (level == null) {
+            return Consist.of(null, this);
+        }
+        return Consist.of(level, this);
+    }
+
+    /** Whether this locomotive is the one driving its consist. */
+    public boolean isLead() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return leadClaim;
+        }
+        return consist().isLead(this);
+    }
+
+    /**
+     * Whether this desk stands on the locomotive that drives its consist.
+     *
+     * <p>A different question from {@link #isLead}, and the one the panel asks. A double-ended
+     * engine has a desk at each end of <i>one</i> machine: the end without the handles is not a
+     * helper, it is the other end, and reporting it as "under L000017" when it <i>is</i> L000017 is
+     * the same circularity a lone desk has. The drive interlocks still ask {@link #isLead} and then
+     * {@link #isActiveEnd}, so an unlocked end is refused as an end, not as another locomotive.
+     */
+    public boolean onLeadLocomotive() {
+        Level level = getLevel();
+        if (level == null) {
+            return true;
+        }
+        if (level.isClientSide) {
+            return shownLead;
+        }
+        return consist().onLeadLocomotive(this);
+    }
+
+    /** How many locomotives answer to this one driver; 1 for a lone engine. */
+    public int consistSize() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return 1;
+        }
+        return consist().size();
+    }
+
+    /** The lead's locomotive number when this desk is a helper; empty when it is the lead. */
+    public String leadNumber() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "";
+        }
+        Consist.Info info = consist();
+        return info.isHelper(this) ? info.leadNumber() : "";
+    }
+
+    public boolean shownLead() {
+        return shownLead;
+    }
+
+    public String shownLeadNumber() {
+        return shownLeadNumber;
+    }
+
+    public int shownConsistSize() {
+        return shownConsistSize;
+    }
+
+    /**
+     * Which end of the locomotive this is: 1 for the Ⅰ end, 2 for the Ⅱ end.
+     *
+     * <p>Stored, so a player can nominate the end the number plate goes on and a mirrored blueprint
+     * does not renumber the fleet. Until the store has been filled in - the first tick of a world
+     * written before it existed - the answer falls back to the desk's position along the car, which
+     * is what this method returned outright before.
+     */
+    public int endIndex() {
+        if (endOrder > 0) {
+            return endOrder;
+        }
+        return reportedEnd();
+    }
+
+    /** The old rule: number the desks by position along the car's long axis. */
+    private int reportedEnd() {
+        java.util.List<DriverCabBlockEntity> same = sameCar();
+        if (same.size() <= 1) {
+            return 1;
+        }
+        int at = same.indexOf(this);
+        return at < 0 ? 1 : at + 1;
+    }
+
+    /** How many desks stand on this one locomotive. */
+    public int endCount() {
+        return sameCar().size();
+    }
+
+    /**
+     * Whether this end may give orders right now, ignoring who is standing at it.
+     *
+     * <p>Three conditions: the consist must answer to this locomotive, this end must hold the
+     * reverser key, and no stop marker may have taken the train.
+     */
+    public boolean canOperate() {
+        return !held && isLead() && activeEnd;
+    }
+
+    /** Whether this end holds the authority to move the handles. */
+    public boolean isActiveEnd() {
+        return activeEnd;
+    }
+
+    /** The other desks on this same locomotive, ordered from end Ⅰ outward. */
+    private java.util.List<DriverCabBlockEntity> sameCar() {
+        java.util.List<DriverCabBlockEntity> out = new java.util.ArrayList<>();
+        out.add(this);
+        Level level = getLevel();
+        if (level != null) {
+            for (BlockEntity be : SableBogeys.blocksOf(level, this).values()) {
+                if (be instanceof DriverCabBlockEntity other && other != this && !be.isRemoved()) {
+                    out.add(other);
+                }
+            }
+        }
+        Direction.Axis axis = getBlockState().getValue(DriverCabBlock.FACING).getAxis();
+        out.sort((a, b) -> {
+            int c = Integer.compare(along(a.getBlockPos(), axis), along(b.getBlockPos(), axis));
+            if (c != 0) {
+                return c;
+            }
+            c = Integer.compare(a.getBlockPos().getX(), b.getBlockPos().getX());
+            if (c != 0) {
+                return c;
+            }
+            c = Integer.compare(a.getBlockPos().getY(), b.getBlockPos().getY());
+            return c != 0 ? c : Integer.compare(a.getBlockPos().getZ(), b.getBlockPos().getZ());
+        });
+        return out;
+    }
+
+    private static int along(BlockPos pos, Direction.Axis axis) {
+        return switch (axis) {
+            case X -> pos.getX();
+            case Y -> pos.getY();
+            case Z -> pos.getZ();
+        };
+    }
+
+    /**
+     * The desks of this locomotive, from the Ⅰ end outward.
+     *
+     * <p>{@link #sameCar()} is ordered by position, which is a stable tie-break but not the answer;
+     * this is the answer. The sort is stable, so a locomotive whose ends have not been resolved yet
+     * still reads Ⅰ then Ⅱ along the car, exactly as it used to.
+     */
+    private java.util.List<DriverCabBlockEntity> endsOrdered() {
+        java.util.List<DriverCabBlockEntity> out = sameCar();
+        out.sort(java.util.Comparator.comparingInt(DriverCabBlockEntity::endIndex));
+        return out;
+    }
+
+    /**
+     * Decide, once and for all, which end of this locomotive is which.
+     *
+     * <p><b>Only the desk that comes first by coordinate decides.</b> Every desk ticks, and the two
+     * ends of a car do not necessarily tick in a fixed order, so a rule that let both of them assign
+     * numbers would hand the job to whichever ran first on a given reload and the ends would flip.
+     * The arbitrator is a property of the world rather than of the tick, which is why it is the
+     * first desk by position and not the first desk to ask.
+     *
+     * <p><b>The answer is either a permutation or it is rebuilt.</b> While the numbers on the car are
+     * exactly 1..n they are left alone - that is what lets a player swap the two ends and have the
+     * swap stick across reloads. Anything else (a fresh engine, an end added to one that already
+     * had two, a save written before this was stored) is rebuilt from {@link #placeOrder}: the desk
+     * put down first is the Ⅰ end. Coordinate order breaks the tie when both went down on the same
+     * tick, which is what a schematic or a structure block does.
+     */
+    private void maintainEndOrder() {
+        java.util.List<DriverCabBlockEntity> same = sameCar();
+        if (same.isEmpty() || same.get(0) != this) {
+            return;
+        }
+        int n = same.size();
+        boolean[] taken = new boolean[n + 1];
+        boolean settled = true;
+        for (DriverCabBlockEntity cab : same) {
+            int order = cab.endOrder;
+            if (order < 1 || order > n || taken[order]) {
+                settled = false;
+                break;
+            }
+            taken[order] = true;
+        }
+        if (settled) {
+            return;
+        }
+        if (n <= 1) {
+            applyEndOrder(1);
+            return;
+        }
+        java.util.List<DriverCabBlockEntity> byPlace = new java.util.ArrayList<>(same);
+        byPlace.sort(java.util.Comparator.comparingLong(
+                (DriverCabBlockEntity cab) -> cab.placeOrder));
+        for (int i = 0; i < byPlace.size(); i++) {
+            byPlace.get(i).applyEndOrder(i + 1);
+        }
+    }
+
+    /**
+     * Record that this desk has just been placed, if nobody has said so yet.
+     *
+     * <p>Called from the tick rather than from the block's placement hook so there is one path: a
+     * desk arrives the same way whether a player put it down, a schematic pasted it or a structure
+     * block spawned it, and the tick is the first moment all three are in the level. A desk read
+     * from a save never reaches here unknown - {@code read} sets the field to zero first, which is
+     * also what makes an old world keep its coordinate order instead of being renumbered by load
+     * order.
+     */
+    private void markPlaced(long now) {
+        if (placeOrder != PLACE_UNKNOWN) {
+            return;
+        }
+        placeOrder = now;
+        notifyUpdate();
+    }
+
+    private void applyEndOrder(int value) {
+        if (endOrder == value) {
+            return;
+        }
+        endOrder = value;
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
+     * Exchange this end's number with the other end of the same locomotive.
+     *
+     * <p>Refused unless this is the driving locomotive and the train is standing with the handles at
+     * zero. The number plate says which end leads, and renumbering the ends underneath a driver
+     * would move the reverser to the other cab while his hand was on it.
+     */
+    public boolean swapEnds() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return false;
+        }
+        if (!onLeadLocomotive() || !settledForAuthority()) {
+            return false;
+        }
+        java.util.List<DriverCabBlockEntity> same = endsOrdered();
+        // Two ends exchange. A car with three desks has no story here, and rotating the numbers
+        // would move every end rather than swap two of them.
+        if (same.size() != 2) {
+            return false;
+        }
+        DriverCabBlockEntity first = same.get(0);
+        DriverCabBlockEntity second = same.get(1);
+        int one = first.endIndex();
+        int two = second.endIndex();
+        if (one == two) {
+            return false;
+        }
+        first.applyEndOrder(two);
+        second.applyEndOrder(one);
+        return true;
+    }
+
+    /**
+     * Move the authority to another end, as the reverser key does.
+     *
+     * <p>Refused unless the throttle is at zero, the reverser is in the middle and the train is
+     * standing: that is the real interlock, and it is also what keeps the shared throttle honest -
+     * the two ends carry one value, so changing which end owns it while that value is calling for
+     * power would hand a running train to a desk nobody is standing at.
+     */
+    public boolean changeEnd() {
+        if (!onLeadLocomotive() || !settledForAuthority()) {
+            return false;
+        }
+        java.util.List<DriverCabBlockEntity> same = endsOrdered();
+        if (same.size() <= 1) {
+            return false;
+        }
+        int next = (same.indexOf(this) + 1) % same.size();
+        DriverCabBlockEntity target = same.get(next);
+        for (DriverCabBlockEntity cab : same) {
+            cab.applyActiveEnd(cab == target);
+        }
+        return true;
+    }
+
+    /** Make this locomotive the one that drives its consist. */
+    public boolean takeLead() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return false;
+        }
+        Consist.Info info = consist();
+        if (info.onLeadLocomotive(this)) {
+            return false;
+        }
+        for (DriverCabBlockEntity cab : info.cabs()) {
+            cab.applyLeadClaim(cab == this);
+        }
+        // The claim and the handles have to land together: taking the machine over while the
+        // authority stays at the far end would hand the train to a desk nobody is standing at.
+        for (DriverCabBlockEntity cab : sameCar()) {
+            cab.applyActiveEnd(cab == this);
+        }
+        return true;
+    }
+
+    /**
+     * Whether the authority may move right now: nothing calling for power, the reverser centred, and
+     * the train standing.
+     *
+     * <p>The interlock in one place. These are the three conditions the two ways of moving the
+     * authority have always required, and the automatic unit asks the same question: a machine that
+     * took a train over while its handles said "power" would start moving the moment it won.
+     */
+    public boolean settledForAuthority() {
+        if (power > DriveControls.ZERO || reverser != 0) {
+            return false;
+        }
+        double speed = actualMps();
+        return Double.isNaN(speed) || Math.abs(speed) <= DriveControls.STANDSTILL;
+    }
+
+    /**
+     * The other desk on this locomotive if somebody has been working it a moment ago, else null.
+     *
+     * <p>This is what stops the automatic unit from pulling the authority out from under a driver at
+     * the far end. {@code held} is the "recently worked" window the panel already keeps for its own
+     * interlocks, so two seconds after the last touch the far end is free again.
+     */
+    public DriverCabBlockEntity busyOtherEnd() {
+        for (DriverCabBlockEntity cab : sameCar()) {
+            if (cab != this && cab.held) {
+                return cab;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Make this locomotive the driving one and put the authority at this end, or say why not.
+     *
+     * <p>The one path for "this machine should be in charge". {@link #takeLead} itself has no
+     * interlock because its only caller used to be the key, which checks first; a caller that is not
+     * a hand on the panel - the automatic unit - has to go through here instead of reaching for
+     * {@code takeLead} directly.
+     *
+     * @return a refusal key, or null when the authority moved
+     */
+    public String takeLeadChecked() {
+        if (power > DriveControls.ZERO || reverser != 0) {
+            return "create_railway_engineering.cab.refused.not_zero";
+        }
+        if (!settledForAuthority()) {
+            return "create_railway_engineering.cab.refused.moving";
+        }
+        if (busyOtherEnd() != null) {
+            return "create_railway_engineering.cab.refused.busy";
+        }
+        if (onLeadLocomotive()) {
+            if (isActiveEnd()) {
+                return "create_railway_engineering.cab.refused.already";
+            }
+            // Already this engine's train: only the end the handles are at has to move.
+            for (DriverCabBlockEntity cab : endsOrdered()) {
+                cab.applyActiveEnd(cab == this);
+            }
+            return null;
+        }
+        return takeLead() ? null : "create_railway_engineering.cab.refused.already";
+    }
+
+    private void applyLeadClaim(boolean value) {
+        if (leadClaim == value) {
+            return;
+        }
+        leadClaim = value;
+        // The next question - the panel, the unit, the interlocks - has to see this, not the
+        // resolution worked out earlier in the same tick.
+        Consist.invalidate();
+        notifyUpdate();
+        sendData();
+    }
+
+    private void applyActiveEnd(boolean value) {
+        if (activeEnd == value) {
+            return;
+        }
+        activeEnd = value;
+        Consist.invalidate();
+        notifyUpdate();
+        sendData();
+    }
+
+    /** Keep exactly one end of a lead locomotive in charge. */
+    private void maintainAuthority() {
+        if (!onLeadLocomotive()) {
+            if (activeEnd) {
+                applyActiveEnd(false);
+            }
+            return;
+        }
+        java.util.List<DriverCabBlockEntity> same = endsOrdered();
+        if (same.size() <= 1) {
+            if (!activeEnd) {
+                applyActiveEnd(true);
+            }
+            return;
+        }
+        int flagged = 0;
+        for (DriverCabBlockEntity cab : same) {
+            if (cab.activeEnd) {
+                flagged++;
+            }
+        }
+        if (flagged == 1) {
+            return;
+        }
+        for (DriverCabBlockEntity cab : same) {
+            cab.applyActiveEnd(cab == same.get(0));
+        }
+    }
+
+    /**
+     * Set the train number, from a name tag on this desk.
+     *
+     * @return true when the number was accepted
+     */
+    public boolean setTrainNumber(String value) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || !onLeadLocomotive()) {
+            return false;
+        }
+        String next = NameRules.clean(value);
+        if (next.isEmpty()) {
+            return false;
+        }
+        for (DriverCabBlockEntity cab : consist().cabs()) {
+            cab.applyTrainName(next);
+        }
+        return true;
+    }
+
+    private void applyTrainName(String value) {
+        trainName = value;
+        notifyUpdate();
+        sendData();
+    }
+
+    /** Allocate the locomotive number, once. */
+    private void ensureNumber() {
+        if (!cabNumber.isEmpty()) {
+            return;
+        }
+        Level level = getLevel();
+        if (!(level instanceof net.minecraft.server.level.ServerLevel server)) {
+            return;
+        }
+        for (BlockEntity be : siblings()) {
+            if (be instanceof DriverCabBlockEntity other && !other.cabNumber.isEmpty()) {
+                cabNumber = other.cabNumber;
+                if (trainNumber.isEmpty()) {
+                    trainNumber = other.trainNumber;
+                }
+                notifyUpdate();
+                return;
+            }
+        }
+        cabNumber = CabNumbers.get(server).allocate();
+        if (trainNumber.isEmpty()) {
+            trainNumber = "T" + cabNumber.substring(1);
+        }
+        notifyUpdate();
+    }
+
+    /** The other desks on this same physical structure. */
+    private java.util.List<BlockEntity> siblings() {
+        Level level = getLevel();
+        if (level == null) {
+            return java.util.List.of();
+        }
+        java.util.List<BlockEntity> out = new java.util.ArrayList<>();
+        for (BlockEntity be : SableBogeys.blocksOf(level, this).values()) {
+            if (be instanceof DriverCabBlockEntity && be != this) {
+                out.add(be);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The train's speed as measured by the linked gearbox, m/s; {@link Double#NaN} without one.
+     *
+     * <p><b>A client cannot measure this, only remember it.</b> The measurement is taken from the
+     * physical bogeys through the gearbox, and the gearbox is found by a sweep over the structure
+     * that only the server can make - so on a client {@code gearbox} is null forever. Returning NaN
+     * there is what kept the speedometer and the repeater dead on every client: the desk looked
+     * broken while the train was doing sixty. The synced figure is the client's whole answer, and
+     * NaN on the server still means "no gearbox".
+     */
+    public double actualMps() {
+        if (gearbox != null && !gearbox.isRemoved()) {
+            return gearbox.actualMps();
+        }
+        Level level = getLevel();
+        return level != null && level.isClientSide ? shownActual : Double.NaN;
+    }
+
+    // ---------------------------------------------------------------- acting
+
+    /**
+     * Do one thing to this console, as {@code actor}.
+     *
+     * <p>The single entry point for both routes - a click on the model and a click on the panel -
+     * so the rule and the message cannot differ between them. Returns the translation key of the
+     * refusal, or null when it was accepted.
+     */
+    public String act(CabControl control, int index, float value, Player actor) {
+        return act(control, index, value, "", actor);
+    }
+
+    public String act(CabControl control, int index, float value, String text, Player actor) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        quiet = true;
+        try {
+            return dispatch(control, index, value, text, actor);
+        } finally {
+            quiet = false;
+        }
+    }
+
+    /** The body of {@link #act}: separated so the quiet flag cannot be left raised. */
+    private String dispatch(CabControl control, int index, float value, String text,
+                            Player actor) {
+        return switch (control) {
+            // The count, not just the sign: a wheel notch is one step and shift-wheel is four, and
+            // collapsing the two to a single step would make the coarse feel identical to the fine.
+            case POWER_STEP -> movePower(clicks(value), actor);
+            case POWER_SET -> setPower(value, actor);
+            case BRAKE_STEP -> moveBrake(clicks(value), actor);
+            case BRAKE_SET -> setBrake(value, actor);
+            case REVERSER_SET -> setReverser(Math.round(value), actor);
+            case SWITCH_TOGGLE -> toggleSwitch(index, actor);
+            case SWITCH_STAMP -> stampSwitch(index, Math.round(value), actor);
+            case KEY -> takeKey(actor);
+            case ESTOP -> emergencyZero(actor);
+            case MODE_SET -> setStepped(value > 0.5f, actor);
+            case MAX_SPEED_SET -> setMaxMps(value, actor);
+            case AUTH_SET -> setAuth(value > 0.5f, actor);
+            case BIND_KEY -> bindKey(actor);
+            case CLEAR_KEY -> clearKey(actor);
+            case CAB_NAME -> renameCab(text, actor);
+            case TRAIN_NAME -> renameTrain(text, actor);
+            case SWITCH_NAME -> renameSwitch(index, text, actor);
+            // SWITCH_CHANNEL is retired: AFN addresses a cap by the boards in its two wells.
+            case UNUSED_CHANNEL -> null;
+            case SWITCH_RANGE -> setSwitchFar(index, value > 0.5f, actor);
+            // Opening a page is a property of the panel, not of the console: nothing here to do.
+            case SWITCH_OPEN -> null;
+            // Kept so the ids stay put. Nothing sends it any more.
+            case UNUSED_FUNCTION -> null;
+        };
+    }
+
+    /** Why a driving control is refused, or null. The order is the order a driver meets them. */
+    private String drivingLock(Player actor) {
+        if (held) {
+            return "create_railway_engineering.cab.refused.held";
+        }
+        String role = roleLock();
+        if (role != null) {
+            return role;
+        }
+        return permitted(actor) ? null : "create_railway_engineering.cab.refused.key";
+    }
+
+    /** The locks that do not involve the key: which engine, which end. */
+    private String roleLock() {
+        if (!onLeadLocomotive()) {
+            return "create_railway_engineering.cab.refused.helper";
+        }
+        if (!activeEnd) {
+            return "create_railway_engineering.cab.refused.end";
+        }
+        return null;
+    }
+
+    /**
+     * The brake's locks: the same two, and not the marker's.
+     *
+     * <p>Braking while something else brakes the rake is not a conflict - two brakes on the same
+     * train add up. Refusing it because a marker is holding would be the one case where the driver's
+     * hand is not allowed to stop the train.
+     */
+    private String brakeLock(Player actor) {
+        String role = roleLock();
+        if (role != null) {
+            return role;
+        }
+        return permitted(actor) ? null : "create_railway_engineering.cab.refused.key";
+    }
+
+    /** Settings need the consist and the key, not the active end: a locked end can still configure. */
+    private String settingsLock(Player actor) {
+        if (!onLeadLocomotive()) {
+            return "create_railway_engineering.cab.refused.helper";
+        }
+        return permitted(actor) ? null : "create_railway_engineering.cab.refused.key";
+    }
+
+    /** Move the throttle by a number of clicks of its own step. */
+    public String movePower(int clicks, Player actor) {
+        String lock = drivingLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        double next = power + clicks * (stepped ? 1.0 / (DriveControls.DETENTS - 1)
+                : DriveControls.POWER_STEP);
+        return setPower((float) next, actor, true);
+    }
+
+    /** Put the throttle at a position, 0..1. */
+    public String setPower(double value, Player actor) {
+        return setPower(value, actor, false);
+    }
+
+    private String setPower(double value, Player actor, boolean alreadyChecked) {
+        if (!alreadyChecked) {
+            String lock = drivingLock(actor);
+            if (lock != null) {
+                return lock;
+            }
+        }
+        double next = DriveControls.clamp01(value);
+        if (stepped) {
+            next = DriveControls.snap(next);
+        }
+        if (Math.abs(next - power) < 1.0e-6) {
+            return null;
+        }
+        applyPower(next);
+        click(0.9f + (float) next * 0.4f);
+        return null;
+    }
+
+    private void applyPower(double value) {
+        power = DriveControls.clamp01(value);
+        notifyUpdate();
+        sendData();
+        pushToGearbox();
+    }
+
+    /** Move the brake by a number of clicks of its own step. */
+    public String moveBrake(int clicks, Player actor) {
+        String lock = brakeLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        return setBrake(brake + clicks * DriveControls.BRAKE_STEP, actor, true);
+    }
+
+    /**
+     * A wheel notch count, clamped.
+     *
+     * <p>The count arrives in a packet from a client, so it is treated as a claim rather than a
+     * fact: the panel is not the only thing that can send one, and eight notches is already further
+     * than a hand can turn the wheel in one gesture.
+     */
+    private static int clicks(float value) {
+        int count = Math.round(value);
+        return Math.max(-8, Math.min(8, count));
+    }
+
+    /** Put the brake at a position, 0..1. */
+    public String setBrake(double value, Player actor) {
+        return setBrake(value, actor, false);
+    }
+
+    private String setBrake(double value, Player actor, boolean alreadyChecked) {
+        if (!alreadyChecked) {
+            String lock = brakeLock(actor);
+            if (lock != null) {
+                return lock;
+            }
+        }
+        double next = DriveControls.clamp01(value);
+        if (Math.abs(next - brake) < 1.0e-6) {
+            return null;
+        }
+        applyBrakeValue(next);
+        click(0.8f + (float) next * 0.5f);
+        return null;
+    }
+
+    private void applyBrakeValue(double value) {
+        brake = DriveControls.clamp01(value);
+        notifyUpdate();
+        sendData();
+        pushToGearbox();
+        applyBrake();
+    }
+
+    /**
+     * Move the reverser, 前 / 中 / 后.
+     *
+     * <p>Only with the throttle at zero, but <b>not</b> only at a stand: the handle is a request, and
+     * the gearbox is what changes the direction of the shaft - it remembers the request and applies
+     * it once the drive line has run down. So a driver may put the handle over while the train is
+     * still rolling, which is what a real one does on the approach to a stop; what he may not do is
+     * work it with the power on, because that is a request the machine cannot honour without first
+     * cutting the load, and a handle that silently kills the traction is worse than one that
+     * refuses.
+     */
+    public String setReverser(int value, Player actor) {
+        String lock = drivingLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        int next = Integer.compare(value, 0);
+        if (next == reverser) {
+            return null;
+        }
+        if (power > DriveControls.ZERO) {
+            return "create_railway_engineering.cab.refused.not_zero";
+        }
+        applyReverser(next);
+        click(1.1f);
+        return null;
+    }
+
+    /** Cycle the reverser forward: reverse → neutral → forward → reverse. */
+    public String cycleReverser(Player actor) {
+        return setReverser(reverser >= 1 ? -1 : reverser + 1, actor);
+    }
+
+    private void applyReverser(int value) {
+        int next = Integer.compare(value, 0);
+        if (next == reverser) {
+            return;
+        }
+        reverser = next;
+        notifyUpdate();
+        sendData();
+        pushToGearbox();
+    }
+
+    /**
+     * Turn a switch over.
+     *
+     * <p>A cap with no address is refused: it has nowhere to send its signal, so it would click and
+     * change nothing - the prop this console is built not to be. Once it carries a frequency (or an
+     * AFN channel), flipping it is the whole point of the cap.
+     */
+    public String toggleSwitch(int index, Player actor) {
+        String lock = drivingLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (index < 0 || index >= switchOn.length) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        if (!switchWired(index)) {
+            return "create_railway_engineering.cab.refused.freq";
+        }
+        applySwitch(index, !switchOn[index]);
+        click(1.0f);
+        return null;
+    }
+
+    private void applySwitch(int index, boolean on) {
+        if (index < 0 || index >= switchOn.length || switchOn[index] == on) {
+            return;
+        }
+        switchOn[index] = on;
+        notifySwitch(index);
+        notifyUpdate();
+        sendData();
+    }
+
+    /** The key: take the consist, subject to the registered driver. */
+    public String takeKey(Player actor) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        if (!permitted(actor)) {
+            return "create_railway_engineering.cab.refused.key";
+        }
+        if (onLeadLocomotive() && activeEnd) {
+            return null;
+        }
+        if (onLeadLocomotive()) {
+            // The consist is already this engine's; the key only hands the desk to this end, and only
+            // after the authority has been moved here with the reverser.
+            return "create_railway_engineering.cab.refused.end";
+        }
+        takeLead();
+        click(1.2f);
+        return null;
+    }
+
+    /**
+     * The red button: throttle to zero, reverser to the middle.
+     *
+     * <p>Not a full brake application, and the label says so. The brake valve is next to it and
+     * applying it is a separate deliberate movement; a button that did both would be two controls
+     * on one cap, and the driver would find out which one he got only by watching the train.
+     */
+    public String emergencyZero(Player actor) {
+        String lock = roleLock();
+        if (lock != null) {
+            return lock;
+        }
+        if (!permitted(actor)) {
+            return "create_railway_engineering.cab.refused.key";
+        }
+        applyPower(0);
+        applyReverser(0);
+        click(0.6f);
+        return null;
+    }
+
+    /** Nine detents or continuously variable. Shared across the consist, since it re-scales the same handle. */
+    public String setStepped(boolean value, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (value == stepped) {
+            return null;
+        }
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            cab.applyStepped(value);
+        }
+        if (stepped) {
+            applyPower(DriveControls.snap(power));
+        }
+        return null;
+    }
+
+    private void applyStepped(boolean value) {
+        if (stepped == value) {
+            return;
+        }
+        stepped = value;
+        notifyUpdate();
+        sendData();
+    }
+
+    /** The throttle's far end. Shared across the consist for the same reason. */
+    public String setMaxMps(double value, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        double next = DriveControls.clampMax(value);
+        if (Math.abs(next - maxMps) < 1.0e-6) {
+            return null;
+        }
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            cab.applyMaxMps(next);
+        }
+        return null;
+    }
+
+    private void applyMaxMps(double value) {
+        maxMps = DriveControls.clampMax(value);
+        notifyUpdate();
+        sendData();
+        pushToGearbox();
+    }
+
+    /**
+     * Turn authentication on or off.
+     *
+     * <p>Turning it on registers the player who did it: an authenticated console with nobody
+     * registered would be a locomotive nobody can drive, which is worse than no authentication at
+     * all. Turning it off forgets the driver.
+     */
+    public String setAuth(boolean value, Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        UUID owner = value && actor != null ? actor.getUUID() : null;
+        String name = value && actor != null ? actor.getName().getString() : "";
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            cab.applyAuth(value, owner, name);
+        }
+        return null;
+    }
+
+    private void applyAuth(boolean enabled, UUID owner, String name) {
+        if (authEnabled == enabled && Objects.equals(keyOwner, owner)
+                && keyOwnerName.equals(name)) {
+            return;
+        }
+        authEnabled = enabled;
+        keyOwner = owner;
+        keyOwnerName = name == null ? "" : name;
+        notifyUpdate();
+        sendData();
+    }
+
+    /** Register the acting player as this console's driver, leaving authentication as it is. */
+    public String bindKey(Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (actor == null) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            cab.applyAuth(cab.authEnabled, actor.getUUID(), actor.getName().getString());
+        }
+        return null;
+    }
+
+    /** Forget the registered driver; authentication goes off with it. */
+    public String clearKey(Player actor) {
+        String lock = settingsLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        for (DriverCabBlockEntity cab : Consist.cabsOf(getLevel(), this)) {
+            cab.applyAuth(false, null, "");
+        }
+        return null;
+    }
+
+    /**
+     * One click of a mechanical control, at a pitch that tells the throttles apart by ear.
+     *
+     * <p><b>Silent while the panel is being driven.</b> The sound belongs to a handle being moved:
+     * it is the block answering the player's hand, and it plays from the block's own position. A
+     * click on a button in the settings panel is not that - the player is typing into a menu, and
+     * a lever clacking somewhere off to his left is noise with no cause he can see. The flag is
+     * raised by {@link #act}, which is the only path a panel instruction can arrive by.
+     */
+    private void click(float pitch) {
+        Level level = getLevel();
+        if (quiet || level == null || level.isClientSide) {
+            return;
+        }
+        level.playSound(null, worldPosition, SoundEvents.LEVER_CLICK, SoundSource.BLOCKS,
+                0.35f, pitch);
+    }
+
+    /**
+     * Tell the gearbox what the console is asking for, in the units the gearbox speaks.
+     *
+     * <p><b>The console speaks per second, the gearbox per tick.</b> A speedometer reads blocks per
+     * second because that is what a driver reads; the governor works in blocks per tick.
+     */
+    private void pushToGearbox() {
+        if (gearbox == null || gearbox.isRemoved()) {
+            return;
+        }
+        gearbox.noteCab(this);
+        // Throttle and reverser go over separately: which way the shaft turns is the gearbox's
+        // decision, and it is the one that knows when the drive line is quiet enough to turn it.
+        gearbox.requestDrive(targetMps() / 20.0, reverser);
+    }
+
+    /**
+     * Apply the brake to every bogey of the consist.
+     *
+     * <p><b>Why not the redstone signal.</b> A physical bogey brakes on the signal of the block
+     * directly above it - {@code getControlStrength} reads {@code level.getSignal(pos.above(), UP)} -
+     * which is fine for a lever built over one bogey and useless for a console that is nowhere near
+     * them, and there is no way to power a position that has no block in it. SimuRail exposes the
+     * same quantity for external controllers: {@code setRemoteBrakeOverride(controller, 1..15)} is
+     * timestamped, must be refreshed every tick, and is combined with the redstone value by taking
+     * the larger. So the console feeds the same brake the redstone path feeds, per bogey, without
+     * pretending a signal exists.
+     *
+     * <p>Only the lead applies it. A helper's console is not the train's brake valve, and two desks
+     * writing the same override would be two hands on one handle - harmless, since the bogey takes
+     * the larger, but it would keep the brake applied after the lead released it.
+     */
+    private void applyBrake() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        if (!isLead() || !activeEnd) {
+            return;
+        }
+        int strength = DriveControls.brakeLevel(brake);
+        if (strength <= 0) {
+            return;
+        }
+        for (UUID car : consist().subLevels()) {
+            for (SableBogeys.Bogey bogey : SableBogeys.inCar(level, car)) {
+                SimuRailBridge.brake(bogey.entity(), worldPosition, strength);
+            }
+        }
+    }
+
+    /** Cut traction for a moment; called every tick by a stop marker that is braking this car. */
+    public void cutTraction() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        heldUntil = level.getGameTime() + HOLD_TICKS;
+        if (!held) {
+            held = true;
+            sendData();
+            pushToGearbox();
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        boolean now = level.getGameTime() <= heldUntil;
+        if (now != held) {
+            held = now;
+            sendData();
+        }
+        markPlaced(level.getGameTime());
+        ensureNumber();
+        // Before the consist is maintained: which end answers depends on which end is which. Once a
+        // desk has a number the sweep only needs to run when the car can have changed, which is
+        // what the link timer already marks - an end that was broken off is corrected within a
+        // second, and the tick loop does not walk the car's block map twenty times a second.
+        if (endOrder <= 0) {
+            maintainEndOrder();
+        }
+        if (++linkTimer >= LINK_PERIOD) {
+            linkTimer = 0;
+            relink();
+            maintainEndOrder();
+        }
+        reassertFar();
+        pushSpeed();
+        maintainConsist();
+        applyBrake();
+        // Repeated, not only on change: the gearbox may have been replaced by a fresh block entity
+        // since the last sweep, and a desk that stopped writing its handle would leave the train
+        // running at whatever the new gearbox had saved.
+        pushToGearbox();
+    }
+
+    /**
+     * Keep the consist's shared facts straight: who drives, which end answers, what the train is
+     * called, and what the throttles say.
+     *
+     * <p><b>Shared: throttle, brake, mode, rating, authentication.</b> These are the train's, and a
+     * helper that held its own would be a second driver. <b>Not shared: the reverser.</b> On a
+     * double-ended locomotive the two ends' "forward" are opposite directions, so copying it is how
+     * a helper would push backwards against its own train.
+     */
+    private void maintainConsist() {
+        Consist.Info info = consist();
+        if (info.isLead(this)) {
+            for (DriverCabBlockEntity cab : info.cabs()) {
+                // Only other locomotives are stripped of a stale claim. The far end of this one is
+                // the same machine, and clearing its claim would drop the consist's only claim and
+                // hand the answer to whichever engine has the next lowest number.
+                if (cab != this && cab.claimsLead() && !info.onLeadLocomotive(cab)) {
+                    cab.applyLeadClaim(false);
+                }
+            }
+        }
+        maintainAuthority();
+
+        DriverCabBlockEntity lead = info.lead();
+        if (lead != null && lead != this) {
+            if (Math.abs(power - lead.power) > 1.0e-6) {
+                applyPower(lead.power);
+            }
+            if (Math.abs(brake - lead.brake) > 1.0e-6) {
+                applyBrakeValue(lead.brake);
+            }
+            if (stepped != lead.stepped) {
+                applyStepped(lead.stepped);
+            }
+            if (Math.abs(maxMps - lead.maxMps) > 1.0e-6) {
+                applyMaxMps(lead.maxMps);
+            }
+            if (authEnabled != lead.authEnabled || !Objects.equals(keyOwner, lead.keyOwner)
+                    || !keyOwnerName.equals(lead.keyOwnerName)) {
+                applyAuth(lead.authEnabled, lead.keyOwner, lead.keyOwnerName);
+            }
+        }
+        if (info.isLead(this)) {
+            for (DriverCabBlockEntity cab : info.cabs()) {
+                if (cab != this && !trainName.equals(cab.trainName)) {
+                    cab.applyTrainName(trainName);
+                }
+            }
+        } else if (lead != null && !lead.trainName.equals(trainName)) {
+            applyTrainName(lead.trainName);
+        }
+
+        // Publish the verdict for the client: the goggles are drawn there and cannot work it out.
+        // The panel asks "is this the driving locomotive", not "is this its driving desk", so the
+        // far end of a twin-desk engine reads as 本务 instead of naming itself as its own helper.
+        boolean leadNow = info.onLeadLocomotive(this);
+        String leadNo = leadNow ? "" : info.leadNumber();
+        int size = info.size();
+        if (leadNow != shownLead || !leadNo.equals(shownLeadNumber) || size != shownConsistSize) {
+            shownLead = leadNow;
+            shownLeadNumber = leadNo;
+            shownConsistSize = size;
+            sendData();
+        }
+    }
+
+    /**
+     * Why this desk refuses to move, as a translation key, or null when it would accept.
+     *
+     * <p>The locks that do not depend on who is asking. The key is checked by {@link #act} with the
+     * player in hand, because "is this the registered driver" is not a question a string here can
+     * answer.
+     */
+    public String refusalKey() {
+        if (held) {
+            return "create_railway_engineering.cab.refused.held";
+        }
+        return roleLock();
+    }
+
+    /** Look for a gearbox on this locomotive. */
+    private void relink() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        TrainGearboxBlockEntity found = null;
+        java.util.Map<BlockPos, BlockEntity> blocks = SableBogeys.blocksOf(level, this);
+        for (Direction direction : Direction.values()) {
+            BlockPos next = worldPosition.relative(direction);
+            BlockEntity be = blocks.isEmpty() ? level.getBlockEntity(next) : blocks.get(next);
+            if (be instanceof TrainGearboxBlockEntity candidate && !candidate.isRemoved()) {
+                found = candidate;
+                break;
+            }
+        }
+        if (found == null && !blocks.isEmpty()) {
+            double nearest = Double.MAX_VALUE;
+            for (BlockEntity be : blocks.values()) {
+                if (!(be instanceof TrainGearboxBlockEntity candidate) || candidate.isRemoved()) {
+                    continue;
+                }
+                double distance = candidate.getBlockPos().distSqr(worldPosition);
+                if (distance < nearest) {
+                    nearest = distance;
+                    found = candidate;
+                }
+            }
+        }
+        if (found == gearbox) {
+            return;
+        }
+        gearbox = found;
+        boolean linked = found != null;
+        if (linked != shownLinked) {
+            shownLinked = linked;
+            sendData();
+        }
+        pushToGearbox();
+    }
+
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+        // None. The console is handles, interlocks and a number - there is nothing to delegate.
+    }
+
+    @Override
+    public void initialize() {
+        super.initialize();
+        relink();
+        joinSwitchLinks();
+    }
+
+    /**
+     * Both ends of the two networks are hung off the block entity's own lifetime.
+     *
+     * <p>{@code setRemoved} is final and only calls one of the two depending on whether the chunk is
+     * going away, so both are overridden: {@code remove} for a block that was broken, {@code
+     * onChunkUnloaded} for one that was merely carried out of range. A transmitter left on the
+     * network would go on answering 15 forever from a block that no longer exists.
+     */
+    @Override
+    public void remove() {
+        leaveSwitchLinks();
+        super.remove();
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        leaveSwitchLinks();
+        super.onChunkUnloaded();
+    }
+
+    // ---------------------------------------------------------------- menu
+
+    @Override
+    public Component getDisplayName() {
+        return Component.translatable("block.create_railway_engineering.driver_cab");
+    }
+
+    @Override
+    public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
+        return com.echorbit.railwayengineering.menu.CabMenus.create(id, inventory, worldPosition, this, player);
+    }
+
+    // ---------------------------------------------------------------- panel
+
+    /**
+     * No goggle readout for this block, on purpose.
+     *
+     * <p>The console is worked at arm's length and its own panel carries every one of these facts -
+     * the rating, the brake, what each cap is wired to, the key, and the state line saying why the
+     * train is or is not moving. Printing the same values on the goggles gives the player two
+     * places to read one thing, and the goggles cannot show the half that matters: the controls.
+     * The panel is one click away on the block the player is already looking at.
+     */
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        return false;
+    }
+
+    // ---------------------------------------------------------------- save / sync
+
+    @Override
+    protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.write(tag, registries, clientPacket);
+        tag.putDouble(TAG_POWER, power);
+        tag.putDouble(TAG_BRAKE, brake);
+        tag.putInt(TAG_REVERSER, reverser);
+        tag.putBoolean(TAG_STEPPED, stepped);
+        tag.putDouble(TAG_MAX, maxMps);
+        int mask = 0;
+        for (int i = 0; i < switchOn.length; i++) {
+            if (switchOn[i]) {
+                mask |= 1 << i;
+            }
+        }
+        tag.putInt(TAG_SW_ON, mask);
+        for (int i = 0; i < switchName.length; i++) {
+            tag.putString(TAG_SW_NAME + i, switchName[i] == null ? "" : switchName[i]);
+            if (switchFar[i]) {
+                tag.putBoolean(TAG_SW_FAR + i, true);
+            }
+        }
+        // The frequency stacks ride only in the save. The frequency the panel draws comes down the
+        // menu's own slot sync, so putting twelve item stacks into every state packet would buy a
+        // second copy of the same two items at twenty packets a second.
+        if (!clientPacket) {
+            for (int i = 0; i < switchFreq.length; i++) {
+                tag.put(TAG_SW_FREQ + i, switchFreq[i].saveOptional(registries));
+            }
+        }
+        if (deviceId != null) {
+            tag.putUUID(TAG_DEVICE, deviceId);
+        }
+        tag.putBoolean(TAG_AUTH, authEnabled);
+        tag.putString(TAG_KEY_OWNER, keyOwner == null ? "" : keyOwner.toString());
+        tag.putString(TAG_KEY_NAME, keyOwnerName);
+        tag.putString(TAG_CAB, cabNumber);
+        tag.putString(TAG_CAB_NAME, cabName);
+        tag.putString(TAG_TRAIN, trainNumber);
+        tag.putString(TAG_TRAIN_NAME, trainName);
+        tag.putBoolean(TAG_HELD, held);
+        tag.putBoolean(TAG_LEAD, leadClaim);
+        tag.putBoolean(TAG_ACTIVE_END, activeEnd);
+        // The client needs the end number itself: the panel's header is drawn there and the menu
+        // only carries it once, at open. The placing time is server bookkeeping and stays home.
+        tag.putInt(TAG_END_ORDER, endOrder);
+        if (!clientPacket) {
+            tag.putLong(TAG_PLACE_ORDER, placeOrder == PLACE_UNKNOWN ? 0L : placeOrder);
+        }
+        tag.putBoolean(TAG_SHOWN_LEAD, shownLead);
+        tag.putString(TAG_SHOWN_LEAD_NO, shownLeadNumber);
+        tag.putInt(TAG_SHOWN_SIZE, shownConsistSize);
+        tag.putBoolean(TAG_SHOWN_LINKED, shownLinked);
+        tag.putFloat(TAG_ACTUAL, (float) actualMps());
+    }
+
+    @Override
+    protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.read(tag, registries, clientPacket);
+        boolean hasPower = tag.contains(TAG_POWER);
+        power = DriveControls.clamp01(tag.getDouble(TAG_POWER));
+        brake = DriveControls.clamp01(tag.getDouble(TAG_BRAKE));
+        reverser = Integer.compare(tag.getInt(TAG_REVERSER), 0);
+        stepped = tag.getBoolean(TAG_STEPPED);
+        maxMps = DriveControls.clampMax(tag.contains(TAG_MAX)
+                ? tag.getDouble(TAG_MAX) : DriveControls.DEFAULT_MAX_MPS);
+        for (int i = 0; i < switchName.length; i++) {
+            switchName[i] = tag.contains(TAG_SW_NAME + i) ? tag.getString(TAG_SW_NAME + i) : "";
+            switchFar[i] = tag.getBoolean(TAG_SW_FAR + i);
+        }
+        if (!clientPacket) {
+            for (int i = 0; i < switchFreq.length; i++) {
+                switchFreq[i] = tag.contains(TAG_SW_FREQ + i)
+                        ? ItemStack.parseOptional(registries, tag.getCompound(TAG_SW_FREQ + i))
+                        : ItemStack.EMPTY;
+            }
+        }
+        if (!clientPacket && tag.hasUUID(TAG_DEVICE)) {
+            deviceId = tag.getUUID(TAG_DEVICE);
+        }
+        int mask = tag.getInt(TAG_SW_ON);
+        for (int i = 0; i < switchOn.length; i++) {
+            switchOn[i] = (mask & (1 << i)) != 0;
+        }
+        authEnabled = tag.getBoolean(TAG_AUTH);
+        String owner = tag.getString(TAG_KEY_OWNER);
+        keyOwner = parseUuid(owner);
+        keyOwnerName = tag.getString(TAG_KEY_NAME);
+        cabNumber = tag.getString(TAG_CAB);
+        cabName = tag.getString(TAG_CAB_NAME);
+        trainNumber = tag.getString(TAG_TRAIN);
+        trainName = tag.getString(TAG_TRAIN_NAME);
+        held = tag.getBoolean(TAG_HELD);
+        leadClaim = tag.getBoolean(TAG_LEAD);
+        activeEnd = tag.getBoolean(TAG_ACTIVE_END);
+        // Absent means "written before ends were stored": zero, which sends the arbitrator to
+        // coordinate order and is then frozen - a reload must not renumber the world's engines.
+        endOrder = Math.max(0, tag.getInt(TAG_END_ORDER));
+        placeOrder = tag.contains(TAG_PLACE_ORDER) ? tag.getLong(TAG_PLACE_ORDER) : 0L;
+        shownLead = tag.contains(TAG_SHOWN_LEAD) ? tag.getBoolean(TAG_SHOWN_LEAD) : true;
+        shownLeadNumber = tag.getString(TAG_SHOWN_LEAD_NO);
+        shownConsistSize = Math.max(1, tag.getInt(TAG_SHOWN_SIZE));
+        shownLinked = tag.getBoolean(TAG_SHOWN_LINKED);
+        shownActual = tag.contains(TAG_ACTUAL) ? tag.getFloat(TAG_ACTUAL) : Float.NaN;
+        if (!hasPower && !clientPacket && tag.contains(TAG_LEGACY_NOTCH)) {
+            migrateLegacyHandle(tag.getInt(TAG_LEGACY_NOTCH));
+        }
+    }
+
+    /**
+     * Carry an old seven-position handle over to the throttle and the reverser.
+     *
+     * <p>The old table was signed speeds, {@code {-12, -4, 0, 4, 10, 25, 60}}: the magnitude becomes
+     * the handle position against the old top speed, and the sign becomes the reverser. A world that
+     * was built before the console had a reverser therefore starts with the same speed it was set
+     * to, rather than with a handle that has to be worked out again.
+     */
+    private void migrateLegacyHandle(int notch) {
+        double[] legacy = {-12.0, -4.0, 0.0, 4.0, 10.0, 25.0, 60.0};
+        int index = Math.max(0, Math.min(legacy.length - 1, notch));
+        double speed = legacy[index];
+        power = DriveControls.clamp01(Math.abs(speed) / 60.0);
+        reverser = Integer.compare((int) Math.signum(speed), 0);
+    }
+
+    /**
+     * A UUID from saved text, or null.
+     *
+     * <p>Guarded because this string is player data that has been through a save file: one malformed
+     * entry must not take the block entity - and with it the whole chunk - down on load.
+     */
+    private static UUID parseUuid(String text) {
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(text);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Diagnostic string for the probe command. */
+    public String describe() {
+        return String.format(Locale.ROOT,
+                "cab %s end=%s(%d/%d) ends=%d placed=%d power=%.2f%s target=%.1f m/s rev=%d brake=%.2f "
+                        + "held=%s lead=%s consist=%d gearbox=%s auth=%s key=%s",
+                cabNumber, DriveControls.endName(endIndex()), endOrder, reportedEnd(), endCount(),
+                placeOrder == PLACE_UNKNOWN ? -1L : placeOrder,
+                power, stepped ? " (" + DriveControls.detentName(detent()) + "/8)" : "",
+                targetMps(), reverser, brake,
+                held, shownLead ? "yes" : "no (" + shownLeadNumber + ")", shownConsistSize,
+                linkedToGearbox() ? "yes" : "none",
+                authEnabled ? "on" : "off", keyOwnerName.isEmpty() ? "-" : keyOwnerName);
+    }
+}

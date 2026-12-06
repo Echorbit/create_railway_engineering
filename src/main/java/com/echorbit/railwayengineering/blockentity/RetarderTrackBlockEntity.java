@@ -99,7 +99,7 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
 
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "step",
                 drive.criticalStep() + 1, RetarderDrive.POT_CRITICAL_STEPS.length)));
-        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", kmh())));
+        tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + "critical", mps())));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (braking ? "working.on" : "working.off"))));
         tooltip.add(GogglePanel.row(Component.translatable(GOGGLE + (builtin ? "mount.builtin" : "mount.addon"))));
         // The last-pass load rows (bogey, axles, bogey/axle load, car and train mass) are deliberately not
@@ -108,8 +108,8 @@ public class RetarderTrackBlockEntity extends TrackBlockEntity implements IHaveG
         return true;
     }
 
-    private String kmh() {
-        return String.format(Locale.ROOT, "%.1f", RetarderDrive.blocksPerTickToKmh(drive.criticalSpeed()));
+    private String mps() {
+        return String.format(Locale.ROOT, "%.1f", RetarderDrive.blocksPerTickToMps(drive.criticalSpeed()));
     }
 
     public static void tick(Level level, BlockPos pos, BlockState state, RetarderTrackBlockEntity be) {

@@ -70,6 +70,9 @@ public final class RetarderTrackClient {
         // Preconditions.checkState(ClientModLoader.isLoading()) and throws if called after loading ends.
         ItemBlockRenderTypes.setRenderLayer(
                 ModBlocks.RETARDER_TRACK.get(), RenderType.cutoutMipped());
+        // The controlled track copies the same ballast texture, so it needs the same layer
+        ItemBlockRenderTypes.setRenderLayer(
+                ModBlocks.CONTROLLED_RETARDER_TRACK.get(), RenderType.cutoutMipped());
         CreateRailwayEngineering.LOGGER.info(
                 "Retarder track render layer set to cutoutMipped (same as Create track)");
     }
@@ -84,20 +87,8 @@ public final class RetarderTrackClient {
     @SubscribeEvent
     public static void registerVisualizers(FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
-            try {
-                SimpleBlockEntityVisualizer.builder(ModBlockEntities.RETARDER_TRACK.get())
-                        .factory((ctx, be, partialTick) -> new TrackVisual(ctx, be, partialTick))
-                        .neverSkipVanillaRender()
-                        .apply();
-                CreateRailwayEngineering.LOGGER.info(
-                        "TrackVisual attached to create_railway_engineering:retarder_track");
-            } catch (Throwable t) {
-                // Do not take client startup down with it: straight track still renders fine, only the
-                // curve / slope sections miss that layer of ties and rail segments (the block model is
-                // still there). Leave one log line so it is obvious this link failed.
-                CreateRailwayEngineering.LOGGER.error(
-                        "Failed to attach TrackVisual; curve and slope sections will lack the visualization layer", t);
-            }
+            visualizer("retarder_track", ModBlockEntities.RETARDER_TRACK.get());
+            visualizer("controlled_retarder_track", ModBlockEntities.CONTROLLED_RETARDER_TRACK.get());
         });
     }
 
@@ -112,7 +103,36 @@ public final class RetarderTrackClient {
      */
     @SubscribeEvent
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
-        BlockEntityType<? extends TrackBlockEntity> type = ModBlockEntities.RETARDER_TRACK.get();
+        renderer(event, ModBlockEntities.RETARDER_TRACK.get());
+        renderer(event, ModBlockEntities.CONTROLLED_RETARDER_TRACK.get());
+    }
+
+    private static void renderer(EntityRenderersEvent.RegisterRenderers event,
+                                 BlockEntityType<? extends TrackBlockEntity> type) {
+        // Create's own track renderer: the frequency addresses are set in a menu and are not drawn
+        // as items on the track, where two stacks in mid-air read as debris on the ballast.
         event.<TrackBlockEntity>registerBlockEntityRenderer(type, context -> new TrackRenderer(context));
+    }
+
+    /**
+     * One visualizer, with the failure contained.
+     *
+     * <p>If it throws, the track still renders as a block model on straight runs — only the curve
+     * and slope sections lose that layer of ties and rail segments. Taking client startup down over
+     * it would be worse, so the error is logged and the game carries on.
+     */
+    private static <T extends TrackBlockEntity> void visualizer(String name, BlockEntityType<T> type) {
+        try {
+            SimpleBlockEntityVisualizer.builder(type)
+                    .factory((ctx, be, partialTick) -> new TrackVisual(ctx, be, partialTick))
+                    .neverSkipVanillaRender()
+                    .apply();
+            CreateRailwayEngineering.LOGGER.info(
+                    "TrackVisual attached to create_railway_engineering:{}", name);
+        } catch (Throwable t) {
+            CreateRailwayEngineering.LOGGER.error(
+                    "Failed to attach TrackVisual to {}; curve and slope sections will lack the visualization layer",
+                    name, t);
+        }
     }
 }

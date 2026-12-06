@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "local_paths.json")
 
 # Keys accepted in local_paths.json / the environment
-KEYS = ("java_home", "minecraft_dir", "create_jar", "test_mods", "jars_dir")
+KEYS = ("java_home", "minecraft_dir", "create_jar", "test_mods", "jars_dir", "afn_jar", "jei_jar")
 
 _config: dict | None = None
 
@@ -132,6 +132,58 @@ def jars_dir() -> str | None:
     into ``build/deps`` instead, which does not produce jars.
     """
     return value("jars_dir")
+
+
+def afn_jar() -> str | None:
+    """AFN's mod jar, used only as a compile-time dependency for the channel API.
+
+    AFN is optional at runtime: the channel adapter is loaded by name and falls back to a no-op
+    port when the mod is absent. It is needed at build time all the same, for
+    ``com.createafn.api.channel`` -- without it the adapter source cannot compile, and the build
+    simply leaves that source out (see ``build_offline.py``).
+
+    An explicit ``afn_jar`` wins; otherwise any ``*afn*.jar`` in the test instance's mods folder.
+    """
+    explicit = value("afn_jar")
+    if explicit and os.path.isfile(explicit):
+        return explicit
+    mods = value("test_mods")
+    if mods:
+        hits = [p for p in glob.glob(os.path.join(mods, "*afn*.jar"))
+                if "sources" not in os.path.basename(p).lower()]
+        if hits:
+            return sorted(hits, key=os.path.getmtime)[-1]
+    return explicit
+
+
+def jei_jar() -> str | None:
+    """JEI's mod jar, used only as a compile-time dependency for the plugin.
+
+    JEI is optional at runtime and the plugin package is left out of the build when this returns
+    None -- JEI discovers the plugin by scanning the jar for ``@JeiPlugin``, so a pack without JEI
+    never loads the class and never links the API.
+
+    An explicit ``jei_jar`` wins; otherwise any ``*jei*.jar`` in the test instance's mods folder,
+    then in any instance under ``minecraft_dir`` (the main pack usually has JEI, the test instance
+    often does not).
+    """
+    explicit = value("jei_jar")
+    if explicit and os.path.isfile(explicit):
+        return explicit
+    search = []
+    mods = value("test_mods")
+    if mods:
+        search.append(mods)
+    root = minecraft_dir()
+    if root:
+        search.append(root)
+    for base in search:
+        hits = [p for p in glob.glob(os.path.join(base, "**", "*jei*.jar"), recursive=True)
+                if "sources" not in os.path.basename(p).lower()]
+        if hits:
+            # Newest wins: a pack that keeps several versions should build against the one in use
+            return sorted(hits, key=os.path.getmtime)[-1]
+    return explicit
 
 
 def describe_missing(key: str) -> str:

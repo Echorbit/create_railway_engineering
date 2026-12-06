@@ -3,5 +3,7 @@
   "minecraft_dir": "~/.minecraft",
   "create_jar": "~/.minecraft/mods/create-1.21.1-6.0.10.jar",
   "test_mods": "~/.minecraft/versions/1.21.1-NeoForge/mods",
-  "jars_dir": "~/jars"
+  "jars_dir": "~/jars",
+  "afn_jar": "~/.minecraft/versions/1.21.1-NeoForge/mods/create_afn-2.0.1.jar",
+  "jei_jar": "~/.minecraft/versions/1.21.1-NeoForge/mods/jei-1.21.1-neoforge-19.70.0.469.jar"
 }

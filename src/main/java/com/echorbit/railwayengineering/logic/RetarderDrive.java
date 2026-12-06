@@ -111,8 +111,27 @@ public final class RetarderDrive {
      * @param ax,az heading components, not required to be normalised (the scanner normalises them)
      */
     public State tick(Level level, BlockPos pos, double ax, double az) {
+        return tick(level, pos, ax, az, true);
+    }
+
+    /**
+     * Same, with an on/off gate.
+     *
+     * <p>{@code enabled = false} is the whole of "no redstone signal": no force is computed and any
+     * override applied on the previous tick is released in the same tick, so a lever that is
+     * switched off never leaves a ghost brake behind. The gate is passed in rather than stored,
+     * which means the caller can read it from the blockstate every tick and there is no state to
+     * fall out of sync.
+     */
+    public State tick(Level level, BlockPos pos, double ax, double az, boolean enabled) {
         if (level.isClientSide) {
             return new State(false, pressTicks > 0);
+        }
+        if (!enabled) {
+            releaseAll(pos);
+            pressTicks = 0;
+            warm = false;
+            return new State(false, false);
         }
         if (!warm && level.getGameTime() % IDLE_PERIOD != 0L) {
             return new State(false, pressTicks > 0);
@@ -203,9 +222,17 @@ public final class RetarderDrive {
         return calibrated;
     }
 
-    /** Blocks per tick to km/h (speed scale 1 block = 1 m), used for hints and diagnostics only. */
-    public static double blocksPerTickToKmh(double bpt) {
-        return bpt * 20.0 * 3.6;
+    /**
+     * Blocks per tick to metres per second, the speed unit Create: Aeronautics prints.
+     *
+     * <p>One block is one metre and a tick is a twentieth of a second, so this is the same ×20 that
+     * Simulated's velocity sensor applies before appending " m/s" (checked in
+     * {@code VelocitySensorBlockEntity#getGlobalVelocity}). Deliberately not km/h: a player
+     * comparing this readout with an aircraft's velocity sensor should see the same number in the
+     * same unit, not the same speed in two units.
+     */
+    public static double blocksPerTickToMps(double bpt) {
+        return bpt * 20.0;
     }
 
     /** Release every override when the block is broken or replaced. */

@@ -21,11 +21,13 @@ import org.slf4j.LoggerFactory;
 /**
  * List the **world positions** of every physical bogey.
  *
- * <p>Why the block position cannot simply be scanned: SimuRail's physical bogeys are blocks inside a
- * Sable sub-level, stored in the {@code LevelPlot}'s own chunk coordinates rather than in the block the
- * player sees. So {@code level.getBlockEntity(next to the track)} always returns null — which is the
- * root cause of "the retarder neither brakes nor animates" ({@link YardScanner} always found 0 trains,
- * so the SimuRail bridge was never even called).
+ * <p><b>Enumerating, not looking up.</b> SimuRail's physical bogeys are blocks inside a Sable
+ * sub-level. Sable registers a sub-level's chunks into the parent {@code ServerLevel}'s chunk map at
+ * their plot coordinates and intercepts {@code ServerChunkCache} for them, so
+ * {@code level.getBlockEntity(pos)} works perfectly well on a plot coordinate - what it cannot do is
+ * <em>list</em> what a car contains, because a position has to be known before it can be asked about.
+ * That listing is what this class exists for: the retarder needs the bogeys of every car, the
+ * gearbox needs to know whether its car has any, and the console needs its car's cabs.
  *
  * <p>The correct path (the same one SimuRail uses to find track):
  * <pre>
@@ -87,6 +89,19 @@ public final class SableBogeys {
     private static Map<java.util.UUID, Set<java.util.UUID>> links = Map.of();
     private static Field partnerSubLevelID;
 
+    /**
+     * Sable's own answer to "which sub-level owns this block entity", used as the second route when
+     * the identity scan below finds nothing.
+     *
+     * <p>{@code Sable.HELPER.getContaining(BlockEntity)} looks the position's chunk up in the
+     * container and returns the plot's sub-level, so it works even when the entity's chunk is not in
+     * the plot's loaded-chunk list yet. Optional: if it cannot be bound the identity scan is the only
+     * route and the class still works.
+     */
+    private static Object helper;
+    private static Method helperContaining;
+    private static Method helperContainingEntity;
+
     private SableBogeys() {
     }
 
@@ -130,6 +145,18 @@ public final class SableBogeys {
             partnerSubLevelID = coupler.getDeclaredField("partnerSubLevelID");
             partnerSubLevelID.setAccessible(true);
             available = true;
+            // Optional second route; a failure here must not take the whole class down with it.
+            try {
+                helper = Class.forName("dev.ryanhcode.sable.Sable").getField("HELPER").get(null);
+                helperContaining = Class.forName("dev.ryanhcode.sable.ActiveSableCompanion")
+                        .getMethod("getContaining", BlockEntity.class);
+                helperContainingEntity = Class.forName("dev.ryanhcode.sable.ActiveSableCompanion")
+                        .getMethod("getContaining", net.minecraft.world.entity.Entity.class);
+            } catch (Throwable ignored) {
+                helper = null;
+                helperContaining = null;
+                helperContainingEntity = null;
+            }
         } catch (Throwable t) {
             available = false;
             lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
@@ -275,6 +302,250 @@ public final class SableBogeys {
             // Without an id, treat it as a car of its own
         }
         out.add(new Bogey(be, world.x, world.y, world.z, be.getBlockPos(), id, subLevel));
+    }
+
+    // ------------------------------------------------------------ Cabs
+
+    /**
+     * Every block entity of every sub-level, grouped by sub-level id and keyed by <b>local</b>
+     * position. Rebuilt once per tick on demand.
+     *
+     * <p><b>Why this has to exist.</b> Not for lookup - a plot coordinate resolves through the
+     * ordinary level lookup, because Sable injects the sub-level's chunks into the parent level's
+     * chunk map. It exists because a lookup needs a position to ask about, and "which block entities
+     * does this car contain" is the question a first-class block cannot answer about itself: two cars
+     * can share the same plot coordinates at different times, and a car's contents are not derivable
+     * from the block that wants them.
+     *
+     * <p>One scan serves every caller in a tick, which matters because this is asked both by the
+     * gearbox (every few ticks) and by stop markers (every tick, per marker).
+     */
+    private static Map<java.util.UUID, Map<BlockPos, BlockEntity>> allBlocks = Map.of();
+    private static Level allBlocksLevel;
+    private static long allBlocksTick = Long.MIN_VALUE;
+
+    public static Map<java.util.UUID, Map<BlockPos, BlockEntity>> blocksBySubLevel(Level level) {
+        resolve();
+        if (!available) {
+            return Map.of();
+        }
+        long now = level.getGameTime();
+        if (level != allBlocksLevel || now != allBlocksTick) {
+            allBlocks = scanAllBlocks(level);
+            allBlocksLevel = level;
+            allBlocksTick = now;
+        }
+        return allBlocks;
+    }
+
+    /**
+     * The sub-level actually holding this block entity, as local position to block entity, or an
+     * empty map when the entity is an ordinary world block.
+     *
+     * <p>Identified by object identity rather than by position: a car's local coordinates can easily
+     * coincide with another car's, and two cars can even occupy the same plot coordinates at
+     * different times, so the only safe test is "this map's entry at my position is me".
+     */
+    public static Map<BlockPos, BlockEntity> blocksOf(Level level, BlockEntity self) {
+        if (self == null) {
+            return Map.of();
+        }
+        // Ask Sable first, and only then compare identities.
+        //
+        // Sable's own answer is one call - getContaining(BlockEntity) reads the entity's level and
+        // position, looks the chunk up in the container and returns the plot's sub-level - so it costs
+        // nothing per query. The identity comparison has to walk every sub-level and every block in
+        // it to answer the same question. The reference mod for cross-structure kinetics
+        // (aeronautics-utility-objects, SubLevelReferenceHelper.findContainingSubLevelId) resolves the
+        // same way, through the container rather than by scanning.
+        java.util.UUID id = subLevelIdOf(level, self);
+        if (id != null) {
+            Map<BlockPos, BlockEntity> found = blocksBySubLevel(level).get(id);
+            if (found != null) {
+                return found;
+            }
+        }
+        // Sable could not name it - older Sable, or a block that is genuinely in the world. Fall back
+        // to identity, which is the only answer that cannot be wrong: this map's entry at my position
+        // is me.
+        for (Map.Entry<java.util.UUID, Map<BlockPos, BlockEntity>> entry
+                : blocksBySubLevel(level).entrySet()) {
+            if (entry.getValue().get(self.getBlockPos()) == self) {
+                return entry.getValue();
+            }
+        }
+        return Map.of();
+    }
+
+    /**
+     * The sub-level id Sable itself reports for this entity, or null when it is an ordinary world
+     * block.
+     *
+     * <p>Independent of the block map, so it also answers for entities whose chunk has not been
+     * scanned yet - the case in which the identity scan above misses.
+     */
+    private static java.util.UUID subLevelIdOf(Level level, BlockEntity self) {
+        resolve();
+        if (!available || helper == null || helperContaining == null || self == null) {
+            return null;
+        }
+        try {
+            Object sub = helperContaining.invoke(helper, self);
+            return sub == null ? null : (java.util.UUID) getUniqueId.invoke(sub);
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /**
+     * The sub-level holding an entity - in practice, the car the player is standing on.
+     *
+     * <p><b>A player's coordinates do not answer this.</b> Standing on a car throws nothing off about
+     * the player's position - it is ordinary world coordinates, and the car's own blocks are stored in
+     * a plot somewhere else entirely - so a distance test against a car's blocks is meaningless.
+     * Sable carries the answer itself: {@code getContaining(Entity)} resolves the entity to the
+     * sub-level it was moved into. The command that has to find a machine on the car the player is
+     * standing on needs exactly this, and nothing else will do.
+     */
+    public static java.util.UUID subLevelOfEntity(Level level, net.minecraft.world.entity.Entity entity) {
+        resolve();
+        if (!available || helper == null || helperContainingEntity == null || entity == null) {
+            return null;
+        }
+        try {
+            Object sub = helperContainingEntity.invoke(helper, entity);
+            return sub == null ? null : (java.util.UUID) getUniqueId.invoke(sub);
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /** The id of the sub-level holding this block entity; null when it is an ordinary world block. */
+    public static java.util.UUID subLevelOf(Level level, BlockEntity self) {
+        if (self == null) {
+            return null;
+        }
+        java.util.UUID direct = subLevelIdOf(level, self);
+        if (direct != null) {
+            return direct;
+        }
+        for (Map.Entry<java.util.UUID, Map<BlockPos, BlockEntity>> entry
+                : blocksBySubLevel(level).entrySet()) {
+            if (entry.getValue().get(self.getBlockPos()) == self) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /** Driver's cabs and gearboxes found per sub-level, rebuilt at most once per tick. */
+    private static Map<java.util.UUID, List<BlockEntity>> cabIndex = Map.of();
+    private static Level cabIndexLevel;
+    private static long cabIndexTick = Long.MIN_VALUE;
+
+    /**
+     * The driver's cabs and gearboxes inside one car.
+     *
+     * <p><b>Why this direction and not the other.</b> A cab is a block entity in a sub-level and has
+     * no way to reach the world: it cannot list players, cannot find the bogeys it drives and cannot
+     * scan for the marker that is braking it. The marker, which is an ordinary world block, can do
+     * all three - it already has the sub-level of every bogey it is stopping. So the interlock runs
+     * from the marker to the cab, and this is the only piece of plumbing it needs: walk one sub-level's
+     * loaded chunks for cabs.
+     *
+     * <p>Scanned once per tick for every sub-level rather than once per marker, so two markers
+     * watching the same car cost one scan between them.
+     */
+    public static List<BlockEntity> cabsIn(Level level, java.util.UUID subLevelId) {
+        if (subLevelId == null) {
+            return List.of();
+        }
+        resolve();
+        if (!available) {
+            return List.of();
+        }
+        long now = level.getGameTime();
+        if (level != cabIndexLevel || now != cabIndexTick) {
+            Map<java.util.UUID, List<BlockEntity>> index = new HashMap<>();
+            for (Map.Entry<java.util.UUID, Map<BlockPos, BlockEntity>> entry
+                    : blocksBySubLevel(level).entrySet()) {
+                List<BlockEntity> found = null;
+                for (BlockEntity be : entry.getValue().values()) {
+                    if (be instanceof com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity
+                            || be instanceof com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity) {
+                        if (found == null) {
+                            found = new ArrayList<>();
+                        }
+                        found.add(be);
+                    }
+                }
+                if (found != null) {
+                    index.put(entry.getKey(), found);
+                }
+            }
+            cabIndex = index;
+            cabIndexLevel = level;
+            cabIndexTick = now;
+        }
+        return cabIndex.getOrDefault(subLevelId, List.of());
+    }
+
+    private static Map<java.util.UUID, Map<BlockPos, BlockEntity>> scanAllBlocks(Level level) {
+        Map<java.util.UUID, Map<BlockPos, BlockEntity>> out = new HashMap<>();
+        try {
+            Object container = getContainer.invoke(null, level);
+            if (container == null || !(getAllSubLevels.invoke(container) instanceof List<?> list)) {
+                return out;
+            }
+            for (Object sub : list) {
+                if (sub == null) {
+                    continue;
+                }
+                java.util.UUID id;
+                try {
+                    id = (java.util.UUID) getUniqueId.invoke(sub);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                Object plot;
+                try {
+                    plot = getPlot.invoke(sub);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (plot == null || id == null) {
+                    continue;
+                }
+                Object holders;
+                try {
+                    holders = getLoadedChunks.invoke(plot);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (!(holders instanceof Collection<?> col)) {
+                    continue;
+                }
+                Map<BlockPos, BlockEntity> blocks = new HashMap<>();
+                for (Object holder : col) {
+                    Object chunk;
+                    try {
+                        chunk = getChunk.invoke(holder);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (!(chunk instanceof LevelChunk lc)) {
+                        continue;
+                    }
+                    blocks.putAll(lc.getBlockEntities());
+                }
+                out.put(id, blocks);
+            }
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        return out;
     }
 
     // ------------------------------------------------------------ Load

@@ -1,0 +1,290 @@
+package com.echorbit.railwayengineering.logic;
+
+import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
+
+/**
+ * The consist: every car coupled to this one, and every driver's desk in it.
+ *
+ * <p><b>What a consist is, and is not.</b> It is not a group of blocks with the same shape. Two
+ * locomotives built from exactly the same blueprint are two locomotives; the only thing that makes
+ * them one train is the couplers between them. Sable keeps cars as separate sub-levels joined by
+ * {@code AutomaticCouplerBlockEntity} constraints, and {@link SableBogeys#couplerLinks} exposes that
+ * graph, so the consist is a connected component of it - nothing about appearance, position or block
+ * type enters the answer.
+ *
+ * <p><b>Why this has to be resolved on the server, per tick.</b> Coupling and uncoupling change the
+ * answer at any moment, and both happen in the world rather than on the car. The graph is already
+ * cached per tick by {@link SableBogeys}, so one resolution per car per tick costs a hash lookup; the
+ * result is cached here as well, keyed by sub-level, because every desk in a car asks for the same
+ * train.
+ *
+ * <p><b>The lead locomotive.</b> One desk drives the consist and the rest follow it. Which one is
+ * the lead is a property of the machine, not of the coupling: each desk carries a flag saying it
+ * would like to be the lead, and the consist resolves the flags. Exactly one flagged desk wins; when
+ * none is flagged (a freshly built locomotive) the lowest locomotive number wins. When several are
+ * flagged - two locomotives that were each a lead before they were coupled - the lowest number wins
+ * and the losers are cleared, since keeping a stale claim would make the consist's answer depend on
+ * which desk happened to tick first.
+ *
+ * <p>This mirrors the real rule rather than inventing one: a consist has one driver, and the other
+ * engines are helpers that replicate what the lead's controller says.
+ */
+public final class Consist {
+
+    /**
+     * One resolved consist.
+     *
+     * @param subLevels every car in it, by sub-level id; empty for a desk standing in the world
+     * @param cabs      every driver's desk in it, ordered by locomotive number then position
+     * @param lead      the desk that drives it; never null - a lone desk is its own lead
+     * @param cars      the car each desk stands on; empty for a desk standing in the world
+     */
+    public record Info(Set<UUID> subLevels, List<DriverCabBlockEntity> cabs,
+                       DriverCabBlockEntity lead, Map<DriverCabBlockEntity, UUID> cars) {
+
+        /**
+         * How many <b>locomotives</b> are under this one driver.
+         *
+         * <p>Not the number of desks: a double-ended engine carries two of them on one car, and
+         * counting desks made a single locomotive report itself as a two-engine consist.
+         */
+        public int size() {
+            if (cars.isEmpty()) {
+                return Math.max(1, cabs.size());
+            }
+            return Math.max(1, new HashSet<>(cars.values()).size());
+        }
+
+        /** The lead's locomotive number, or empty while it has not been allocated yet. */
+        public String leadNumber() {
+            return lead == null ? "" : lead.displayName();
+        }
+
+        /** Whether this desk is the one driving. */
+        public boolean isLead(DriverCabBlockEntity cab) {
+            return lead == cab;
+        }
+
+        /**
+         * Whether this desk is on the locomotive that drives.
+         *
+         * <p>This, not {@link #isLead}, is the question the panel asks. A double-ended engine has
+         * one desk at each end of the <i>same</i> machine; the end without the handles is not a
+         * second locomotive and must not be reported as a helper of itself.
+         */
+        public boolean onLeadLocomotive(DriverCabBlockEntity cab) {
+            if (lead == null) {
+                return false;
+            }
+            UUID mine = cars.get(cab);
+            if (mine == null) {
+                // Not on a car: there is nothing to share a machine with.
+                return lead == cab;
+            }
+            return mine.equals(cars.get(lead));
+        }
+
+        /**
+         * Whether this desk should be reported as a helper.
+         *
+         * <p>A lone desk is not a helper of itself, and neither is the other end of the same
+         * locomotive: with one engine in the consist there is nothing to be subordinate to, and
+         * labelling it "controlled by L000001" when it <i>is</i> L000001 would be circular.
+         */
+        public boolean isHelper(DriverCabBlockEntity cab) {
+            return lead != null && !onLeadLocomotive(cab);
+        }
+    }
+
+    private static final Comparator<DriverCabBlockEntity> BY_NUMBER =
+            Comparator.comparing(DriverCabBlockEntity::cabNumber,
+                            Comparator.nullsFirst(Comparator.naturalOrder()))
+                    .thenComparing(cab -> cab.getBlockPos().asLong());
+
+    /** Resolved consists for one tick, keyed by the sub-level the asking desk is in. */
+    private static Map<UUID, Info> cache = Map.of();
+    private static Level cacheLevel;
+    private static long cacheTick = Long.MIN_VALUE;
+
+    private Consist() {
+    }
+
+    /**
+     * Forget the answer computed for this tick.
+     *
+     * <p>The cache is keyed by tick because coupling cannot change twice within one. A claim can:
+     * taking the train over writes the claim, and the very next question - the panel redrawing, the
+     * unit answering the player who just pressed it - must see the new driver rather than the answer
+     * worked out before the press. Callers that move the authority call this.
+     */
+    public static void invalidate() {
+        cache = Map.of();
+        cacheLevel = null;
+        cacheTick = Long.MIN_VALUE;
+    }
+
+    /**
+     * The consist this desk belongs to.
+     *
+     * <p>A desk standing beside the track rather than on a car is its own consist: there is no
+     * sub-level to walk from, so the honest answer is "one desk, and it drives itself".
+     */
+    public static Info of(Level level, DriverCabBlockEntity self) {
+        if (level == null || self == null) {
+            return lone(self);
+        }
+        UUID mine = SableBogeys.subLevelOf(level, self);
+        if (mine == null) {
+            // Not on a car. There is no graph to walk and no coupling to respect.
+            return lone(self);
+        }
+        long now = level.getGameTime();
+        if (level != cacheLevel || now != cacheTick) {
+            cache = new HashMap<>();
+            cacheLevel = level;
+            cacheTick = now;
+        }
+        Info known = cache.get(mine);
+        if (known != null) {
+            return known;
+        }
+        Info resolved = build(level, mine, self);
+        cache.put(mine, resolved);
+        return resolved;
+    }
+
+    private static Info lone(DriverCabBlockEntity self) {
+        return new Info(Set.of(), self == null ? List.of() : List.of(self), self, Map.of());
+    }
+
+    private static Info build(Level level, UUID mine, DriverCabBlockEntity self) {
+        Map<UUID, Set<UUID>> links = SableBogeys.couplerLinks(level);
+
+        // Breadth-first across the coupler graph. A car with no couplers yields just itself, which
+        // is the correct answer for a shunting engine working alone.
+        Set<UUID> group = new LinkedHashSet<>();
+        List<UUID> queue = new ArrayList<>();
+        queue.add(mine);
+        group.add(mine);
+        for (int i = 0; i < queue.size(); i++) {
+            Set<UUID> next = links.get(queue.get(i));
+            if (next == null) {
+                continue;
+            }
+            for (UUID other : next) {
+                if (group.add(other)) {
+                    queue.add(other);
+                }
+            }
+        }
+
+        List<DriverCabBlockEntity> cabs = new ArrayList<>();
+        Map<DriverCabBlockEntity, UUID> cars = new HashMap<>();
+        for (UUID car : group) {
+            for (BlockEntity be : SableBogeys.cabsIn(level, car)) {
+                if (be instanceof DriverCabBlockEntity cab && !cab.isRemoved()) {
+                    cabs.add(cab);
+                    cars.put(cab, car);
+                }
+            }
+        }
+        // The graph walk may not reach this desk if the sub-level map did not list it yet (the first
+        // tick after placement); never return a consist that does not contain the asker.
+        if (!cabs.contains(self)) {
+            cabs.add(self);
+            cars.put(self, mine);
+        }
+        cabs.sort(BY_NUMBER);
+
+        return new Info(Set.copyOf(group), List.copyOf(cabs), pickLead(cabs, cars),
+                Map.copyOf(cars));
+    }
+
+    /**
+     * Which of these desks drives.
+     *
+     * <p><b>Claims belong to locomotives, not to desks.</b> The two ends of one engine are one
+     * machine, so a claim on either end is that locomotive claiming - grouping first is also what
+     * stops a twin-desk engine from counting as two claimants and thereby handing its own consist
+     * to the next lowest number. One claimed locomotive wins outright; several resolve to the
+     * lowest numbered one, because a deterministic answer that both ends compute identically is
+     * worth more than honouring the claim of whichever desk happened to tick first. No claim at all
+     * - a locomotive that has just been built, or one whose claim was cleared when it was coupled
+     * into somebody else's train - resolves the same way, so the consist always has a driver.
+     *
+     * <p>Within the winning locomotive the end that holds the reverser answers. That is what makes
+     * a change of ends work: the authority moves to the other desk, and the resolution moves with
+     * it instead of leaving both ends locked.
+     */
+    private static DriverCabBlockEntity pickLead(List<DriverCabBlockEntity> cabs,
+                                                 Map<DriverCabBlockEntity, UUID> cars) {
+        if (cabs.isEmpty()) {
+            return null;
+        }
+        java.util.LinkedHashMap<Object, List<DriverCabBlockEntity>> groups =
+                new java.util.LinkedHashMap<>();
+        for (DriverCabBlockEntity cab : cabs) {
+            UUID car = cars.get(cab);
+            groups.computeIfAbsent(car == null ? cab : car, key -> new ArrayList<>()).add(cab);
+        }
+        // Insertion order is the sorted order, so the first group that claims is the lowest
+        // numbered locomotive that claims - the old tie-break, now applied per engine.
+        Object winner = null;
+        for (Map.Entry<Object, List<DriverCabBlockEntity>> entry : groups.entrySet()) {
+            for (DriverCabBlockEntity cab : entry.getValue()) {
+                if (cab.claimsLead()) {
+                    winner = entry.getKey();
+                    break;
+                }
+            }
+            if (winner != null) {
+                break;
+            }
+        }
+        if (winner == null) {
+            winner = groups.keySet().iterator().next();
+        }
+        List<DriverCabBlockEntity> group = groups.get(winner);
+        for (DriverCabBlockEntity cab : group) {
+            if (cab.isActiveEnd()) {
+                return cab;
+            }
+        }
+        return group.get(0);
+    }
+
+    /**
+     * Every desk of every car in the consist, whether or not it is loaded.
+     *
+     * <p>Only loaded cars are visible; a consist whose far end is in an unloaded chunk is reported
+     * short. That is not a defect to work around - a train with cars nobody can see also has no
+     * bogeys to drive, so the short answer is the one that matters.
+     */
+    public static List<DriverCabBlockEntity> cabsOf(Level level, DriverCabBlockEntity self) {
+        Info info = of(level, self);
+        return info.cabs().isEmpty() ? Collections.singletonList(self) : info.cabs();
+    }
+
+    /** Every car id in the consist; used by the probe command and by dispatch work later. */
+    public static Set<UUID> carsOf(Level level, DriverCabBlockEntity self) {
+        return new HashSet<>(of(level, self).subLevels());
+    }
+
+    /** Local position of a desk, for ordering two ends of one locomotive. */
+    public static BlockPos posOf(DriverCabBlockEntity cab) {
+        return cab.getBlockPos();
+    }
+}

@@ -21,6 +21,8 @@ import os
 import sys
 import zipfile
 
+from functools import partial
+
 import local_env
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -137,10 +139,16 @@ def find_rails(model: dict, along_axis: str, across_axis: str) -> list[dict]:
     return rails
 
 
-def _faces(mat: str, dx: float, dy: float, dz: float, top: str | None = None) -> dict:
+def _faces(mat: str, dx: float, dy: float, dz: float, top: str | None = None,
+           uv_start: tuple[float, float] = UV_START) -> dict:
     """Give each face its own uv window based on its (width, height) -- one shared window
-    squashes short faces and smears the texture into a single stripe."""
-    u0, v0 = UV_START
+    squashes short faces and smears the texture into a single stripe.
+
+    `uv_start` moves the window's corner. Nothing passes it any more -- the copper dial that needed
+    its own corner is gone -- but the parameter stays because an atlas sheet that is not a flat
+    colour still has to be able to pick a solid window.
+    """
+    u0, v0 = uv_start
 
     def win(w, h):
         return [u0, v0, u0 + min(w * UV_K, UV_MAX), v0 + min(h * UV_K, UV_MAX)]
@@ -283,6 +291,117 @@ def check_bounds(model: dict) -> None:
     if bad:
         raise SystemExit("Model element out of bounds (vanilla allows -16..32): %s" % bad[:8])
     print("    coordinate bounds -16..32 check passed")
+
+
+def _ballast_bed(model: dict) -> dict:
+    """The element that is the ballast bed: the widest one with an up face.
+
+    Identified by lateral width, not by "has an up face": the rails have up faces too, and their
+    head (y 5.54) is the highest of them -- taking the max would stand a machine on top of the rails.
+    The bed is wider than anything else in the model by a factor of five.
+    """
+    cands = [e for e in model["elements"] if "up" in e["faces"]]
+    if not cands:
+        raise RuntimeError("no element with an up face — is this really the track model?")
+
+    def span(e: dict) -> float:
+        return max(abs(e["to"][0] - e["from"][0]), abs(e["to"][2] - e["from"][2]))
+
+    return max(cands, key=span)
+
+
+def ballast_top(model: dict) -> float:
+    """The ballast top face.
+
+    Read from the model instead of assumed: the bed's top sits a little above the rail foot (the
+    foot is buried), so the rail's `y_base` is not a surface to stand on. See {@link _ballast_bed}.
+    """
+    return _ballast_bed(model)["to"][1]
+
+
+def ballast_bottom(model: dict) -> float:
+    """The underside of the ballast bed -- the sleeper bottom, and in game the ground itself.
+
+    Machines stand on this, not on the ballast top: a retarder is bolted to the ground beside the
+    sleepers, and its base casting goes all the way down. Modelling the base up to the ballast top
+    instead leaves the machine hanging a fifth of a block in the air, which is what it looked like
+    before this existed.
+    """
+    bed = _ballast_bed(model)
+    return min(bed["from"][1], bed["to"][1])
+
+
+# ---------------------------------------------------------- signal lamps
+# The redstone indicator used to be two cups modelled between the rails, under the two click boxes.
+# The cups went first (the frequencies moved into a menu), leaving two small lamps in their place --
+# and those were wrong too: they stood in the middle of the four-foot, where nothing about them said
+# which machine they belonged to, and on the weighing platform they had to be raised onto the
+# platform to stay visible at all.
+#
+# The lamps now sit on the machine itself, on the face a train meets: the front of an axle-counter
+# head, both ends of the weighing platform, the outer face of a retarder's piston. Each is a plate of
+# `link_signal` a few hundredths of a block proud of the face it is set into, so it reads as an
+# indicator let into the casing rather than as a box dropped on the track. The face it is set into is
+# vertical, which matters: the sheet is painted for a face a player looks at, and a plate on top of
+# the ballast is only ever seen edge-on from a moving train.
+#
+# What the plates show is the block's own `POWERED` -- "is anything coming through" -- because the
+# addresses moved off the block and into the screen.
+LAMP_T = 0.12          # how far a plate stands proud of the face it is set into
+SIGNAL_COLOR = "#link_signal"
+
+LINK_TEX = {
+    "link_frame": "create_railway_engineering:block/retarder_iron",
+    # The signal strips: two states of the same paint, the pair Create's redstone link switches
+    # between when its link goes live. See gen_link_textures.build_signal for where the shades come
+    # from; `link_signal_lit` only ever replaces `link_signal` in a powered model.
+    "link_signal": "create_railway_engineering:block/link_signal",
+    "link_signal_lit": "create_railway_engineering:block/link_signal_lit",
+}
+
+
+def lamp_plate(u0: float, u1: float, y0: float, y1: float, v0: float, v1: float,
+               axis: str = "z") -> dict:
+    """A signal plate let into a vertical face of a machine.
+
+    `u` is lateral, `v` is along the track, exactly like {@link _box}; the plate is expected to be
+    thin in whichever of the two directions it faces, so one of the spans is `LAMP_T`.
+
+    **All six faces take the signal sheet.** A plate this thin has no readable side wall -- a rim of
+    iron round a 0.12-unit edge only shows up as a dark line in the silhouette, which reads as a
+    crack rather than as a bezel. The brief from the block is the same either way: is there a signal
+    on this device, yes or no.
+
+    The plate is built into the machine model rather than appended to the panel, so it turns with
+    the track: on a diagonal it has to face along the diagonal, and the panel deliberately does not
+    rotate (see {@link append_link_panel}).
+    """
+    return _box(min(u0, u1), max(u0, u1), min(y0, y1), max(y0, y1),
+                min(v0, v1), max(v0, v1), SIGNAL_COLOR, axis)
+
+
+def append_link_panel(model: dict, lit: bool = False) -> dict:
+    """Merge the panel's texture block into a finished model, and nothing else.
+
+    There used to be geometry here: two frequency cups, then two lamps in their place, then a copper
+    dial that set the full scale. All three are gone -- the addresses moved into a menu, the
+    indicator moved onto each machine (see LAMP_T), and the dial became a slider in the same
+    menu. Nothing of the panel survives on the track, so this call adds no elements at all.
+
+    It still exists for the textures. The machines' own signal plates reference `#link_signal`, and a
+    model that names a texture it does not define fails to load; merging the block here is how every
+    model that carries a plate gets it, including the diagonal and `_down` variants that are built by
+    transforming a straight model.
+
+    `lit` emits the powered copy: the same geometry, with the signal sheet swapped for the live one.
+    That is exactly how Create builds its `_powered` redstone link models -- same elements, one
+    texture changed -- so the two states cannot drift apart geometrically.
+    """
+    textures = dict(LINK_TEX)
+    if lit:
+        textures["link_signal"] = LINK_TEX["link_signal_lit"]
+    model["textures"] = {**model.get("textures", {}), **textures}
+    return model
 
 
 def to_diagonal(model: dict, n_base: int, axis: str) -> dict:

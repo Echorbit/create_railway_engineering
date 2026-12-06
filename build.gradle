@@ -44,11 +44,22 @@ neoForge {
 
 repositories {
     mavenCentral()
+    // JEI's API artifact; only needed by a Gradle build. tools/build_offline.py reads the mod jar
+    // straight out of the pack instead, which is why this repository is not required to build.
+    maven { url = 'https://maven.blamejared.com/' }
+}
+
+dependencies {
+    // Compile-time only: JEI finds the plugin by scanning the jar for @JeiPlugin, so a pack without
+    // JEI never loads the class and never links the API. Offline builds drop compat/jei entirely
+    // when the jar is not present, so this line is the Gradle equivalent of the same switch.
+    compileOnly 'mezz.jei:jei-1.21.1-neoforge-api:19.70.0.469'
 }
 
 // Optional dependencies (Create / SimuRail) are never referenced at compile time: all access goes
 // through reflection, so a pack without them still loads this mod instead of dying in class
-// initialisation on a missing class.
+// initialisation on a missing class. JEI is the exception that proves the rule -- it is referenced,
+// but only from a package the build can leave out, and only by a class JEI itself loads.
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
