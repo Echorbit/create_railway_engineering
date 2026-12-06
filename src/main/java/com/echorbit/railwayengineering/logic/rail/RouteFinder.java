@@ -206,14 +206,16 @@ public final class RouteFinder {
 
         boolean heading = headX * headX + headZ * headZ > 0.01;
         // Which end of the piece under the train the run actually heads for. Without a heading the
-        // forward sense is a guess, and the guess only has to stand until the train moves.
+        // forward sense is a guess, so both ends are offered and neither carries a reversal: a train
+        // that has not been seen to move has no "behind" to be sent back towards, and marking one end
+        // as the wrong way would be the guess speaking with the authority of a measurement.
         boolean toward2 = !heading || toward(start, headX, headZ) >= 0;
 
-        List<TrackRoute> ways = firstWays(start, goals, name, toward2, false, want);
+        List<TrackRoute> ways = firstWays(start, goals, name, toward2, !heading, false, want);
         if (ways.isEmpty()) {
             // Nowhere to go without turning round: the only honest answers are the ones that turn.
             // They are marked, so a window can say why the train is about to do the awkward thing.
-            ways = firstWays(start, goals, name, toward2, true, want);
+            ways = firstWays(start, goals, name, toward2, true, true, want);
         }
         if (ways.isEmpty()) {
             return List.of(TrackRoute.failed(NO_ROUTE));
@@ -227,12 +229,13 @@ public final class RouteFinder {
 
     /** The ways found, up to {@code want}, each one penalised out of the next search. */
     private static List<TrackRoute> firstWays(Start start, List<Goal> goals, String name,
-                                              boolean toward2, boolean both, int want) {
+                                              boolean toward2, boolean both, boolean otherReversed,
+                                              int want) {
         Map<Long, Double> weight = new HashMap<>();
         List<TrackRoute> ways = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < want; i++) {
-            Result result = searchOnce(start, goals, name, toward2, both, weight);
+            Result result = searchOnce(start, goals, name, toward2, both, otherReversed, weight);
             if (result.route() == null) {
                 // The first search that finds nothing is the answer to "is there a way at all"; a
                 // later one only means the alternatives have run out.
@@ -388,7 +391,8 @@ public final class RouteFinder {
     // ------------------------------------------------------------------ the search
 
     private static Result searchOnce(Start start, List<Goal> goals, String name, boolean toward2,
-                                     boolean both, Map<Long, Double> weight) {
+                                     boolean both, boolean otherReversed,
+                                     Map<Long, Double> weight) {
         PriorityQueue<Arrival> open = new PriorityQueue<>(Comparator.comparingDouble(a -> a.rank));
         Map<TrackNode, Double> best = new IdentityHashMap<>();
         Set<TrackNode> closed = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -415,12 +419,13 @@ public final class RouteFinder {
         if (toward2) {
             seed(open, best, goals, forward.node2, forward, start.t, ahead, false);
             if (both && backward != null) {
-                seed(open, best, goals, backward.node2, backward, 1 - start.t, behind, true);
+                seed(open, best, goals, backward.node2, backward, 1 - start.t, behind,
+                        otherReversed);
             }
         } else if (backward != null) {
             seed(open, best, goals, backward.node2, backward, 1 - start.t, behind, false);
             if (both) {
-                seed(open, best, goals, forward.node2, forward, start.t, ahead, true);
+                seed(open, best, goals, forward.node2, forward, start.t, ahead, otherReversed);
             }
         } else {
             // A stub with no other end: the only way off it is the way under the train.

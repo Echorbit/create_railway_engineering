@@ -107,6 +107,37 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A train can no longer run its plan backwards for the whole journey.** The direction probe
+  answered every disagreement by writing `-1` into the reverser, so a first guess of `-1` could
+  never be corrected: the train set off along the plan the wrong way, lost mileage until its
+  projection clamped at the start of the line, was declared off its plan six blocks later, and - if
+  the run continued - did the same thing again every three seconds. Two things were wrong. A hint
+  from the caller was treated as settled rather than as a first guess, so nothing ever measured it;
+  and the measurement, when it did run, could only ever produce one of the two signs. The probe now
+  tries a sign, compares the displacement against the plan's tangent, promotes the sign it tried on
+  agreement and turns it over on disagreement, gives up after three turns instead of spending the
+  run opening the throttle and putting the brake on alternately, and the caller's hint only decides
+  which way the handle is turned first.
+- **A plan is no longer drawn out of the back of the train.** The train's heading was offered to the
+  route search whether it had been measured or read off the car's own axis, and an axis is a line,
+  not an arrow: the pair of bogeys furthest apart gave a direction whose sense depended on the order
+  the bogeys happened to be listed in, and half the time it was the wrong one. A plan drawn from the
+  wrong end is a plan the train has to run backwards along, and the reverser hint taken from the same
+  heading was wrong in the same direction, so the two agreed with each other and disagreed with the
+  railway. Only a measured heading is used now; when there is none, both ends of the piece under the
+  train are offered as ways, neither of them marked as a reversal, because a train that has not been
+  seen to move has no behind.
+- **The run record is written with a header even when the run began in another session.** A record
+  started by a run that was already going when its chunk loaded had no `unit`/`plan`/`start` lines:
+  the only thing that writes them is the moment the run begins, and that moment belongs to a desk
+  that no longer exists. The timestamps in those files were relative to zero, which is how they were
+  recognised. The header is now written by the first tick that finds it missing, and it carries the
+  heading the plan was drawn from and whether that heading was measured or read off the axis.
+- **`Double.MAX_VALUE` no longer prints as three hundred digits.** The block-distance column of a
+  record uses the maximum double to mean "no block ahead"; printed with a format specifier it
+  pushed every column after it off the line. It is written as `inf`, and the route-state column is
+  labelled for what it is.
+
 - **A point machine set by a route holds the road the rails actually have to take, not the road
   the route was pointing at ten blocks earlier.** The machine's target was decided from the plan's
   direction at a sample point up to ten blocks before the switch, and whether a machine was even

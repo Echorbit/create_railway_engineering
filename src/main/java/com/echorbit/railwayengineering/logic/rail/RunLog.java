@@ -82,6 +82,11 @@ public final class RunLog {
         header.addAll(description);
     }
 
+    /** Whether the record has been told what it is a record of. */
+    public boolean described() {
+        return !header.isEmpty();
+    }
+
     /** Add a tick. Older samples are overwritten once the ring is full. */
     public void add(Sample sample) {
         ring[head] = sample;
@@ -149,8 +154,10 @@ public final class RunLog {
         for (String line : header) {
             text.append("# ").append(line).append('\n');
         }
-        text.append("# t along off speed target power brake rev mode road route blockAhead"
-                + " switches/against\n");
+        text.append("# t along off speed target power brake rev mode road routeState"
+                + " blockAhead switches/against\n");
+        text.append("# routeState 0 none 1 held 2 blocked; blockAhead inf = no block ahead of"
+                + " the train\n");
         // Notes and samples interleaved by tick: the file is the run, read downwards, and a note
         // that had drifted to the top of the file would describe a moment the reader has not
         // reached yet.
@@ -161,12 +168,12 @@ public final class RunLog {
                 next++;
             }
             text.append(String.format(Locale.ROOT,
-                    "%d %.2f %.2f %.2f %.2f %.2f %.2f %d %s %s %d %.1f %d/%d%n",
+                    "%d %.2f %.2f %.2f %.2f %.2f %.2f %d %s %s %d %s %d/%d%n",
                     sample.tick(), sample.along(), sample.off(), sample.speed(), sample.target(),
                     sample.power(), sample.brake(), sample.reverser(),
                     AutoPilot.Mode.values()[Math.max(0, Math.min(sample.mode(),
                             AutoPilot.Mode.values().length - 1))],
-                    sample.road() ? "open" : "closed", sample.route(), sample.blockAhead(),
+                    sample.road() ? "open" : "closed", sample.route(), blocks(sample.blockAhead()),
                     sample.switches(), sample.against()));
         }
         while (next < notes.size()) {
@@ -190,9 +197,21 @@ public final class RunLog {
         }
         return String.format(Locale.ROOT,
                 "%d samples (%.1fs), worst off=%.2f, last: off=%.2f speed=%.2f "
-                        + "target=%.2f power=%.2f brake=%.2f mode=%s road=%s route=%d blk=%.1f",
+                        + "target=%.2f power=%.2f brake=%.2f mode=%s road=%s route=%d blk=%s",
                 all.size(), all.size() / 20.0, worst, last.off(), last.speed(), last.target(),
                 last.power(), last.brake(), AutoPilot.Mode.values()[last.mode()],
-                last.road() ? "open" : "closed", last.route(), last.blockAhead());
+                last.road() ? "open" : "closed", last.route(), blocks(last.blockAhead()));
+    }
+
+    /**
+     * A distance that may not exist, as text.
+     *
+     * <p>{@link Double#MAX_VALUE} is how this code says "no such block", and it is not a distance:
+     * printed with a format specifier it becomes a three hundred digit number that pushes every
+     * other column off the line and tells the reader nothing. The sentinel is written as what it
+     * means.
+     */
+    private static String blocks(double value) {
+        return value >= 1.0e6 ? "inf" : String.format(Locale.ROOT, "%.1f", value);
     }
 }

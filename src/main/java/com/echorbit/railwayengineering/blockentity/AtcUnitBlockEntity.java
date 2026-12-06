@@ -405,6 +405,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private AutoPilot.Mode lastMode = AutoPilot.Mode.LOST;
     private boolean lastRoad = true;
 
+    /**
+     * The reverser sign last written down, and whether it had been measured.
+     *
+     * <p>Kept because it is the answer to the question a run that leaves its line always turns
+     * into: which way did the controller think forwards was, and was it ever checked. The samples
+     * carry the handle position; only a note can say that the position changed because the probe
+     * turned it over.
+     */
+    private int lastSign;
+    private boolean lastVerified;
+
     /** Tick of the last note about drifting off the plan, so a drift is one note every five seconds. */
     private long lastOffNote;
 
@@ -606,6 +617,19 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private double headX;
     private double headZ;
+
+    /**
+     * Whether {@link #headX}/{@link #headZ} came from watching the train move, or from its axis.
+     *
+     * <p><b>The difference decides which way a plan is drawn.</b> A car's axis is a line, not an
+     * arrow: {@link #axialHeading} takes the pair of bogeys furthest apart and reads a direction off
+     * them, and which way that arrow points depends on how the list of bogeys happened to be
+     * ordered. Good enough to draw a marker; not good enough to choose the end of a piece of track
+     * the train is going to leave by, because half the time it chooses the other one - and a plan
+     * drawn out of the back of the train is a plan the train has to run backwards for the whole
+     * journey. Only a measured heading is offered to a route search.
+     */
+    private boolean headMeasured;
 
     /**
      * Whether the car's position has been sampled since this desk loaded.
@@ -1080,9 +1104,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 // dropped rather than aimed - the next genuine sample puts it back.
                 headX = 0;
                 headZ = 0;
+                headMeasured = false;
             } else if (distance > HEADING_STEP) {
                 headX = dx / distance;
                 headZ = dz / distance;
+                headMeasured = true;
             }
         }
         if (!headingKnown() && bogeys.size() > 1) {
@@ -1134,6 +1160,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return headX * headX + headZ * headZ > 0.5;
     }
 
+    /**
+     * Whether that direction was watched rather than read off the car's axis.
+     *
+     * <p>The question a route search and a reverser hint actually need. A drawn arrow can be a coin
+     * toss; a plan cannot.
+     */
+    public boolean headingMeasured() {
+        return headMeasured && headingKnown();
+    }
+
     /** The direction the train is travelling, east component; 0 while unknown. */
     public float headingX() {
         return (float) headX;
@@ -1171,6 +1207,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         double length = Math.sqrt(best);
         headX = chosen[0] / length;
         headZ = chosen[1] / length;
+        // An axis is not an arrow. Recorded so that nothing which needs a direction it can trust
+        // mistakes this for one.
+        headMeasured = false;
     }
 
     /**
@@ -1266,9 +1305,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      *
      * <p>The train's heading goes with the question because a way that starts by running the other
      * way is a way that needs the train turned round, and a train this long cannot always be turned.
-     * A unit that has never moved has no heading, and then the search treats both ends of the piece
-     * under it as possible - the answer is the way itself, and the sense of it is settled when the
-     * train moves.
+     * Only a heading that was measured is offered: one read off the car's axis is a coin toss, and a
+     * coin toss that lands wrong draws the plan out of the back of the train. When there is nothing
+     * measured the search treats both ends of the piece under it as possible - the answer is the way
+     * itself, and the sense of it is settled when the train moves.
      *
      * @return the ways, nearest first; a single refusal carrying the reason when there is no way
      */
@@ -1282,7 +1322,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (autoRunning) {
             stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
         }
-        ways = RouteFinder.plans(level, trainX(), trainZ(), name, headingX(), headingZ(), WAYS);
+        boolean measured = headingMeasured();
+        ways = RouteFinder.plans(level, trainX(), trainZ(), name,
+                measured ? headingX() : 0, measured ? headingZ() : 0, WAYS);
         route = ways.isEmpty() ? TrackRoute.NONE : ways.get(0);
         resetPlan();
         return ways;
@@ -1981,6 +2023,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         lastMode = AutoPilot.Mode.LOST;
         lastRoad = roadOpen;
         lastOffNote = 0;
+        lastSign = pilot.driveSign();
+        lastVerified = pilot.verified();
         List<String> head = new ArrayList<>();
         head.add("unit  " + worldPosition.toShortString() + "  train " + cab.displayName());
         if (route != null) {
@@ -1991,8 +2035,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                             : route.stops().get(route.stops().size() - 1).name(),
                     route.reverseStart()));
         }
-        head.add(String.format(Locale.ROOT, "start x=%.1f y=%.1f z=%.1f  road=%s  switches=%d/%d",
-                trainX(), worldPosition.getY() + 0.5, trainZ(),
+        head.add(String.format(Locale.ROOT,
+                "start x=%.1f y=%.1f z=%.1f  head=(%.2f,%.2f) %s  road=%s  switches=%d/%d",
+                trainX(), worldPosition.getY() + 0.5, trainZ(), headX, headZ,
+                headingMeasured() ? "measured" : headingKnown() ? "axis" : "none",
                 roadOpen ? "open" : "closed", switchReport.total(), switchReport.against()));
         runLog.begin(head, level == null ? 0 : level.getGameTime());
     }
@@ -2006,6 +2052,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private void record(Level level, AutoPilot.Command command, double speed) {
         long tick = level.getGameTime();
+        if (!runLog.described()) {
+            // A run that was already going when this desk loaded - a chunk reload, a game restarted
+            // mid-journey - has no header, because the only thing that writes one is the moment the
+            // run began and that moment is in another session. Writing it here is what makes the
+            // difference between a table of mileages and a record: without it the file cannot even
+            // say which train it is about, and the timestamps are relative to zero.
+            DriverCabBlockEntity cab = cab();
+            if (cab != null) {
+                beginRecord(level, cab);
+            }
+        }
         runLog.add(new RunLog.Sample(tick, pilot.along(), pilot.offset(), Math.abs(speed),
                 command.targetMps(), command.power(), command.brake(), command.reverser(),
                 command.mode().ordinal(), roadOpen, routeState, blockAhead,
@@ -2013,8 +2070,19 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (command.mode() != lastMode) {
             runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
-                    + " speed=" + fmt(speed));
+                    + " speed=" + fmt(speed) + "  rev=" + command.reverser()
+                    + " drive=" + signText(pilot.driveSign(), pilot.verified()));
             lastMode = command.mode();
+        }
+        if (pilot.driveSign() != lastSign || pilot.verified() != lastVerified) {
+            // The event that explains a train running its plan backwards: the sign on the handles
+            // changed, and whether it changed on a measurement or on a guess.
+            runLog.note(tick, "drive " + signText(lastSign, lastVerified) + " -> "
+                    + signText(pilot.driveSign(), pilot.verified())
+                    + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
+                    + " speed=" + fmt(speed));
+            lastSign = pilot.driveSign();
+            lastVerified = pilot.verified();
         }
         if (roadOpen != lastRoad) {
             runLog.note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame());
@@ -2085,6 +2153,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     private static String fmt(double value) {
         return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    /** A reverser sign with the evidence behind it, as one word for the record. */
+    private static String signText(int sign, boolean verified) {
+        return (sign == 0 ? "none" : sign > 0 ? "+1" : "-1") + (verified ? "" : "?");
     }
 
     /**
@@ -2338,11 +2411,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      *
      * <p>A train that has moved answers it: the direction it went is what that reverser position
      * produces, so the sign is the one already in the handle when the two agree and the opposite
-     * one when they do not. A train that has never moved cannot answer, and the controller probes
-     * for the answer instead of trusting a guess - see {@link AutoPilot}.
+     * one when they do not. A train that has never moved cannot answer - its axis says which line it
+     * stands on, not which end of it is the front - and the controller probes for the answer with an
+     * empty guess rather than with the axis.
      */
     private int autoSignHint(DriverCabBlockEntity cab) {
-        if (!headingKnown() || cab.reverser() == 0) {
+        if (!headingMeasured() || cab.reverser() == 0) {
             return 0;
         }
         double[] tangent = pilot.tangent(pilot.along());

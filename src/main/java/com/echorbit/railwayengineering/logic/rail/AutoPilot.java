@@ -150,6 +150,16 @@ public final class AutoPilot {
     /** How far the train must travel before the probe is an answer, blocks. */
     private static final double PROBE_TRAVEL = 0.8;
 
+    /**
+     * How many times the reverser may be turned round in one attempt to find forwards.
+     *
+     * <p>Two directions exist and one of them is forwards, so a third turn means the plan itself
+     * disagrees with the railway under the train - a probe that keeps turning is a probe that has
+     * run out of answers, not one that needs another. Left alone it would stand still, open the
+     * throttle, go backwards, stop and open it again for as long as the run lasted.
+     */
+    private static final int MAX_SWAPS = 3;
+
     /** How far off the plan the train may drift before it is not on it, blocks. */
     private static final double OFF_ROUTE = 6.0;
 
@@ -185,8 +195,36 @@ public final class AutoPilot {
     /** Which reverser position makes the train move forwards along the plan; 0 while unknown. */
     private int driveSign;
 
-    /** Whether the train is being stopped so the reverser can go the other way. */
-    private boolean swapping;
+    /**
+     * The reverser position the current probe is testing, which is the guess until measurement
+     * contradicts it.
+     *
+     * <p>Held separately from {@link #driveSign} because they answer different questions: the sign
+     * being tried is what goes on the handle now, and the sign that has been proved is what may be
+     * trusted to keep the train on its plan. Collapsing them into one field is what used to make a
+     * wrong guess permanent - there was no way to express "this is what I am trying" and no way to
+     * express "this has not been checked yet".
+     */
+    private int probeSign;
+
+    /** Whether the train has actually been seen to move the way the plan runs. */
+    private boolean verified;
+
+    /** How many times the reverser has been turned round in this run, for {@link #MAX_SWAPS}. */
+    private int swaps;
+
+    /**
+     * Both directions have been measured as wrong.
+     *
+     * <p>A plan whose start tangent does not lie along the track under the train cannot be run by
+     * turning the reverser, whatever the handle does: the train would leave the line in either
+     * direction. This is latched until the plan is replaced, so the controller stops instead of
+     * spending the run alternately opening the throttle and putting the brake on.
+     */
+    private boolean stuck;
+
+    /** Ticks spent in the current probe without travelling {@link #PROBE_TRAVEL}. */
+    private int verifyTicks;
 
     /**
      * How far ahead a stop lies that is not the end of the plan, in blocks.
@@ -199,9 +237,6 @@ public final class AutoPilot {
      * enough; this is what keeps it from ever having to.
      */
     private double limit = Double.MAX_VALUE;
-
-    /** Mileage when the probe began, for deciding which way the train actually went. */
-    private double probeFrom;
 
     /**
      * Where the train stood when the probe began, in world blocks.
@@ -247,22 +282,41 @@ public final class AutoPilot {
         return lastOff;
     }
 
+    /**
+     * Which reverser position the controller believes runs forwards; 0 while it has no belief yet.
+     *
+     * <p>Read by the record and by the goggles: a train that is running its plan backwards is a
+     * train whose handles say one thing and whose plan says the other, and that pair of facts is
+     * the first thing to check when it leaves the line.
+     */
+    public int driveSign() {
+        return driveSign;
+    }
+
+    /** Whether that belief has been measured rather than guessed. */
+    public boolean verified() {
+        return verified;
+    }
+
     /** The speed being asked for, blocks per second; 0 until the first step. */
     public double targetMps() {
         return speedCmd;
     }
 
     /**
-     * Tell the controller which reverser position runs forwards, once something knows.
+     * Offer a guess at which reverser position runs forwards, once something knows.
      *
-     * <p>Only taken while the answer is still unknown: a hint that arrived after the probe had
-     * settled it would overwrite a fact the railway itself supplied with a guess.
+     * <p><b>A hint, not an answer.</b> The caller reads this off the train's heading against the
+     * plan's first tangent, and both of those are things a player can have built the other way
+     * round: a consist assembled backwards, a console placed at the tail end, a heading that was
+     * never known at all. So the guess decides which way the handle is first turned and nothing
+     * else - the probe still has to see the train move before the sign is trusted. Taking it as
+     * settled, as this used to, is a wrong guess that lasts the whole run.
      */
     public void hint(int sign) {
         if (driveSign == 0 && sign != 0) {
             driveSign = Integer.compare(sign, 0);
-            probeFrom = along;
-            swapping = false;
+            probeSign = driveSign;
         }
     }
 
@@ -314,8 +368,13 @@ public final class AutoPilot {
         lastOff = 0;
         speedCmd = 0;
         driveSign = Integer.compare(hintSign, 0);
-        swapping = false;
-        probeFrom = along;
+        // Whatever the hint said, the first stretch has to be measured: a sign that came from the
+        // train's heading is exactly the sign a train built backwards would get wrong.
+        probeSign = driveSign == 0 ? 1 : driveSign;
+        verified = false;
+        swaps = 0;
+        stuck = false;
+        verifyTicks = 0;
         probeX = x;
         probeZ = z;
         progressAt = along;
@@ -335,7 +394,11 @@ public final class AutoPilot {
         lastOff = 0;
         speedCmd = 0;
         driveSign = 0;
-        swapping = false;
+        probeSign = 0;
+        verified = false;
+        swaps = 0;
+        stuck = false;
+        verifyTicks = 0;
         stallTicks = 0;
         braking = false;
         brakeCmd = 0;
@@ -380,6 +443,14 @@ public final class AutoPilot {
             mode = Mode.LOST;
             return new Command(0, brakeTo(1), 0, 0, along, mode);
         }
+        if (stuck) {
+            // Both reverser positions were measured as leaving the plan. Nothing left to try, and
+            // trying again would only re-open the throttle on a train that has already been shown
+            // where it is going.
+            mode = Mode.OFF_ROUTE;
+            speedCmd = 0;
+            return new Command(0, brakeTo(1), 0, 0, along, mode);
+        }
 
         double previous = along;
         Fix fix = scan(x, z, previous);
@@ -417,16 +488,25 @@ public final class AutoPilot {
             mode = Mode.RUNNING;
         }
 
-        // A direction that has not been settled is settled by watching the mileage: a probe that
-        // ends with the train further along was right, one that ends behind where it started was
-        // backwards and has to be turned round at a stand.
-        if (driveSign == 0 || swapping) {
-            return probe(x, z, speedMps, maxMps);
+        // Direction is measured before it is trusted. A hint from the caller decides which way the
+        // handle is first turned; nothing else about it is taken on faith.
+        if (!verified) {
+            return verify(x, z, speedMps, maxMps);
         }
         if (travelled < -0.25 && speedMps > 0.3) {
             // It was moving forwards a moment ago and is now losing mileage: the plan and the train
-            // disagree about which way is forwards, and the only safe answer is to stop.
-            swapping = true;
+            // disagree about which way is forwards. Stop, turn the handle over, and let the probe
+            // say whether the other direction is the one - not by writing "-1" and trying again,
+            // which is what used to leave a train running the plan backwards for ever.
+            verified = false;
+            probeSign = -driveSign;
+            probeX = x;
+            probeZ = z;
+            verifyTicks = 0;
+            swaps++;
+            if (swaps > MAX_SWAPS) {
+                stuck = true;
+            }
             speedCmd = 0;
             return new Command(0, brakeTo(1), 0, 0, along, Mode.ALIGNING);
         }
@@ -438,7 +518,7 @@ public final class AutoPilot {
     }
 
     /**
-     * Open the throttle a little and see which way the mileage moves.
+     * Open the throttle a little and see which way the train actually moves.
      *
      * <p><b>Why a probe rather than a convention.</b> There is no field in the world that says which
      * way a locomotive's forward handle moves it. The pose of a sub-level is a rotation whose front
@@ -447,51 +527,71 @@ public final class AutoPilot {
      * a wrong guess at speed is a train going the wrong way up the line. A train that has just moved
      * is the only witness that cannot be wrong, and a train that has not moved can be made to move
      * a hand's width.
+     *
+     * <p><b>What the measurement compares.</b> Not the mileage: a train standing just beyond the
+     * start of its plan projects onto that same start point wherever it goes, so its mileage does not
+     * change while it leaves the line. The displacement is compared against the plan's tangent, which
+     * is a direction the railway supplied and which no clamp can flatten.
+     *
+     * <p><b>The handle, not the sign, is what is turned.</b> The probe tries {@link #probeSign}; a
+     * measurement that agrees promotes that sign to {@link #driveSign}, and one that disagrees turns
+     * the tried sign over and starts again. The old version wrote {@code -1} on every disagreement,
+     * so a first guess of {@code -1} could never be corrected: the train ran its plan backwards,
+     * stopped at the switch of every block, and set off backwards again, until it was far enough off
+     * the line to be declared lost.
      */
-    private Command probe(double x, double z, double speedMps, double maxMps) {
+    private Command verify(double x, double z, double speedMps, double maxMps) {
         mode = Mode.ALIGNING;
-        if (!swapping) {
-            // Going forwards on a guess: power on, and enough of it to move but not to run away.
-            double dx = x - probeX;
-            double dz = z - probeZ;
-            double moved = Math.hypot(dx, dz);
-            if (moved >= PROBE_TRAVEL) {
-                double[] tangent = tangent(along);
-                double dot = dx * tangent[0] + dz * tangent[1];
-                if (dot >= 0) {
-                    driveSign = 1;
-                    mode = Mode.RUNNING;
-                    progressAt = along;
-                    stallTicks = 0;
-                    // Straight back into normal control. Falling through to the reversal below would
-                    // brake a train that has just proved it is going the right way.
-                    return new Command(0, brakeTo(0), 1, 0, along, Mode.RUNNING);
-                }
-                swapping = true;
-                return new Command(0, brakeTo(1), 0, 0, along, Mode.ALIGNING);
+        double dx = x - probeX;
+        double dz = z - probeZ;
+        double moved = Math.hypot(dx, dz);
+        if (moved < PROBE_TRAVEL) {
+            // Not enough travel to be an answer yet. A train that cannot even make this much ground
+            // is a train whose traction is not doing what it was told, and waiting longer will not
+            // change that.
+            if (++verifyTicks > STALL_TICKS) {
+                stuck = true;
+                speedCmd = 0;
+                return new Command(0, brakeTo(1), 0, 0, along, Mode.OFF_ROUTE);
             }
-            if (driveSign == 0) {
-                double power = Math.min(PROBE_POWER, speedMps / Math.max(1.0, maxMps) + 0.02);
-                watchProgress(speedMps, power * maxMps);
-                return new Command(power, 0, 1, 0, along, Mode.ALIGNING);
-            }
+            double power = Math.min(PROBE_POWER, speedMps / Math.max(1.0, maxMps) + 0.02);
+            return new Command(power, 0, probeSign, 0, along, Mode.ALIGNING);
         }
-        // Turning round: shut the throttle, put the brake on, and wait for the wheels to stop before
-        // the reverser moves. A shaft asked to change sign under load is a slip in the model and a
-        // burnt motor in the world.
+        verifyTicks = 0;
+        double[] tangent = tangent(along);
+        double dot = dx * tangent[0] + dz * tangent[1];
+        if (dot >= 0) {
+            driveSign = probeSign;
+            verified = true;
+            swaps = 0;
+            mode = Mode.RUNNING;
+            progressAt = along;
+            stallTicks = 0;
+            // Straight back into normal control. Falling through to the reversal below would brake a
+            // train that has just proved it is going the right way.
+            return new Command(0, brakeTo(0), driveSign, 0, along, Mode.RUNNING);
+        }
+        // Turned the wrong way: shut the throttle, put the brake on, and wait for the wheels to stop
+        // before the reverser moves. A shaft asked to change sign under load is a slip in the model
+        // and a burnt motor in the world.
         if (speedMps > STANDSTILL) {
             return new Command(0, brakeTo(1), 0, 0, along, Mode.ALIGNING);
         }
-        swapping = false;
-        driveSign = -1;
+        if (++swaps > MAX_SWAPS) {
+            stuck = true;
+            speedCmd = 0;
+            return new Command(0, brakeTo(1), 0, 0, along, Mode.OFF_ROUTE);
+        }
+        probeSign = -probeSign;
+        driveSign = probeSign;
         probeX = x;
         probeZ = z;
-        probeFrom = along;
         progressAt = along;
         stallTicks = 0;
+        verifyTicks = 0;
         speedCmd = 0;
         mode = Mode.RUNNING;
-        return new Command(0, brakeTo(0), -1, 0, along, Mode.RUNNING);
+        return new Command(0, brakeTo(0), driveSign, 0, along, Mode.RUNNING);
     }
 
     /**
