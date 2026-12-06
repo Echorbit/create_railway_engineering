@@ -726,7 +726,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     /** Where the car list sits: down the left edge, under the buttons. */
     private int[] carsRect(int rows) {
-        int width = 190;
+        int width = 206;
         int height = 18 + Math.max(1, rows) * CARS_STEP + 4;
         height = Math.min(height, imageHeight - TOP_BAR - BOTTOM_BAR - 12);
         return new int[]{MARGIN, TOP_BAR + 8, width, height};
@@ -743,6 +743,14 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * <p><b>The lead has no switch.</b> Cutting the lead out from its own window would leave a
      * train with no engine pulling it and no console able to say why - the one control in this list
      * that is refused by the panel rather than by the server.
+     *
+     * <p><b>The load column is a gauge, not a setting.</b> It is the stress the engine's own output
+     * network is carrying, as a percentage of what its source can supply - the same ratio Create
+     * turns red when a shaft is overstressed. An engine switched in at zero is the reading that
+     * matters most: it is on the train, it is not switched out, and it is nonetheless not pulling,
+     * which is either a locomotive being carried or a drive line that has come apart. Amber at
+     * ninety per cent rather than at a hundred, because a gauge that only warns once it has already
+     * failed is a decoration.
      */
     private void carsPanel(GuiGraphics graphics, int mouseX, int mouseY) {
         if (!carsOpen) {
@@ -761,6 +769,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.fill(x, y + 15, x + width, y + 16, EDGE);
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.consist.title"), x + 6, y + 4, TEXT, false);
+        String head = Component.translatable(
+                "create_railway_engineering.atc.consist.load").getString();
+        graphics.drawString(font, head, x + width - 18 - font.width(head), y + 4, QUIET, false);
         // Close, in the corner every other panel in this window uses.
         boolean shut = isOver(x + width - 12, y, 12, 13, mouseX, mouseY);
         graphics.fill(x + width - 12, y + 4, x + width - 5, y + 5, shut ? ACCENT : QUIET);
@@ -789,6 +800,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             };
             graphics.drawString(font, (i + 1) + "  " + name, x + 6, rowY + 1, colour, false);
             int bx = x + width - 44;
+            // Only on engines that could be pulling: a wagon has no gauge to read, and a switched
+            // out engine reads zero because it has been told so rather than because it is idle -
+            // printing that zero beside the switch would be one number saying two things.
+            if (kind == AtcConsistCache.LEAD || kind == AtcConsistCache.HELPER) {
+                int load = state.load(i);
+                String figure = Component.translatable(
+                        "create_railway_engineering.atc.consist.percent", load).getString();
+                graphics.drawString(font, figure, bx - 5 - font.width(figure), rowY + 1,
+                        load <= 0 ? QUIET : load >= 90 ? ISOLATED : ACCENT, false);
+            }
             if (kind == AtcConsistCache.HELPER || kind == AtcConsistCache.HELPER_CUT) {
                 boolean hover = isOver(bx, rowY, 38, CARS_STEP - 1, mouseX, mouseY);
                 graphics.fill(bx, rowY, bx + 38, rowY + CARS_STEP - 1,

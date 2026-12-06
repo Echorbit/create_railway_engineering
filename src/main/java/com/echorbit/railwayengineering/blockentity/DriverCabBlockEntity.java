@@ -565,6 +565,22 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * How hard this locomotive is pulling at this instant, as a percentage of its source's capacity.
+     *
+     * <p><b>Nothing about the handles, and nothing about the switch.</b> The gearbox is asked what
+     * its output network is carrying; a locomotive that is switched in but asked for no speed, one
+     * whose wheels are being pushed by the rest of the train, and one that is merely turning over
+     * all answer zero. That is the difference between a list that says what a train is made of and
+     * one that says what it is doing.
+     */
+    public int driveLoad() {
+        if (tractionCut || gearbox == null || gearbox.isRemoved()) {
+            return 0;
+        }
+        return gearbox.outputLoad();
+    }
+
+    /**
      * Switch this locomotive's traction in or out.
      *
      * <p>Called on the machine being switched, from the lead's console - never on itself by
@@ -2406,6 +2422,17 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             box.noteCab(this, true);
             box.requestDrive(power * way, direction * way);
         }
+    }
+
+    /**
+     * The direction this desk's driver looks out, in world coordinates; null when it cannot be told.
+     *
+     * <p>Public because the consist needs it to decide which end of the train is the front, and
+     * that question must be answered the same way as the coupling sign above: both cars are read
+     * through their bogeys, so two ends of one train never disagree about which way forward is.
+     */
+    public double[] worldFacing(Level level) {
+        return faceWorld(level, this, SableBogeys.subLevelOf(level, this));
     }
 
     /**

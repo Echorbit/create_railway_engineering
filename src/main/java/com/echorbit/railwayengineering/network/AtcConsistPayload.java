@@ -26,15 +26,26 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * acted on; {@code 4} has nothing to switch in, and the server decides that again for itself rather
  * than trusting the kind it sent.
  *
- * <p>Two parallel lists rather than a list of records: fixed shape, small, and a flat codec keeps a
- * packet sent on every switch free of nested-type negotiation. The client must not reorder them -
- * a command travels back as an index.
+ * <p><b>A third list says how hard each engine is working.</b> A kind is a configuration and it
+ * changes when somebody presses a switch; the load is a measurement and it changes by the tick. They
+ * travel together because they are read together - "switched in" beside "and delivering nothing" is
+ * the pair of readings a fitter needs, and one without the other is a guess.
+ *
+ * <p><b>The load is a percentage of the engine's own capacity</b>, {@code 0} for a wagon and {@code
+ * 0} for an engine that is turning but carrying nothing. It is a ratio rather than a number of
+ * stress units because stress units mean nothing to a reader, while "this engine is at its limit"
+ * means exactly one thing.
+ *
+ * <p>Parallel lists rather than a list of records: fixed shape, small, and a flat codec keeps a
+ * packet sent twice a second free of nested-type negotiation. The client must not reorder them - a
+ * command travels back as an index.
  *
  * <p>Cached on the client beside the window rather than inside the block entity, for the reason
  * {@code AtcMotionCache} gives: the packet's coordinates are a plot's, and looking the entity up by
  * them is a coin toss.
  */
-public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kinds)
+public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kinds,
+                                List<Byte> loads)
         implements CustomPacketPayload {
 
     public static final Type<AtcConsistPayload> TYPE = new Type<>(
@@ -65,6 +76,8 @@ public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kin
                     AtcConsistPayload::names,
                     ByteBufCodecs.BYTE.apply(ByteBufCodecs.list(MAX_CARS)),
                     AtcConsistPayload::kinds,
+                    ByteBufCodecs.BYTE.apply(ByteBufCodecs.list(MAX_CARS)),
+                    AtcConsistPayload::loads,
                     AtcConsistPayload::new);
 
     @Override
@@ -74,6 +87,6 @@ public record AtcConsistPayload(BlockPos pos, List<String> names, List<Byte> kin
 
     public static void handle(AtcConsistPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> AtcConsistCache.put(payload.pos(), payload.names(),
-                payload.kinds()));
+                payload.kinds(), payload.loads()));
     }
 }

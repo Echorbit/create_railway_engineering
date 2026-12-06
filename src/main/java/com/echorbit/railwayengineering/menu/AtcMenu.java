@@ -502,9 +502,10 @@ public class AtcMenu extends AbstractContainerMenu {
         if (unit != null) {
             // The train can be shunted while the window is open, and nothing announces it: a
             // coupling is a physics constraint rather than a block change, so there is no event to
-            // hang the refresh on. Once a second is fast enough for a list a person reads, and the
-            // walk is over loaded cars only.
-            if (consistTimer++ % 20 == 0) {
+            // hang the refresh on. Twice a second rather than once, because the list carries a load
+            // column and a gauge updated a second late reads as a gauge that does not work; the walk
+            // behind it is cached per tick, so the cost is a hash lookup per car.
+            if (consistTimer++ % 10 == 0) {
                 unit.sendConsist();
             }
             // Only the moving parts go in slots; the picture travels on its own clock, below.

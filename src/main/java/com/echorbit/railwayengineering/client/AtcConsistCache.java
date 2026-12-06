@@ -38,7 +38,7 @@ public final class AtcConsistCache {
     public static final byte HELPER_DEAD = AtcConsistPayload.HELPER_DEAD;
 
     /** One train, front to back, as the server listed it. */
-    public record State(List<String> names, List<Byte> kinds) {
+    public record State(List<String> names, List<Byte> kinds, List<Byte> loads) {
 
         public int size() {
             return names.size();
@@ -52,6 +52,11 @@ public final class AtcConsistCache {
             return index >= 0 && index < kinds.size() ? kinds.get(index) : WAGON;
         }
 
+        /** How hard the engine on this row is pulling, per cent of its own capacity; 0 when idle. */
+        public int load(int index) {
+            return index >= 0 && index < loads.size() ? loads.get(index) & 0xFF : 0;
+        }
+
         /** Whether this entry is an engine, and therefore whether the window offers a switch. */
         public boolean isEngine(int index) {
             byte kind = kind(index);
@@ -63,11 +68,13 @@ public final class AtcConsistCache {
 
     private static final Map<BlockPos, State> STATES = new ConcurrentHashMap<>();
 
-    public static void put(BlockPos pos, List<String> names, List<Byte> kinds) {
+    public static void put(BlockPos pos, List<String> names, List<Byte> kinds,
+                           List<Byte> loads) {
         if (STATES.size() > LIMIT) {
             STATES.clear();
         }
-        STATES.put(pos.immutable(), new State(List.copyOf(names), List.copyOf(kinds)));
+        STATES.put(pos.immutable(), new State(List.copyOf(names), List.copyOf(kinds),
+                List.copyOf(loads)));
     }
 
     public static State get(BlockPos pos) {

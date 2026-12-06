@@ -175,6 +175,8 @@
   "create_railway_engineering.atc.window.list": "车站列表",
   "create_railway_engineering.atc.window.consist": "列车清单",
   "create_railway_engineering.atc.consist.title": "编组",
+  "create_railway_engineering.atc.consist.load": "出力",
+  "create_railway_engineering.atc.consist.percent": "%s%%",
   "create_railway_engineering.atc.consist.empty": "无车辆",
   "create_railway_engineering.atc.consist.wagon": "拖车",
   "create_railway_engineering.atc.consist.lead": "本务",

@@ -914,11 +914,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * only the first. Every car appears, so the wagons are counted as wagons rather than being
      * invisible between the entries that matter.
      *
-     * <p><b>Front to back is measured, not stored.</b> The coupling graph says who touches whom and
-     * nothing about order, so it is walked outward from the lead's car, one ring at a time, and each
-     * ring is sorted by distance from where the lead stands. That puts the train roughly in the
-     * order a driver would walk it, which is the order a dispatcher expects to read. A true ordering
-     * along the rails needs the direction the cars are facing, and that is a separate job.
+     * <p><b>Front to back is the real order</b>, measured along the train; see
+     * {@link Consist#orderedCars}. The window's row numbers are therefore the car's place in the
+     * rake, which is what an uncoupling instruction needs and what a platform length is compared
+     * against.
+     *
+     * <p><b>And what each one is doing right now</b>, not only what it is fitted with. A kind says
+     * an engine is switched in; the load says whether any torque is reaching the rails through it.
+     * The two are read off one list because they are one question to a driver - an engine showing
+     * "in" and "0" is a locomotive being carried, and that is precisely the state this panel exists
+     * to make visible.
      */
     private List<ConsistRow> listConsist(Level level) {
         List<ConsistRow> rows = new java.util.ArrayList<>();
@@ -936,7 +941,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             }
         }
         UUID leadCar = lead == null ? null : info.cars().get(lead);
-        for (UUID car : orderCars(level, info, leadCar)) {
+        for (UUID car : Consist.orderedCars(level, info)) {
             DriverCabBlockEntity engine = engineByCar.get(car);
             byte kind;
             String name = "";
@@ -957,88 +962,29 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                     kind = AtcConsistPayload.HELPER_DEAD;
                 }
             }
-            rows.add(new ConsistRow(name == null ? "" : name, kind, car));
+            // Measured on the machine, not on the switch: an engine that is switched in and being
+            // carried answers zero, which is the difference between a configuration and a reading.
+            int load = engine == null ? 0 : engine.driveLoad();
+            rows.add(new ConsistRow(name == null ? "" : name, kind, car, load));
         }
         return rows;
     }
 
-    /** One line of the consist list: what to print, what it is, and which car it is. */
-    private record ConsistRow(String name, byte kind, UUID car) {
-    }
-
     /**
-     * The cars of this consist, starting at the lead and working outward.
-     *
-     * <p>Ring by ring over the coupling graph, each ring sorted by how far the car's bogeys stand
-     * from the lead's. Distance is measured in the world, because plot coordinates from different
-     * cars mean nothing to each other - two cars whose plots overlap are nowhere near each other on
-     * the rails.
+     * One line of the consist list: what to print, what it is, which car it is, and how hard it is
+     * working.
      */
-    private List<UUID> orderCars(Level level, Consist.Info info, UUID start) {
-        List<UUID> ordered = new java.util.ArrayList<>();
-        if (start == null || info.subLevels().isEmpty()) {
-            ordered.addAll(info.subLevels());
-            return ordered;
-        }
-        Map<UUID, java.util.Set<UUID>> links = SableBogeys.couplerLinks(level);
-        Map<UUID, double[]> centres = new java.util.HashMap<>();
-        for (UUID car : info.subLevels()) {
-            List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
-            if (bogeys.isEmpty()) {
-                continue;
-            }
-            double x = 0;
-            double z = 0;
-            for (SableBogeys.Bogey bogey : bogeys) {
-                x += bogey.x();
-                z += bogey.z();
-            }
-            centres.put(car, new double[]{x / bogeys.size(), z / bogeys.size()});
-        }
-        double[] origin = centres.getOrDefault(start, new double[]{0, 0});
-        java.util.Set<UUID> seen = new java.util.HashSet<>();
-        List<UUID> ring = new java.util.ArrayList<>();
-        ring.add(start);
-        seen.add(start);
-        while (!ring.isEmpty()) {
-            ring.sort(java.util.Comparator.comparingDouble(car -> {
-                double[] at = centres.get(car);
-                if (at == null) {
-                    return Double.MAX_VALUE;
-                }
-                double dx = at[0] - origin[0];
-                double dz = at[1] - origin[1];
-                return dx * dx + dz * dz;
-            }));
-            List<UUID> next = new java.util.ArrayList<>();
-            for (UUID car : ring) {
-                ordered.add(car);
-                for (UUID neighbour : links.getOrDefault(car, java.util.Set.of())) {
-                    if (!seen.contains(neighbour) && info.subLevels().contains(neighbour)) {
-                        seen.add(neighbour);
-                        next.add(neighbour);
-                    }
-                }
-            }
-            ring = next;
-        }
-        // A car the coupling graph did not reach - a sub-level that was not listed yet - still
-        // belongs to the train, and leaving it out of the list would be a wagon the dispatcher
-        // cannot see.
-        for (UUID car : info.subLevels()) {
-            if (!seen.contains(car)) {
-                ordered.add(car);
-            }
-        }
-        return ordered;
+    private record ConsistRow(String name, byte kind, UUID car, int load) {
     }
 
     /**
      * Send the consist list to every window looking at this unit.
      *
      * <p>Called when the answer can have changed - a window opened, an engine switched, a run
-     * started or ended - rather than on a timer. The walk is a coupling graph and a bogey sweep per
-     * car, which is cheap once and wasteful twenty times a second.
+     * started or ended - and also twice a second while a window is open, because the load column is
+     * a measurement rather than a setting and a list that shows a stale one is worse than a list
+     * without it. The walk itself is cheap: the coupling graph and the bogey sweep are both cached
+     * per tick.
      */
     public void sendConsist() {
         Level level = getLevel();
@@ -1051,11 +997,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         List<String> names = new java.util.ArrayList<>();
         List<Byte> kinds = new java.util.ArrayList<>();
+        List<Byte> loads = new java.util.ArrayList<>();
         for (ConsistRow row : rows) {
             names.add(row.name());
             kinds.add(row.kind());
+            loads.add((byte) Math.min(100, Math.max(0, row.load())));
         }
-        AtcConsistPayload payload = new AtcConsistPayload(worldPosition, names, kinds);
+        AtcConsistPayload payload = new AtcConsistPayload(worldPosition, names, kinds, loads);
         for (ServerPlayer player : server.players()) {
             if (player.containerMenu instanceof AtcMenu atc && atc.pos().equals(worldPosition)) {
                 PacketDistributor.sendToPlayer(player, payload);

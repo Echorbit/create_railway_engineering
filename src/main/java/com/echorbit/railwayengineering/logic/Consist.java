@@ -332,6 +332,135 @@ public final class Consist {
         return new HashSet<>(of(level, self).subLevels());
     }
 
+    /**
+     * The cars of this train in order, front to back.
+     *
+     * <p><b>Front is measured from the lead's own viewpoint.</b> The end a driver looks out of is
+     * the direction the train goes, so "front" is that way and the list reads the way the driver
+     * would walk it - out of the window to the far end. It also means a lead coupled in the middle
+     * of its train, which is what a banker is, appears in the middle of the list rather than being
+     * forced to one end: the cars ahead of it really are ahead of it, and hiding that would be a
+     * worse lie than an unexpected row number.
+     *
+     * <p><b>Order along the rails, not across the map.</b> Projection onto one axis is enough to
+     * decide which end of a straight train a car is at, and wrong the moment the train curves back
+     * on itself - a yard lead doubled over can put the last car at the same projection as the
+     * third. So projection only picks where to start; the list is then walked car by car through
+     * the coupling graph, always taking the unvisited car that stands furthest forward. Every step
+     * is therefore a real coupling, and the answer follows the train round every curve.
+     *
+     * <p><b>No facing, no argument:</b> an engine whose facings cannot be resolved from its bogeys
+     * gives no answer, and the order falls back to starting at the lead and working away from it.
+     * The list is still a chain; only the choice of which end is "front" is a guess, and it is the
+     * guess that puts the lead first.
+     */
+    public static List<UUID> orderedCars(Level level, Info info) {
+        List<UUID> all = new ArrayList<>(info.subLevels());
+        // The graph walk never reached some car, or Sable did not answer at all: an order is still
+        // expected, so fall back to a stable one rather than to the set's own hash order.
+        all.sort(Comparator.comparing(UUID::toString));
+        if (level == null || all.size() < 2) {
+            return all;
+        }
+        Map<UUID, double[]> centres = new HashMap<>();
+        for (UUID car : all) {
+            double[] centre = centreOf(level, car);
+            if (centre != null) {
+                centres.put(car, centre);
+            }
+        }
+        UUID leadCar = info.lead() == null ? null : info.cars().get(info.lead());
+        double[] forward = info.lead() == null ? null : info.lead().worldFacing(level);
+        if (forward == null) {
+            forward = awayFrom(leadCar, centres);
+        }
+        if (forward == null) {
+            return all;
+        }
+        final double faceX = forward[0];
+        final double faceZ = forward[1];
+        Map<UUID, Double> along = new HashMap<>();
+        for (UUID car : all) {
+            double[] centre = centres.get(car);
+            along.put(car, centre == null
+                    ? Double.NEGATIVE_INFINITY : centre[0] * faceX + centre[1] * faceZ);
+        }
+        Map<UUID, Set<UUID>> links = SableBogeys.couplerLinks(level);
+        List<UUID> ordered = new ArrayList<>(all.size());
+        Set<UUID> seen = new HashSet<>();
+        while (ordered.size() < all.size()) {
+            UUID start = null;
+            for (UUID car : all) {
+                if (!seen.contains(car) && (start == null || along.get(car) > along.get(start))) {
+                    start = car;
+                }
+            }
+            UUID at = start;
+            while (at != null && seen.add(at)) {
+                ordered.add(at);
+                UUID next = null;
+                for (UUID neighbour : links.getOrDefault(at, Set.of())) {
+                    if (seen.contains(neighbour) || !info.subLevels().contains(neighbour)) {
+                        continue;
+                    }
+                    if (next == null || along.get(neighbour) > along.get(next)) {
+                        next = neighbour;
+                    }
+                }
+                at = next;
+            }
+        }
+        return ordered;
+    }
+
+    /** Middle of a car's bogeys, in world blocks; null for a car with no bogeys anybody can see. */
+    private static double[] centreOf(Level level, UUID car) {
+        List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
+        if (bogeys.isEmpty()) {
+            return null;
+        }
+        double x = 0;
+        double z = 0;
+        for (SableBogeys.Bogey bogey : bogeys) {
+            x += bogey.x();
+            z += bogey.z();
+        }
+        return new double[]{x / bogeys.size(), z / bogeys.size()};
+    }
+
+    /**
+     * A substitute "forward" when the lead's facing cannot be resolved: from the car furthest away,
+     * back through the lead.
+     *
+     * <p>It puts the lead at the front of the list, which is where a reader expects to find it, and
+     * it is derived rather than arbitrary - the axis of the train is the one thing a list without a
+     * facing can still measure.
+     */
+    private static double[] awayFrom(UUID leadCar, Map<UUID, double[]> centres) {
+        double[] here = leadCar == null ? null : centres.get(leadCar);
+        if (here == null) {
+            return null;
+        }
+        double[] far = null;
+        double best = -1;
+        for (double[] centre : centres.values()) {
+            double dx = centre[0] - here[0];
+            double dz = centre[1] - here[1];
+            double span = dx * dx + dz * dz;
+            if (span > best) {
+                best = span;
+                far = centre;
+            }
+        }
+        if (far == null || best < 0.25) {
+            return null;
+        }
+        double dx = here[0] - far[0];
+        double dz = here[1] - far[1];
+        double length = Math.sqrt(dx * dx + dz * dz);
+        return new double[]{dx / length, dz / length};
+    }
+
     /** Local position of a desk, for ordering two ends of one locomotive. */
     public static BlockPos posOf(DriverCabBlockEntity cab) {
         return cab.getBlockPos();

@@ -77,6 +77,9 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     /** Below this the input counts as stationary and the gearbox generates nothing. */
     private static final float INPUT_MIN = 0.5f;
 
+    /** Below this the output counts as not turning, so it is delivering no torque either. */
+    private static final float OUTPUT_MIN = 0.5f;
+
     /** Blocks the drive-line walk may touch before giving up. A rake's trunk is far smaller. */
     private static final int MAX_SCAN = 96;
 
@@ -1596,6 +1599,56 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
      */
     public boolean drivesTrain() {
         return onCar() && carBogeys > 0 && inputLinked();
+    }
+
+    /**
+     * The torque the output is carrying at this instant, in Create's stress units.
+     *
+     * <p><b>Why this is asked of the network rather than of the train.</b> "This engine is switching
+     * in" and "this engine is pulling" are two different claims, and only the second one is worth a
+     * gauge. The network answers the second directly: every bogey in the drive line reports the
+     * stress it draws, the network adds them up, and a sum of zero means the shaft is turning under
+     * no load - an engine that has been switched in but is being carried, or one whose throttle is
+     * shut and whose wheels are being pushed along by the rest of the train.
+     *
+     * <p>A gearbox that is not turning generates nothing, and nothing is asked of it: the answer is
+     * zero without consulting the network, which is also what keeps this cheap enough to poll.
+     */
+    public float outputStress() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || bogeyCount == 0) {
+            return 0;
+        }
+        if (Math.abs(outputRpm) < OUTPUT_MIN) {
+            return 0;
+        }
+        KineticNetwork network = getOrCreateNetwork();
+        if (network == null) {
+            return 0;
+        }
+        return Math.max(0, network.calculateStress());
+    }
+
+    /**
+     * How hard this drive line is working, as a percentage of what its source can supply.
+     *
+     * <p><b>A ratio rather than a number of stress units.</b> Stress is a unitless quantity whose
+     * magnitude depends on the bogey, the speed and the mass, so "384" tells a driver nothing while
+     * "seventy per cent of what the engine can deliver" tells him exactly one useful thing: whether
+     * the locomotive is near its limit. Create uses the same ratio for overstress, so a hundred per
+     * cent here and a red shaft in the world are the same statement.
+     *
+     * <p>Rounding down matters at the top end: a drive line sitting at 99.6% is at its limit and
+     * would read as 99 with a plain round, which reads as headroom.
+     */
+    public int outputLoad() {
+        float stress = outputStress();
+        if (stress <= 0) {
+            return 0;
+        }
+        float supply = Math.max(1f, upstreamCapacity);
+        int percent = (int) Math.floor(stress / supply * 100.0);
+        return Math.max(1, Math.min(100, percent));
     }
 
     /**

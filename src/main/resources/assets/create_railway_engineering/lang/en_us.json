@@ -175,6 +175,8 @@
   "create_railway_engineering.atc.window.list": "Station list",
   "create_railway_engineering.atc.window.consist": "Train list",
   "create_railway_engineering.atc.consist.title": "Train",
+  "create_railway_engineering.atc.consist.load": "Load",
+  "create_railway_engineering.atc.consist.percent": "%s%%",
   "create_railway_engineering.atc.consist.empty": "no cars",
   "create_railway_engineering.atc.consist.wagon": "Wagon",
   "create_railway_engineering.atc.consist.lead": "Lead",
