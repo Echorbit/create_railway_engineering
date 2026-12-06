@@ -6,6 +6,8 @@ out/
 .idea/
 .workbuddy/
 *.jar.disabled
+__pycache__/
+*.pyc
 
 # Machine-specific paths (JDK, Create's jar, test instance); see local_paths.example.json
 tools/local_paths.json

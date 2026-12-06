@@ -63,6 +63,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
     private float clientRpm;
     private int clientBogeys;
     private boolean clientHeld;
+    private boolean clientClutchOpen;
     private boolean clientOverloaded;
     private float clientSupplyStress;
     private float clientSupplyCapacity;
@@ -75,6 +76,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
     private float sentRpm;
     private int sentBogeys;
     private boolean sentHeld;
+    private boolean sentClutchOpen;
     private boolean sentOverloaded;
     private float sentSupplyStress;
     private float sentSupplyCapacity;
@@ -93,6 +95,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
             this.clientRpm = gearbox.outputRpm();
             this.clientBogeys = gearbox.bogeyCount();
             this.clientHeld = gearbox.isHeld();
+            this.clientClutchOpen = gearbox.clutchOpen();
             this.clientOverloaded = gearbox.isOverStressed();
             this.clientSupplyStress = gearbox.supplyStress();
             this.clientSupplyCapacity = gearbox.capacity();
@@ -104,6 +107,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         this.sentRpm = this.clientRpm;
         this.sentBogeys = this.clientBogeys;
         this.sentHeld = this.clientHeld;
+        this.sentClutchOpen = this.clientClutchOpen;
         this.sentOverloaded = this.clientOverloaded;
         this.sentSupplyStress = this.clientSupplyStress;
         this.sentSupplyCapacity = this.clientSupplyCapacity;
@@ -143,6 +147,11 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
 
     public boolean held() {
         return serverGearbox != null ? serverGearbox.isHeld() : clientHeld;
+    }
+
+    /** Whether the reverser is centred, which is also the clutch state. */
+    public boolean clutchOpen() {
+        return serverGearbox != null ? serverGearbox.clutchOpen() : clientClutchOpen;
     }
 
     public boolean overloaded() {
@@ -203,13 +212,15 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
 
     /** Client side: the server says the panel reads like this now. */
     public void handleState(double targetMps, double actualMps, float rpm, int bogeys,
-                            boolean held, boolean overloaded, float supplyStress,
-                            float supplyCapacity, int powerLoad, float limitMps) {
+                            boolean held, boolean clutchOpen, boolean overloaded,
+                            float supplyStress, float supplyCapacity, int powerLoad,
+                            float limitMps) {
         clientTargetMps = clampMps(targetMps);
         clientActualMps = actualMps;
         clientRpm = rpm;
         clientBogeys = bogeys;
         clientHeld = held;
+        clientClutchOpen = clutchOpen;
         clientOverloaded = overloaded;
         clientSupplyStress = supplyStress;
         clientSupplyCapacity = supplyCapacity;
@@ -235,6 +246,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         float rpm = serverGearbox.outputRpm();
         int bogeys = serverGearbox.bogeyCount();
         boolean held = serverGearbox.isHeld();
+        boolean clutch = serverGearbox.clutchOpen();
         boolean over = serverGearbox.isOverStressed();
         float stress = serverGearbox.supplyStress();
         float capacity = serverGearbox.capacity();
@@ -242,7 +254,7 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         float limit = (float) serverGearbox.theoreticalMps();
         if (Math.abs(target - sentTarget) < 1e-3 && Math.abs(actual - sentActual) < 0.05
                 && Math.abs(rpm - sentRpm) < 0.5 && bogeys == sentBogeys
-                && held == sentHeld && over == sentOverloaded
+                && held == sentHeld && clutch == sentClutchOpen && over == sentOverloaded
                 && Math.abs(stress - sentSupplyStress) < 1f
                 && Math.abs(capacity - sentSupplyCapacity) < 1f
                 && power == sentPower
@@ -254,13 +266,14 @@ public class TrainGearboxMenu extends AbstractContainerMenu {
         sentRpm = rpm;
         sentBogeys = bogeys;
         sentHeld = held;
+        sentClutchOpen = clutch;
         sentOverloaded = over;
         sentSupplyStress = stress;
         sentSupplyCapacity = capacity;
         sentPower = power;
         sentLimitMps = limit;
         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(owner,
-                GearboxStatePayload.of(containerId, target, actual, rpm, bogeys, held, over,
+                GearboxStatePayload.of(containerId, target, actual, rpm, bogeys, held, clutch, over,
                         stress, capacity, power, limit));
     }
 

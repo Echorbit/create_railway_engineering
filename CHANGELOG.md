@@ -17,6 +17,12 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **The gearbox has a clutch worked by the reverser.** A centred handle previously cut only the
+  output speed: the block stopped generating, but continued to republish the upstream capacity
+  downstream, so the two networks stayed joined through the budget. An open clutch also reports zero
+  capacity, separating them in speed and budget alike; a stop marker's cut opens it for the same
+  reason. The panel names the state and the goggles explain a zero output.
+
 - **A point machine is aimed, not left to guess.** The box used to sweep eight blocks for a switch
   and adopt the nearest one, which is a guess: a player who read "no switch within eight blocks" had
   nothing to act on, and one with two turnouts in reach could not say which was meant. It is now

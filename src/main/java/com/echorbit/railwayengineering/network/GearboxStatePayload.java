@@ -27,8 +27,10 @@ public record GearboxStatePayload(int containerId, double targetMps, double actu
     public static final int FLAG_HELD = 1;
     /** Bit 1: the downstream network is overloaded. */
     public static final int FLAG_OVERLOADED = 2;
+    /** Bit 2: the reverser is centred and the capacity chain is cut. */
+    public static final int FLAG_CLUTCH = 4;
     /** Everything from this bit up is the bogey count. */
-    private static final int COUNT_SHIFT = 2;
+    private static final int COUNT_SHIFT = 3;
 
     public static final Type<GearboxStatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "gearbox_state"));
@@ -65,11 +67,12 @@ public record GearboxStatePayload(int containerId, double targetMps, double actu
 
     /** Build one from the block's own figures. */
     public static GearboxStatePayload of(int containerId, double targetMps, double actualMps,
-                                         float rpm, int bogeys, boolean held, boolean overloaded,
-                                         float supplyStress, float supplyCapacity, int powerLoad,
-                                         float limitMps) {
+                                         float rpm, int bogeys, boolean held, boolean clutchOpen,
+                                         boolean overloaded, float supplyStress,
+                                         float supplyCapacity, int powerLoad, float limitMps) {
         int flags = (bogeys << COUNT_SHIFT)
                 | (held ? FLAG_HELD : 0)
+                | (clutchOpen ? FLAG_CLUTCH : 0)
                 | (overloaded ? FLAG_OVERLOADED : 0);
         return new GearboxStatePayload(containerId, targetMps, actualMps, rpm, flags,
                 supplyStress, supplyCapacity, powerLoad, limitMps);
@@ -81,6 +84,10 @@ public record GearboxStatePayload(int containerId, double targetMps, double actu
 
     public boolean held() {
         return (flags & FLAG_HELD) != 0;
+    }
+
+    public boolean clutchOpen() {
+        return (flags & FLAG_CLUTCH) != 0;
     }
 
     public boolean overloaded() {
@@ -102,7 +109,7 @@ public record GearboxStatePayload(int containerId, double targetMps, double actu
             if (context.player().containerMenu instanceof TrainGearboxMenu gearbox
                     && gearbox.containerId == payload.containerId()) {
                 gearbox.handleState(payload.targetMps(), payload.actualMps(), payload.rpm(),
-                        payload.bogeys(), payload.held(), payload.overloaded(),
+                        payload.bogeys(), payload.held(), payload.clutchOpen(), payload.overloaded(),
                         payload.supplyStress(), payload.supplyCapacity(), payload.powerLoad(),
                         payload.limitMps());
             }

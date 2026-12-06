@@ -106,6 +106,11 @@ public class TrainGearboxScreen extends AbstractContainerScreen<TrainGearboxMenu
         } else if (this.menu.bogeys() == 0) {
             value = Component.translatable("create_railway_engineering.gearbox.state.no_bogeys");
             colour = IDLE;
+        } else if (this.menu.clutchOpen()) {
+            // The handle is centred: the drive is off and so is the capacity chain. Saying so is
+            // more useful than "standby", which would leave the driver wondering what to do next.
+            value = Component.translatable("create_railway_engineering.gearbox.state.neutral");
+            colour = IDLE;
         } else if (this.menu.targetMps() == 0) {
             value = Component.translatable("create_railway_engineering.gearbox.state.standby");
             colour = IDLE;

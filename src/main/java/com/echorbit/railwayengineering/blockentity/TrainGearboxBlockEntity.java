@@ -67,6 +67,7 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     /** The reverser position that is actually in the shaft, -1 / 0 / +1. */
     private static final String TAG_DIRECTION = "direction";
     private static final String TAG_HELD = "held";
+    private static final String TAG_CLUTCH = "clutch";
 
     /**
      * Largest requested speed, blocks per tick.
@@ -242,6 +243,25 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     /** Traction cut by a stop marker. */
     private boolean held;
 
+    /**
+     * Whether the clutch is open, mirrored to the client.
+     *
+     * <p><b>The clutch follows the reverser, not the throttle.</b> A handle in the middle is the one
+     * position where the drive line is meant to be physically cut, and that is a different statement
+     * from "the throttle is at zero with the handle still in forward", which is a train standing
+     * under power. So the test is {@code appliedDirection == 0}, and a stop marker's cut opens the
+     * clutch as well - both are orders to take the machine off the wheels.
+     *
+     * <p><b>Open means the capacity chain is cut, not just the speed.</b> A gearbox with no output
+     * generates nothing, so its downstream network loses its source; what survives is
+     * {@link #calculateAddedStressCapacity}, which keeps republishing the upstream network's
+     * capacity downstream. That chain is what lets one locomotive's engine pay for another car's
+     * bogeys, and with the handle in the middle there is no reason for it to be connected. Opening
+     * the clutch reports zero capacity instead, separating the two networks in both speed and
+     * budget.
+     */
+    private boolean clutchOpen;
+
     /** Server only: game time the current cut expires at. */
     private long heldUntil = Long.MIN_VALUE;
 
@@ -342,7 +362,7 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
     /** Republish the upstream capacity downstream, so the bogeys have something to spend. */
     @Override
     public float calculateAddedStressCapacity() {
-        return upstreamCapacity;
+        return clutchOpen ? 0f : upstreamCapacity;
     }
 
     /**
@@ -391,6 +411,27 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
                 appliedRpm = 0;
                 updateGeneratedRotation();
             }
+            sendData();
+        }
+
+        // The clutch is settled before any of the drive logic, because it is an order rather than a
+        // measurement: the handle is in the middle, so the machine comes off the wheels this tick.
+        // It is checked against the stored flag, so the network is written to only on a change.
+        boolean clutchNow = held || appliedDirection == 0;
+        if (clutchNow != clutchOpen) {
+            clutchOpen = clutchNow;
+            if (clutchOpen) {
+                governor.reset();
+                outputRpm = 0;
+                appliedRpm = 0;
+                if (hasNetwork()) {
+                    updateGeneratedRotation();
+                }
+            }
+            // Whichever way it moved, the network needs the new figure. The reset above republishes
+            // when it runs; this call also covers closing. A block with no network is tolerated by
+            // the override.
+            notifyStressCapacityChange(calculateAddedStressCapacity());
             sendData();
         }
         if (held) {
@@ -478,7 +519,9 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         float capacity = readUpstreamCapacity();
         if (Math.abs(capacity - upstreamCapacity) > 1f) {
             upstreamCapacity = capacity;
-            notifyStressCapacityChange(capacity);
+            // Publish what the clutch actually lets through, not what was read: an open clutch
+            // must not be reopened by the next reading of the source's capacity.
+            notifyStressCapacityChange(calculateAddedStressCapacity());
         }
         updateLamp(level);
     }
@@ -1074,6 +1117,11 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         return held;
     }
 
+    /** Whether the reverser is centred and the capacity chain is cut. */
+    public boolean clutchOpen() {
+        return clutchOpen;
+    }
+
     public float capacity() {
         return upstreamCapacity;
     }
@@ -1367,6 +1415,11 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
             tooltip.add(GogglePanel.row(Component.translatable(
                             "create_railway_engineering.goggles.gearbox.held")
                     .withStyle(ChatFormatting.RED)));
+        } else if (clutchOpen) {
+            // The output is already reading zero; this line says why, which is the one thing the
+            // reading cannot: the handle is centred and the capacity chain is cut with it.
+            tooltip.add(GogglePanel.row(Component.translatable(
+                    "create_railway_engineering.goggles.gearbox.clutch.open")));
         } else if (isOverStressed()) {
             // Create's own overload state, in its own colour: the downstream network cannot carry
             // what the bogeys are asking for, so the train will not move until it is lighter.
@@ -1428,6 +1481,7 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         tag.putDouble(TAG_TARGET, targetSpeed);
         tag.putInt(TAG_DIRECTION, appliedDirection);
         tag.putBoolean(TAG_HELD, held);
+        tag.putBoolean(TAG_CLUTCH, clutchOpen);
         // Panel figures travel to the client every time, not only on change: the client has no way
         // to compute them (it has no network and no bogies), so whatever it shows must be sent.
         tag.putFloat("out", outputRpm);
@@ -1454,6 +1508,11 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         pendingDirection = appliedDirection;
         magnitude = Math.min(MAX_CRUISE, Math.abs(targetSpeed));
         held = tag.getBoolean(TAG_HELD);
+        // Saves from before the clutch have no tag. The reverser already says what the answer was:
+        // a centred handle is an open clutch, and that is the only route into the state.
+        clutchOpen = tag.contains(TAG_CLUTCH)
+                ? tag.getBoolean(TAG_CLUTCH)
+                : held || appliedDirection == 0;
         outputRpm = tag.getFloat("out");
         inputRpm = tag.getFloat("in");
         actualSpeed = tag.getFloat("actual");
@@ -1471,7 +1530,8 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
         return String.format(Locale.ROOT,
                 "gearbox facing=%s target=%.2f bpt actual=%.2f bpt in=%.0f rpm out=%.0f rpm "
                         + "bogeys=%d cap=%.0f src=%s in-path=%s in-src=%s out-to=%s shaft=%s path=%s "
-                        + "adj=%s drive=%s mount=%s blocks=%d car-bogeys=%d held=%s over=%s lamp=%s walk=%s dir=%d%s",
+                        + "adj=%s drive=%s mount=%s blocks=%d car-bogeys=%d held=%s over=%s "
+                        + "lamp=%s walk=%s dir=%d%s clutch=%s",
                 outputFace(), targetSpeed, actualSpeed, inputRpm, outputRpm,
                 bogeyCount, upstreamCapacity, inputLinked() ? "yes" : "no", inputPathAnswer(),
                 inputSourceAt == null ? "none" : "src@" + inputSourceAt.toShortString(),
@@ -1480,7 +1540,8 @@ public class TrainGearboxBlockEntity extends GeneratingKineticBlockEntity
                 carId == null ? "world" : "car:" + carId.toString().substring(0, 8),
                 blocks.size(), carBogeys,
                 held, isOverStressed(), GearboxLamp.name(lampMode), walkList(),
-                appliedDirection, reversing() ? " pending=" + pendingDirection : "");
+                appliedDirection, reversing() ? " pending=" + pendingDirection : "",
+                clutchOpen ? "open" : "engaged");
     }
 
     /**
