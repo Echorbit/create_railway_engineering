@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.compat.jei;
 
+import com.echorbit.railwayengineering.client.AtcScreen;
 import com.echorbit.railwayengineering.client.FrequencyScreen;
 import com.echorbit.railwayengineering.menu.FrequencyMenu;
 import com.echorbit.railwayengineering.network.SetFrequencyPayload;
@@ -37,6 +38,13 @@ final class FrequencyGuiHandlers {
     static void register(IGuiHandlerRegistration registration) {
         registration.addGuiScreenHandler(FrequencyScreen.class, PanelBounds::new);
         registration.addGhostIngredientHandler(FrequencyScreen.class, new SlotDrop());
+
+        // The ATC map wants the display to itself, so it reports no GUI at all. JEI asks the
+        // handler for the screen's bounds and lays its ingredient list out around them; answering
+        // null is how a screen says "there is nothing here to make room for", and JEI then hides
+        // the list, the search field and the config button for as long as this window is open.
+        // Cheap, reversible, and it costs no config file.
+        registration.addGuiScreenHandler(AtcScreen.class, (AtcScreen screen) -> null);
     }
 
     /** The editor's panel, described to JEI so its ingredient list can stay out of the way. */

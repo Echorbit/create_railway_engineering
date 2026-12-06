@@ -43,8 +43,14 @@ public enum CabControl {
     CLEAR_KEY(13),
     /** Rename this locomotive; the name travels in the payload's text field. */
     CAB_NAME(14),
-    /** Rename the train; shared with every console in the consist. */
-    TRAIN_NAME(15),
+    /**
+     * Reserved: was "rename the train".
+     *
+     * <p>Moved to the automatic unit, which is the block whose job is the consist: a train has two
+     * consoles and one name, so whichever console a player happened to be standing at was the wrong
+     * place to set it. The id stays so that the numbers below do not shift.
+     */
+    UNUSED_TRAIN_NAME(15),
     /** Rename switch {@code index}. */
     SWITCH_NAME(16),
     /**

@@ -152,8 +152,6 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
         closeEditor();
         if (kind == 0) {
             this.menu.requestCabName(text);
-        } else if (kind == 1) {
-            this.menu.requestTrainName(text);
         } else {
             this.menu.requestSwitchName(kind - 2, text);
         }
@@ -257,17 +255,17 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
     private void identity(GuiGraphics graphics) {
         int y = DriverCabMenu.ROW_IDENTITY_Y;
         String cab = this.menu.cabName();
-        String train = this.menu.trainName();
         Component loco = cabLabel();
         if (this.editingKind != 0) {
             graphics.drawString(this.font, loco, DriverCabMenu.MARGIN, y, TEXT, false);
         }
+        // Read-only: the train's name is set on the automatic unit. Shown here because a driver
+        // still needs to know which train he is standing in, and it is one string on a row that has
+        // room for it.
         Component service = trainLabel();
-        if (this.editingKind != 1) {
-            graphics.drawString(this.font, service,
-                    DriverCabMenu.WIDTH - DriverCabMenu.MARGIN - this.font.width(service), y,
-                    TEXT, false);
-        }
+        graphics.drawString(this.font, service,
+                DriverCabMenu.WIDTH - DriverCabMenu.MARGIN - this.font.width(service), y,
+                TEXT, false);
     }
 
     private Component cabLabel() {
@@ -600,20 +598,14 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
             return super.mouseClicked(mouseX, mouseY, button);
         }
 
-        // The two names on the identity row are the two fields a player most often wants to change,
-        // so they are the two that open an editor on a click.
+        // The two names on the identity row: the locomotive's is a field a player changes here, the
+        // train's is not - that one moved to the automatic unit, which is the block that owns the
+        // consist. Its half of the row is now a read-out, so it takes no press.
         int iy = ay(DriverCabMenu.ROW_IDENTITY_Y - 1);
         int locoWidth = this.font.width(cabLabel());
         if (isOver(ax(DriverCabMenu.MARGIN), iy, locoWidth, 11, mx, my)) {
             beginEdit(0, ax(DriverCabMenu.MARGIN) - 2, iy - 1, Math.max(80, locoWidth + 4),
                     this.menu.cabName());
-            return true;
-        }
-        int trainWidth = this.font.width(trainLabel());
-        int trainX = ax(DriverCabMenu.WIDTH - DriverCabMenu.MARGIN) - trainWidth;
-        if (isOver(trainX, iy, trainWidth, 11, mx, my)) {
-            beginEdit(1, trainX - 2, iy - 1, Math.max(80, trainWidth + 4),
-                    this.menu.trainName());
             return true;
         }
 

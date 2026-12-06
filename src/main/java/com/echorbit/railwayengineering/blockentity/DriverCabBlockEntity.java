@@ -13,6 +13,7 @@ import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.logic.SwitchLink;
 import com.echorbit.railwayengineering.logic.channel.ChannelPort;
 import com.echorbit.railwayengineering.logic.channel.ChannelPorts;
+import com.echorbit.railwayengineering.logic.rail.StationIndex;
 import com.echorbit.railwayengineering.menu.DriverCabMenu;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
@@ -43,6 +44,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
+import com.echorbit.railwayengineering.network.StationApproachPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -111,6 +113,14 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private static final String TAG_TRAIN_NAME = "trainName";
     private static final String TAG_LEAD = "lead";
     private static final String TAG_ACTIVE_END = "activeEnd";
+
+    /**
+     * Which end of the locomotive holds the authority, kept on <b>one</b> desk only.
+     *
+     * <p>See {@link #resolveAuthority()}: an end number rather than a flag per desk, so there is
+     * exactly one answer to copy rather than two flags to keep in agreement.
+     */
+    private static final String TAG_AUTHORITY_END = "authorityEnd";
 
     /** Which end of its locomotive this desk is: 1 for Ⅰ, 2 for Ⅱ. Absent on older saves. */
     private static final String TAG_END_ORDER = "endOrder";
@@ -223,6 +233,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private String cabName = "";
     private String cabNumber = "";
 
+    /**
+     * Whether the number has been checked against its owner since this cab last loaded.
+     *
+     * <p>Not saved: the answer is about this world's save data, which a reload can change. Checking
+     * once is enough because a number is only ever duplicated by duplication, and a cab that keeps
+     * ticking is not being copied again. The check is skipped only while the number still stands, so
+     * a cab whose number is cleared gets looked at afresh.
+     */
+    private boolean numberVerified;
+
     /** The train number the locomotive is running under, e.g. {@code T000001}. */
     /** The player's name for the train; empty means "show the number". */
     private String trainName = "";
@@ -231,8 +251,47 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Whether this desk asks to drive its consist. */
     private boolean leadClaim;
 
-    /** Whether this end is the one in charge on its locomotive, mirroring the reverser key. */
+    /**
+     * Whether this end is the one in charge on its locomotive.
+     *
+     * <p><b>A copy, not the record.</b> The authority itself is one end number kept by one desk on
+     * the locomotive, see {@link #resolveAuthority()}. This flag is what that number works out to
+     * <i>for this desk</i>, and it exists because the panel, the goggles and the renderer all ask a
+     * per-desk question on both sides. Nothing decides anything from it: it is written from the
+     * record once a tick, so two desks cannot disagree about who is driving for longer than a tick.
+     */
     private boolean activeEnd;
+
+    /**
+     * The end number in charge, as kept by the book end of this locomotive; meaningless elsewhere.
+     *
+     * <p>{@link #activeEnd} used to be the record itself - one boolean per desk, repaired by an
+     * election that ran until exactly one flag was set. Two flags can disagree, and the repair was
+     * itself a decision taken between ticks, so there was a window in which both ends answered; and
+     * the repair silently chose the first end whenever the flags were both set or both clear, which
+     * is how a driver at the Ⅱ end lost the handles to a desk nobody was standing at.
+     *
+     * <p>One number, one place. Every other desk derives from it, and the only writer is a deliberate
+     * act - taking the key, changing ends, swapping the plates - not a repair loop.
+     */
+    private int authorityEnd;
+
+    /**
+     * Which way this desk's "forward" points in the machine's own counting: {@code +1} or
+     * {@code -1}.
+     *
+     * <p><b>The two ends disagree about forward, and that is not a bug.</b> A double-ended
+     * locomotive has a cab at each end looking outward, so the Ⅱ end's "forward" is the Ⅰ end's
+     * "backward". The gearbox counts one way only. Everything the driver sees - the reverser's
+     * 前进/后退, the handle's angle, the red telltale - is therefore in this desk's frame, and
+     * everything handed to the gearbox is in the machine's.
+     *
+     * <p>Derived on the server once a tick from the two desks' facings, with the Ⅰ end as the
+     * reference: the end that carries the number plate defines what the machine calls forward, so
+     * the end a driver already trusts keeps the meaning it had. {@code 1} on a single-ended desk,
+     * which has no other frame to be measured against.
+     */
+    private int handleSign = 1;
 
     /**
      * Which end of its locomotive this desk is, 1 for the Ⅰ end; 0 until it has been resolved.
@@ -267,6 +326,50 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private boolean held;
     /** Server only: game time the current cut expires at. */
     private long heldUntil = Long.MIN_VALUE;
+
+    /** Ticks between approach notices. A fifth of a second reads as continuous at line speed. */
+    private static final int APPROACH_PERIOD = 5;
+
+    /** How far ahead a named stop starts being announced, in blocks. */
+    private static final double APPROACH_RANGE = 200.0;
+
+    /** How close to this console a player must be for its notice to be his business, in blocks. */
+    private static final double NOTICE_REACH = 16.0;
+
+    /** Past this distance behind the train a stop is done being announced, in blocks. */
+    private static final double APPROACH_DONE = 8.0;
+
+    /** Where the car was at the last approach sample; NaN until the first. */
+    private double noticeX = Double.NaN;
+    private double noticeZ = Double.NaN;
+
+    /** The unit vector the car is moving along, from successive samples. */
+    private double travelX;
+    private double travelZ;
+
+    private int approachTimer;
+
+    /** What the last notice said, so an unchanged approach is not re-sent five times a second. */
+    private String noticeKey = "";
+    private float noticeAlong = Float.NaN;
+
+    /**
+     * Whether the automatic side is working this console's handles.
+     *
+     * <p><b>Not a second driver.</b> The unit beside this desk writes through this flag into the
+     * same throttle and brake a person would move, so what the machine does is what the handles
+     * say: the panel shows one set of levers, not two, and the two cannot disagree because there
+     * is only one place for them to agree.
+     *
+     * <p><b>A hand on a driving control clears it.</b> The person in the cab outranks the box,
+     * always, and taking a handle is how he says so - there is no separate switch to hunt for and
+     * no argument the machine can win. Every driving control goes through {@link #dispatch}, which
+     * is therefore where the flag is dropped.
+     *
+     * <p><b>Not saved.</b> A world that reloaded has nobody's hands on the train; a console that
+     * came back claiming to be driven automatically would be a train moving without a command.
+     */
+    private boolean autoDriven;
 
     /** Who drives, as the client is told it. */
     private boolean shownLead = true;
@@ -383,6 +486,94 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Whether a stop marker has traction cut right now. */
     public boolean isHeld() {
         return held;
+    }
+
+    // ------------------------------------------------------------- automatic side
+
+    /** How far the throttle may move in one automatic step before clients are worth telling. */
+    private static final double AUTO_POWER_STEP = 0.01;
+
+    /** The same for the brake, in handle travel; a fiftieth is a hair of the valve's first notch. */
+    private static final double AUTO_BRAKE_STEP = 0.02;
+
+    /** Whether the automatic side is working these handles. */
+    public boolean autoDriven() {
+        return autoDriven;
+    }
+
+    /**
+     * Hand these handles to the automatic side, or refuse.
+     *
+     * <p>The same three questions a person is asked: am I the engine that drives, is this the end
+     * that answers, and is there a gearbox for the handles to reach. A unit that asked to drive a
+     * helper's console, or the locked end of its own, would be a second set of handles writing into
+     * a train somebody else is driving - which is the whole thing the one-driver rule exists for.
+     *
+     * <p>Traction already cut is a refusal as well: a train held by a marker is not available to be
+     * taken over, and the unit waits at the platform rather than trying to pull away from it.
+     */
+    public boolean beginAuto() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return false;
+        }
+        if (!isLead() || !activeEnd || !linkedToGearbox() || held) {
+            return false;
+        }
+        autoDriven = true;
+        return true;
+    }
+
+    /**
+     * Take the handles back, without moving them.
+     *
+     * <p>Where they are left is the caller's decision, because the reasons differ: a train that
+     * arrived should keep its brake on, while a driver who has just taken the throttle is entitled
+     * to find it where he left it.
+     */
+    public void endAuto() {
+        autoDriven = false;
+    }
+
+    /**
+     * Put the throttle at a position, on the automatic side's behalf.
+     *
+     * <p><b>Quantised, unlike a hand.</b> Every change here ends in {@code sendData}, which carries
+     * the whole console to every client that has one loaded; a controller correcting a fraction of
+     * a percent twenty times a second would spend more bandwidth on the handle than the train is
+     * worth. A hundredth of the travel is under what the model's lever can show.
+     */
+    public void autoPower(double value) {
+        double next = DriveControls.clamp01(value);
+        if (Math.abs(next - power) >= AUTO_POWER_STEP) {
+            applyPower(next);
+        }
+    }
+
+    /** The same for the brake, in handle travel. */
+    public void autoBrake(double value) {
+        double next = DriveControls.clamp01(value);
+        if (Math.abs(next - brake) >= AUTO_BRAKE_STEP) {
+            applyBrakeValue(next);
+        }
+    }
+
+    /**
+     * Move the reverser on the automatic side's behalf.
+     *
+     * <p>The throttle is shut first rather than refused: the controller has already stopped the
+     * train before it asks for this, and a reverser that refused because a hundredth of throttle
+     * was left on would leave the unit stuck in the wrong direction with no way to say why.
+     */
+    public void autoReverser(int value) {
+        int next = Integer.compare(value, 0);
+        if (next == reverser) {
+            return;
+        }
+        if (power > DriveControls.ZERO) {
+            applyPower(0);
+        }
+        applyReverser(next);
     }
 
     /**
@@ -1146,9 +1337,27 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (one == two) {
             return false;
         }
+        // Whose hands are on the handles survives the swap: the plates move, the driving end does
+        // not. Without this the stored end number would follow the plates and the train would change
+        // ends by itself - and, since each end reads its handles the other way round, the same
+        // reverser position would also start meaning the opposite direction.
+        DriverCabBlockEntity active = activeDesk();
         first.applyEndOrder(two);
         second.applyEndOrder(one);
+        if (active != null) {
+            assignAuthority(active);
+        }
         return true;
+    }
+
+    /** The desk holding the authority, or null when this locomotive has not resolved one yet. */
+    private DriverCabBlockEntity activeDesk() {
+        for (DriverCabBlockEntity cab : sameCar()) {
+            if (cab.activeEnd) {
+                return cab;
+            }
+        }
+        return null;
     }
 
     /**
@@ -1160,6 +1369,10 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * power would hand a running train to a desk nobody is standing at.
      */
     public boolean changeEnd() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return false;
+        }
         if (!onLeadLocomotive() || !settledForAuthority()) {
             return false;
         }
@@ -1167,12 +1380,35 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (same.size() <= 1) {
             return false;
         }
-        int next = (same.indexOf(this) + 1) % same.size();
-        DriverCabBlockEntity target = same.get(next);
+        // <b>Change ends means "this end takes over".</b> Standing at the far end and pressing it
+        // used to hand the authority to the end one further round, which for a two-ended engine is
+        // the end it was already at: the button did nothing except make the driver press it twice.
+        // From the driving end it steps on to the next, which is the case the button was written
+        // for originally.
+        int at = same.indexOf(this);
+        assignAuthority(isActiveEnd() ? same.get((at + 1) % same.size()) : this);
+        return true;
+    }
+
+    /**
+     * Put the authority at one end, in the one place the locomotive keeps it.
+     *
+     * <p>The only writer. Reading the record is {@link #resolveAuthority()}'s job; this is the hand
+     * that moves it, and it moves the derived flags in the same breath so the panel, the menu and
+     * the gearbox all see one answer on the very next question instead of one tick later.
+     */
+    private void assignAuthority(DriverCabBlockEntity target) {
+        java.util.List<DriverCabBlockEntity> same = target.endsOrdered();
+        target.bookEnd().applyAuthorityEnd(target.endIndex());
         for (DriverCabBlockEntity cab : same) {
             cab.applyActiveEnd(cab == target);
         }
-        return true;
+    }
+
+    /** The desk that keeps the locomotive's authority: the first by coordinate, as the ends are. */
+    private DriverCabBlockEntity bookEnd() {
+        java.util.List<DriverCabBlockEntity> same = sameCar();
+        return same.isEmpty() ? this : same.get(0);
     }
 
     /** Make this locomotive the one that drives its consist. */
@@ -1190,9 +1426,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         }
         // The claim and the handles have to land together: taking the machine over while the
         // authority stays at the far end would hand the train to a desk nobody is standing at.
-        for (DriverCabBlockEntity cab : sameCar()) {
-            cab.applyActiveEnd(cab == this);
-        }
+        assignAuthority(this);
         return true;
     }
 
@@ -1253,9 +1487,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
                 return "create_railway_engineering.cab.refused.already";
             }
             // Already this engine's train: only the end the handles are at has to move.
-            for (DriverCabBlockEntity cab : endsOrdered()) {
-                cab.applyActiveEnd(cab == this);
-            }
+            assignAuthority(this);
             return null;
         }
         return takeLead() ? null : "create_railway_engineering.cab.refused.already";
@@ -1283,8 +1515,32 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         sendData();
     }
 
-    /** Keep exactly one end of a lead locomotive in charge. */
-    private void maintainAuthority() {
+    private void applyAuthorityEnd(int value) {
+        if (authorityEnd == value) {
+            return;
+        }
+        authorityEnd = value;
+        notifyUpdate();
+        sendData();
+    }
+
+    /**
+     * Work out, from the one stored end number, who is driving this locomotive.
+     *
+     * <p><b>Read, not elected.</b> The old version counted the desks that had their flag set and
+     * repaired anything other than one, which made the flag both the record and the answer: two
+     * desks could each believe they were in charge between ticks, and the repair picked the first
+     * end whenever it could not tell, so a break or a mirror silently took the handles off whoever
+     * had them.
+     *
+     * <p>Here the record is a single end number on {@link #bookEnd()}, and this method only projects
+     * it onto the desks. Its one decision is what an unset or stale number means - an engine that
+     * has never had a driver, an end that has been broken off - and the answer is the Ⅰ end, which is
+     * also what a fresh double-ended engine should give: the end with the plates. The two ends'
+     * facings are read in the same pass, so the one tick that changes either also fixes the sign
+     * the handles are expressed in.
+     */
+    private void resolveAuthority() {
         if (!onLeadLocomotive()) {
             if (activeEnd) {
                 applyActiveEnd(false);
@@ -1292,24 +1548,49 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             return;
         }
         java.util.List<DriverCabBlockEntity> same = endsOrdered();
-        if (same.size() <= 1) {
-            if (!activeEnd) {
-                applyActiveEnd(true);
-            }
+        if (same.isEmpty()) {
             return;
         }
-        int flagged = 0;
+        DriverCabBlockEntity book = bookEnd();
+        int wanted;
+        int lowest = Integer.MAX_VALUE;
+        boolean known = false;
         for (DriverCabBlockEntity cab : same) {
-            if (cab.activeEnd) {
-                flagged++;
+            int index = cab.endIndex();
+            if (index == book.authorityEnd) {
+                known = true;
+            }
+            if (index < lowest) {
+                lowest = index;
             }
         }
-        if (flagged == 1) {
-            return;
+        if (known) {
+            wanted = book.authorityEnd;
+        } else {
+            wanted = lowest;
+            book.applyAuthorityEnd(lowest);
+        }
+        // The reference end is the Ⅰ end: the one whose plates the fleet is numbered by. A desk
+        // that faces the other way has its handles read the other way round.
+        Direction referenceFacing = null;
+        for (DriverCabBlockEntity cab : same) {
+            if (cab.endIndex() == lowest) {
+                referenceFacing = facingOf(cab);
+                break;
+            }
         }
         for (DriverCabBlockEntity cab : same) {
-            cab.applyActiveEnd(cab == same.get(0));
+            int sign = referenceFacing == null || facingOf(cab) == referenceFacing ? 1 : -1;
+            if (cab.handleSign != sign) {
+                cab.handleSign = sign;
+            }
+            cab.applyActiveEnd(cab.endIndex() == wanted);
         }
+    }
+
+    /** The way this desk faces, which is the way its driver looks out. */
+    private static Direction facingOf(DriverCabBlockEntity cab) {
+        return cab.getBlockState().getValue(DriverCabBlock.FACING);
     }
 
     /**
@@ -1338,29 +1619,68 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         sendData();
     }
 
-    /** Allocate the locomotive number, once. */
+    /**
+     * Allocate the locomotive number, once - and take it back when it is not this car's.
+     *
+     * <p><b>A stored number is a claim, not a fact.</b> The number is written into the cab's
+     * payload, and a blueprint copies the payload whole, so a duplicated locomotive arrives already
+     * numbered - with its original's number. Nothing in the copy is inconsistent, which is why this
+     * could not be caught by reading the cab; it has to be asked of the save, against the owner the
+     * number was issued to. A number held by another car is given up and a fresh one is taken.
+     *
+     * <p>When the car has no identity to claim with - a cab that is not in a sub-level, or one whose
+     * sub-level is not loaded yet - nothing is decided either way: renumbering a locomotive because
+     * its chunk was late would be worse than leaving the collision for the next tick.
+     */
     private void ensureNumber() {
-        if (!cabNumber.isEmpty()) {
+        if (numberVerified && !cabNumber.isEmpty()) {
             return;
         }
         Level level = getLevel();
         if (!(level instanceof net.minecraft.server.level.ServerLevel server)) {
             return;
         }
+        java.util.UUID owner = SableBogeys.subLevelOf(level, this);
+        CabNumbers numbers = CabNumbers.get(server);
+        if (!cabNumber.isEmpty()) {
+            int verdict = numbers.claim(cabNumber, owner);
+            if (verdict == CabNumbers.CLAIM_NEW) {
+                numberVerified = true;
+                return;
+            }
+            if (verdict != CabNumbers.CLAIM_TAKEN) {
+                return;
+            }
+            String replaced = cabNumber;
+            cabNumber = "";
+            // The train number was derived from the old one; keeping it would leave two trains
+            // answering the same call sign, which is the same collision one field over. A call sign
+            // the player typed is left alone - that is their text, not our arithmetic.
+            if (trainNumber.equals("T" + replaced.substring(1))) {
+                trainNumber = "";
+            }
+        }
         for (BlockEntity be : siblings()) {
-            if (be instanceof DriverCabBlockEntity other && !other.cabNumber.isEmpty()) {
+            if (be instanceof DriverCabBlockEntity other && !other.cabNumber.isEmpty()
+                    && numbers.claim(other.cabNumber, owner) == CabNumbers.CLAIM_NEW) {
                 cabNumber = other.cabNumber;
                 if (trainNumber.isEmpty()) {
                     trainNumber = other.trainNumber;
                 }
+                numberVerified = true;
                 notifyUpdate();
                 return;
             }
         }
-        cabNumber = CabNumbers.get(server).allocate();
+        String fresh = numbers.allocate(owner);
+        if (fresh.isEmpty()) {
+            return;
+        }
+        cabNumber = fresh;
         if (trainNumber.isEmpty()) {
             trainNumber = "T" + cabNumber.substring(1);
         }
+        numberVerified = true;
         notifyUpdate();
     }
 
@@ -1426,6 +1746,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** The body of {@link #act}: separated so the quiet flag cannot be left raised. */
     private String dispatch(CabControl control, int index, float value, String text,
                             Player actor) {
+        // A hand on a driving control takes the train back before the control is even examined.
+        // Whether the press is then accepted or refused, the person has spoken; a machine that
+        // carried on driving after a refused press would be arguing with the cab it works in.
+        if (autoDriven && takesHandles(control)) {
+            autoDriven = false;
+        }
         return switch (control) {
             // The count, not just the sign: a wheel notch is one step and shift-wheel is four, and
             // collapsing the two to a single step would make the coarse feel identical to the fine.
@@ -1444,7 +1770,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             case BIND_KEY -> bindKey(actor);
             case CLEAR_KEY -> clearKey(actor);
             case CAB_NAME -> renameCab(text, actor);
-            case TRAIN_NAME -> renameTrain(text, actor);
+            // Retired with the train name: the automatic unit owns it now.
+            case UNUSED_TRAIN_NAME -> null;
             case SWITCH_NAME -> renameSwitch(index, text, actor);
             // SWITCH_CHANNEL is retired: AFN addresses a cap by the boards in its two wells.
             case UNUSED_CHANNEL -> null;
@@ -1453,6 +1780,21 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             case SWITCH_OPEN -> null;
             // Kept so the ids stay put. Nothing sends it any more.
             case UNUSED_FUNCTION -> null;
+        };
+    }
+
+    /**
+     * Whether this control is one of the handles a driver actually works.
+     *
+     * <p>The driving ones only: the throttle, the brake, the reverser, the key and the big red
+     * button. Settings, names and the caps are not - a driver reaching past the levers to change a
+     * switch's address has not taken the train back, and treating that as a takeover would end an
+     * automatic run every time somebody adjusted a lamp.
+     */
+    private static boolean takesHandles(CabControl control) {
+        return switch (control) {
+            case POWER_STEP, POWER_SET, BRAKE_STEP, BRAKE_SET, REVERSER_SET, KEY, ESTOP -> true;
+            default -> false;
         };
     }
 
@@ -1854,7 +2196,13 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         gearbox.noteCab(this);
         // Throttle and reverser go over separately: which way the shaft turns is the gearbox's
         // decision, and it is the one that knows when the drive line is quiet enough to turn it.
-        gearbox.requestDrive(targetMps() / 20.0, reverser);
+        //
+        // Both halves are read in this desk's frame, and the gearbox counts in the machine's. On a
+        // double-ended engine the Ⅱ end's "forward" is the Ⅰ end's "backward", so a number handed
+        // over without this sign would take the train out of the window the driver is not looking
+        // through - the one thing a change of ends must never do. The sign rides on both, because
+        // the throttle's own sign is the reverser's.
+        gearbox.requestDrive(handleSign * targetMps() / 20.0, handleSign * reverser);
     }
 
     /**
@@ -1892,7 +2240,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         }
     }
 
-    /** Cut traction for a moment; called every tick by a stop marker that is braking this car. */
+    /**
+     * Cut traction for a moment, for something outside this desk that has the train.
+     *
+     * <p><b>Nothing calls this at present.</b> It was written for stop markers, which used to brake
+     * every train that came near them and had to shut the engine at the same time so the two did not
+     * fight. Markers no longer brake anything, so the cut has no source. The interlock is kept
+     * because it is the right answer for whatever does take a train away from its handles next - a
+     * signal that may not be passed, a second driver - and because deleting it would only mean
+     * writing it again the day one is built.
+     */
     public void cutTraction() {
         Level level = getLevel();
         if (level == null || level.isClientSide) {
@@ -1903,6 +2260,118 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             held = true;
             sendData();
             pushToGearbox();
+        }
+    }
+
+    /**
+     * Tell the people at this desk which named stop the train is coming up to.
+     *
+     * <p><b>Why the desk says it.</b> A stop marker is a passive sign: it has no idea which trains
+     * are near it, and asking every marker in the world to watch for trains would be a per-tick walk
+     * of the map that used to exist and was the reason passing a platform cost a frame. The desk
+     * already samples where its car is, and the stations are indexed on the graph the car is on, so
+     * the one entity that knows both halves is this one.
+     *
+     * <p><b>Distance is a projection, not a radius.</b> The car's own movement gives the direction of
+     * travel - the same measurement the automatic side uses to learn which way is forwards, and the
+     * only direction on a railway that cannot be wrong. What is reported is how much further along
+     * that direction the stop is: positive ahead, negative past, which is what makes "133 m" mean
+     * something rather than "133 m in some direction".
+     *
+     * <p><b>Only the driver's own desk speaks to him.</b> Several trains can be running, each with a
+     * desk pushing its own notice; a notice belongs to the player standing at the console, or sitting
+     * in its window. Everyone else on the server is not being driven and is told nothing.
+     */
+    private void pushApproach(Level level) {
+        if (++approachTimer < APPROACH_PERIOD) {
+            return;
+        }
+        approachTimer = 0;
+        if (!isLead() || !activeEnd) {
+            // A helper's desk is not driving; its notice would be a second, disagreeing answer.
+            sendApproach(level, null, 0);
+            return;
+        }
+        double[] at = worldCentre(level);
+        double x = at[0];
+        double z = at[1];
+        if (!Double.isNaN(noticeX)) {
+            double dx = x - noticeX;
+            double dz = z - noticeZ;
+            double moved = Math.sqrt(dx * dx + dz * dz);
+            // Half a metre of travel: a car rocking on its springs at a stand must not be read as a
+            // direction, or the projection would flip sign between two samples and the notice would
+            // start reporting stops behind the train as being ahead of it.
+            if (moved > 0.5) {
+                travelX = dx / moved;
+                travelZ = dz / moved;
+            }
+        }
+        noticeX = x;
+        noticeZ = z;
+        boolean known = travelX != 0 || travelZ != 0;
+
+        StationIndex.Mark best = null;
+        double bestAlong = Double.MAX_VALUE;
+        for (StationIndex.Mark mark : StationIndex.near(level, x, z, APPROACH_RANGE)) {
+            double dx = mark.x() - x;
+            double dz = mark.z() - z;
+            double away = Math.sqrt(dx * dx + dz * dz);
+            if (away > APPROACH_RANGE) {
+                continue;
+            }
+            double along = known ? dx * travelX + dz * travelZ : away;
+            if (along < -APPROACH_DONE) {
+                continue;
+            }
+            // The nearest one ahead, not the nearest one overall: a train standing between two
+            // platforms must be told about the one it is about to reach.
+            if (along < bestAlong) {
+                bestAlong = along;
+                best = mark;
+            }
+        }
+        sendApproach(level, best, bestAlong);
+    }
+
+    /** Where this desk's car stands in the world: the middle of its bogeys, in blocks. */
+    private double[] worldCentre(Level level) {
+        UUID car = SableBogeys.subLevelOf(level, this);
+        List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
+        if (bogeys.isEmpty()) {
+            return new double[]{worldPosition.getX() + 0.5, worldPosition.getZ() + 0.5};
+        }
+        double sumX = 0;
+        double sumZ = 0;
+        for (SableBogeys.Bogey bogey : bogeys) {
+            sumX += bogey.x();
+            sumZ += bogey.z();
+        }
+        return new double[]{sumX / bogeys.size(), sumZ / bogeys.size()};
+    }
+
+    private void sendApproach(Level level, StationIndex.Mark mark, double along) {
+        String key = mark == null ? "" : mark.name() + "#" + mark.lane();
+        float value = mark == null ? 0 : (float) along;
+        if (key.equals(noticeKey) && Math.abs(value - noticeAlong) < 0.5f) {
+            return;
+        }
+        noticeKey = key;
+        noticeAlong = value;
+        StationApproachPayload payload = new StationApproachPayload(worldPosition,
+                mark == null ? "" : mark.name(), mark == null ? 0 : mark.lane(), value);
+        double reach = NOTICE_REACH * NOTICE_REACH;
+        for (Player player : level.players()) {
+            if (!(player instanceof ServerPlayer server)) {
+                continue;
+            }
+            boolean inWindow = server.containerMenu instanceof DriverCabMenu menu
+                    && menu.pos().equals(worldPosition);
+            boolean nearby = player.distanceToSqr(worldPosition.getX() + 0.5,
+                    worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5) <= reach;
+            if (inWindow || nearby) {
+                PacketDistributor.sendToPlayer(server, payload);
+            }
         }
     }
 
@@ -1936,6 +2405,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         pushSpeed();
         maintainConsist();
         applyBrake();
+        pushApproach(level);
         // Repeated, not only on change: the gearbox may have been replaced by a fresh block entity
         // since the last sweep, and a desk that stopped writing its handle would leave the train
         // running at whatever the new gearbox had saved.
@@ -1944,14 +2414,18 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /**
      * Keep the consist's shared facts straight: who drives, which end answers, what the train is
-     * called, and what the throttles say.
+     * called, and what the handles say.
      *
-     * <p><b>Shared: throttle, brake, mode, rating, authentication.</b> These are the train's, and a
-     * helper that held its own would be a second driver. <b>Not shared: the reverser.</b> On a
-     * double-ended locomotive the two ends' "forward" are opposite directions, so copying it is how
-     * a helper would push backwards against its own train.
+     * <p><b>Shared: throttle, brake, reverser, mode, rating, authentication.</b> These are the
+     * train's, and a helper that held its own would be a second driver. The reverser used to be the
+     * exception - the two ends' "forward" are opposite directions, so copying it verbatim is how a
+     * change of ends would hand a driver a direction nobody chose - but the answer to that is a sign
+     * per desk, not a second handle: see {@link #handleSign} and {@link #pushToGearbox}.
      */
     private void maintainConsist() {
+        // Before the resolution is asked for, so the copy below reads a decision made this tick
+        // rather than the one left over from the last.
+        resolveAuthority();
         Consist.Info info = consist();
         if (info.isLead(this)) {
             for (DriverCabBlockEntity cab : info.cabs()) {
@@ -1963,8 +2437,6 @@ public class DriverCabBlockEntity extends SmartBlockEntity
                 }
             }
         }
-        maintainAuthority();
-
         DriverCabBlockEntity lead = info.lead();
         if (lead != null && lead != this) {
             if (Math.abs(power - lead.power) > 1.0e-6) {
@@ -1972,6 +2444,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             }
             if (Math.abs(brake - lead.brake) > 1.0e-6) {
                 applyBrakeValue(lead.brake);
+            }
+            // One reverser, read through the two ends' frames: the direction the active end chose,
+            // expressed so that this desk's "forward" is the same way the machine will move.
+            int wantedReverser = lead.reverser * lead.handleSign * handleSign;
+            if (reverser != wantedReverser) {
+                applyReverser(wantedReverser);
             }
             if (stepped != lead.stepped) {
                 applyStepped(lead.stepped);
@@ -2052,6 +2530,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             }
         }
         if (found == gearbox) {
+            // Before the early return: the automatic side has to be checked on every sweep, not
+            // only on the sweeps that happen to find a new gearbox.
+            dropStaleAuto(level, blocks);
             return;
         }
         gearbox = found;
@@ -2061,6 +2542,33 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             sendData();
         }
         pushToGearbox();
+        dropStaleAuto(level, blocks);
+    }
+
+    /**
+     * Release the handles when the unit that was working them is gone or has stopped.
+     *
+     * <p><b>A flag is not a promise.</b> {@code autoDriven} was set by a block that may since have
+     * been broken off, may have lost its own console, or may have decided the run was over. The
+     * console cannot wait to be told: a desk left saying "driven automatically" would refuse the
+     * driver and leave a train nobody is driving. The sweep already walks the neighbouring cells, so
+     * the answer costs nothing.
+     */
+    private void dropStaleAuto(Level level, java.util.Map<BlockPos, BlockEntity> blocks) {
+        if (!autoDriven) {
+            return;
+        }
+        for (Direction direction : Direction.values()) {
+            BlockPos next = worldPosition.relative(direction);
+            BlockEntity be = blocks.isEmpty() ? null : blocks.get(next);
+            if (be == null) {
+                be = level.getBlockEntity(next);
+            }
+            if (be instanceof AtcUnitBlockEntity unit && unit.autoRunning()) {
+                return;
+            }
+        }
+        autoDriven = false;
     }
 
     @Override
@@ -2167,6 +2675,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putBoolean(TAG_HELD, held);
         tag.putBoolean(TAG_LEAD, leadClaim);
         tag.putBoolean(TAG_ACTIVE_END, activeEnd);
+        // The record itself, on the book end only; the other desk writes zero, which it never reads.
+        tag.putInt(TAG_AUTHORITY_END, authorityEnd);
         // The client needs the end number itself: the panel's header is drawn there and the menu
         // only carries it once, at open. The placing time is server bookkeeping and stays home.
         tag.putInt(TAG_END_ORDER, endOrder);
@@ -2219,6 +2729,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         held = tag.getBoolean(TAG_HELD);
         leadClaim = tag.getBoolean(TAG_LEAD);
         activeEnd = tag.getBoolean(TAG_ACTIVE_END);
+        // A save written before the authority was one number has no record: zero, which resolves to
+        // the Ⅰ end on the first tick - the same end the old repair would have chosen.
+        authorityEnd = Math.max(0, tag.getInt(TAG_AUTHORITY_END));
         // Absent means "written before ends were stored": zero, which sends the arbitrator to
         // coordinate order and is then frozen - a reload must not renumber the world's engines.
         endOrder = Math.max(0, tag.getInt(TAG_END_ORDER));
@@ -2269,13 +2782,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Diagnostic string for the probe command. */
     public String describe() {
         return String.format(Locale.ROOT,
-                "cab %s end=%s(%d/%d) ends=%d placed=%d power=%.2f%s target=%.1f m/s rev=%d brake=%.2f "
-                        + "held=%s lead=%s consist=%d gearbox=%s auth=%s key=%s",
-                cabNumber, DriveControls.endName(endIndex()), endOrder, reportedEnd(), endCount(),
+                "cab %s end=%s(%d/%d) sign=%+d ends=%d placed=%d power=%.2f%s target=%.1f m/s "
+                        + "rev=%d brake=%.2f held=%s auto=%s lead=%s consist=%d gearbox=%s "
+                        + "auth=%s key=%s",
+                cabNumber, DriveControls.endName(endIndex()), endOrder, reportedEnd(), handleSign,
+                endCount(),
                 placeOrder == PLACE_UNKNOWN ? -1L : placeOrder,
                 power, stepped ? " (" + DriveControls.detentName(detent()) + "/8)" : "",
                 targetMps(), reverser, brake,
-                held, shownLead ? "yes" : "no (" + shownLeadNumber + ")", shownConsistSize,
+                held, autoDriven ? "yes" : "no",
+                shownLead ? "yes" : "no (" + shownLeadNumber + ")", shownConsistSize,
                 linkedToGearbox() ? "yes" : "none",
                 authEnabled ? "on" : "off", keyOwnerName.isEmpty() ? "-" : keyOwnerName);
     }

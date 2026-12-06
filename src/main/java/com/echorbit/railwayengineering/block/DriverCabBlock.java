@@ -90,11 +90,11 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
      * with air. The boxes are therefore stated once, in model units, and turned here.
      */
     private static final double[][] BOXES = {
-            {0.5, 0, 1.05, 15.5, 2, 15.2},      // plinth, under the desk overhang at the front
-            {1.0, 2, 1.9, 15.0, 7.4, 14.6},     // cabinet
-            {0.4, 7.4, 1.05, 15.6, 8.2, 14.8},  // desk top and its front lip
-            {0.6, 8.2, 12.35, 15.4, 14.4, 14.6}, // instrument panel, including its proud fittings
-            {0.2, 14.45, 12.2, 15.8, 15.3, 15.6}, // the hood over the dials
+            {0.0, 0, 1.5, 16.0, 2, 15.2},       // plinth, under the desk overhang at the front
+            {0.0, 2, 1.9, 16.0, 7.4, 14.6},     // cabinet
+            {0.0, 7.4, 1.05, 16.0, 8.2, 14.8},  // desk top, its front lip, and the flanks
+            {0.0, 8.2, 12.35, 16.0, 14.4, 14.6}, // instrument panel, including its proud fittings
+            {0.0, 14.4, 12.45, 16.0, 15.3, 15.5}, // the hood over the dials
             {13.0, 8.35, 11.8, 14.4, 9.0, 12.35}}; // the emergency button, stood out from the panel
 
     private static final VoxelShape[] SHAPES = {

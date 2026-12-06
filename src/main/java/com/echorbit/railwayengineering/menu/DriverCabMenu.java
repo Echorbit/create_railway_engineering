@@ -724,15 +724,6 @@ public class DriverCabMenu extends AbstractContainerMenu {
         CabControlPayload.sendName(pos, CabControl.CAB_NAME, -1, name);
     }
 
-    /** Ask the server to rename the train. Only the lead may, and the panel says so first. */
-    public void requestTrainName(String name) {
-        if (serverCab != null) {
-            applyAct(CabControl.TRAIN_NAME, -1, 0f, name);
-            return;
-        }
-        CabControlPayload.sendName(pos, CabControl.TRAIN_NAME, -1, name);
-    }
-
     /** Ask the server to rename one switch cap. */
     public void requestSwitchName(int index, String name) {
         if (serverCab != null) {
