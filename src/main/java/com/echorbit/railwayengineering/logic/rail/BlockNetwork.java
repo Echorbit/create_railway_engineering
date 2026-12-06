@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -229,6 +230,70 @@ public final class BlockNetwork {
     }
 
     // ---------------------------------------------------------------- reading the network
+
+    /**
+     * One section, reduced to a point a panel can put a mark at.
+     *
+     * <p>Not a boundary: a section is a stretch of railway, and a map that drew its two ends would
+     * draw the same junction twice, once for each neighbour. The mark stands for the section, so the
+     * point is the one on it nearest the reader, which is also the part of it the reader is looking
+     * at.
+     */
+    public record Span(int id, double x, double z) {
+    }
+
+    /**
+     * The sections inside a radius, at the point on each nearest to {@code centre}.
+     *
+     * <p><b>Read from the samples, not from the partition.</b> A section knows its length and the
+     * node ids of its ends, but nodes are graph objects and a net id is not a position. The pieces
+     * already hold the curve, sampled every two blocks for the seat lookup, so the nearest sample of
+     * each section is the answer for one walk over them and no second traversal of the graph.
+     *
+     * <p>Bounded by {@code limit}, nearest first: a map drawn at any zoom that showed every section
+     * of a large yard would be a field of marks rather than a picture of a railway. The caller's
+     * limit is what keeps the mark layer legible.
+     */
+    public static List<Span> spans(Level level, double centreX, double centreZ, double radius,
+                                   int limit) {
+        Table built = table(level);
+        if (built == null || radius <= 0 || limit <= 0) {
+            return List.of();
+        }
+        Map<Integer, double[]> nearest = new HashMap<>();
+        Set<Piece> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        double reach = radius * radius;
+        for (List<Piece> pieces : built.buckets.values()) {
+            for (Piece piece : pieces) {
+                if (!seen.add(piece)) {
+                    continue;
+                }
+                for (int i = 0; i < piece.xs.length; i++) {
+                    double dx = piece.xs[i] - centreX;
+                    double dz = piece.zs[i] - centreZ;
+                    double away = dx * dx + dz * dz;
+                    if (away > reach) {
+                        continue;
+                    }
+                    double[] best = nearest.get(piece.section);
+                    if (best == null || away < best[2]) {
+                        nearest.put(piece.section, new double[]{piece.xs[i], piece.zs[i], away});
+                    }
+                }
+            }
+        }
+        List<Span> out = new ArrayList<>(nearest.size());
+        for (Map.Entry<Integer, double[]> entry : nearest.entrySet()) {
+            double[] at = entry.getValue();
+            out.add(new Span(entry.getKey(), at[0], at[1]));
+        }
+        out.sort(Comparator.comparingDouble(span -> {
+            double dx = span.x() - centreX;
+            double dz = span.z() - centreZ;
+            return dx * dx + dz * dz;
+        }));
+        return out.size() <= limit ? List.copyOf(out) : List.copyOf(out.subList(0, limit));
+    }
 
     /** How many sections the current partition has; 0 when there is no railway at all. */
     public static int count(Level level) {

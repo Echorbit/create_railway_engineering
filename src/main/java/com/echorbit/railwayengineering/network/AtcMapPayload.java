@@ -5,7 +5,6 @@ import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.menu.AtcMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -31,20 +30,30 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * picture it already has.
  */
 public record AtcMapPayload(BlockPos pos, int originX, int originZ, byte[] map, byte[] stations,
-                            byte[] cars) implements CustomPacketPayload {
+                            byte[] cars, byte[] marks) implements CustomPacketPayload {
 
     public static final Type<AtcMapPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "atc_map"));
 
+    /**
+     * Written by hand rather than composed.
+     *
+     * <p>{@code StreamCodec.composite} stops at six fields, and this payload already had six before
+     * the marks were added. The layout is read back in the order it is written, which is the same
+     * order the record is declared in.
+     */
     public static final StreamCodec<RegistryFriendlyByteBuf, AtcMapPayload> CODEC =
-            StreamCodec.composite(
-                    BlockPos.STREAM_CODEC, AtcMapPayload::pos,
-                    ByteBufCodecs.VAR_INT, AtcMapPayload::originX,
-                    ByteBufCodecs.VAR_INT, AtcMapPayload::originZ,
-                    ByteBufCodecs.BYTE_ARRAY, AtcMapPayload::map,
-                    ByteBufCodecs.BYTE_ARRAY, AtcMapPayload::stations,
-                    ByteBufCodecs.BYTE_ARRAY, AtcMapPayload::cars,
-                    AtcMapPayload::new);
+            StreamCodec.of((buf, value) -> {
+                buf.writeBlockPos(value.pos());
+                buf.writeVarInt(value.originX());
+                buf.writeVarInt(value.originZ());
+                buf.writeByteArray(value.map());
+                buf.writeByteArray(value.stations());
+                buf.writeByteArray(value.cars());
+                buf.writeByteArray(value.marks() == null ? new byte[0] : value.marks());
+            }, buf -> new AtcMapPayload(buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(),
+                    buf.readByteArray(), buf.readByteArray(), buf.readByteArray(),
+                    buf.readByteArray()));
 
     @Override
     public Type<? extends CustomPacketPayload> type() {
@@ -63,7 +72,8 @@ public record AtcMapPayload(BlockPos pos, int originX, int originZ, byte[] map, 
             if (context.player().containerMenu instanceof AtcMenu menu
                     && menu.pos().equals(payload.pos())) {
                 menu.acceptMap(payload.map(), RouteMap.decodeStations(payload.stations()),
-                        RouteMap.decodeCars(payload.cars()), payload.originX(), payload.originZ());
+                        RouteMap.decodeCars(payload.cars()), RouteMap.decodeMarks(payload.marks()),
+                        payload.originX(), payload.originZ());
             }
         });
     }

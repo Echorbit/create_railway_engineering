@@ -8,6 +8,7 @@ import com.echorbit.railwayengineering.logic.rail.StationPoint;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.network.AtcCommandPayload;
 import com.echorbit.railwayengineering.network.AtcMapPayload;
+import com.echorbit.railwayengineering.network.AtcMarksPayload;
 import com.echorbit.railwayengineering.network.AtcRoutePayload;
 import com.echorbit.railwayengineering.registry.ModMenus;
 import java.util.List;
@@ -102,6 +103,24 @@ public class AtcMenu extends AbstractContainerMenu {
     /** The consist's footprint, one segment per car; replaced with the picture it belongs to. */
     private List<RouteMap.Car> cars;
 
+    /**
+     * The point machines and block sections the picture can state, in the order it wrote them.
+     *
+     * <p>Positions travel with the picture and states do not: the states are replaced several times
+     * a second by {@link #acceptAspects}, and a mark whose state is missing keeps the one the
+     * picture carried, which is what the window draws for the first frames after it opens.
+     */
+    private List<RouteMap.TrackMark> marks;
+
+    /** One state per mark, in that order; empty until the first refresh arrives. */
+    private byte[] aspects = new byte[0];
+
+    /** Server side only: ticks until the states are compared again. */
+    private int marksTimer;
+
+    /** The last states sent to this reader, so an unchanged set costs nothing. */
+    private byte[] sentAspects = new byte[0];
+
     /** Where the picture's offsets are measured from, in world blocks. */
     private int originX;
     private int originZ;
@@ -141,6 +160,7 @@ public class AtcMenu extends AbstractContainerMenu {
 
     public AtcMenu(int id, Inventory inventory, BlockPos pos, AtcUnitBlockEntity unit,
                    byte[] map, List<RouteMap.Station> stations, List<RouteMap.Car> cars,
+                   byte[] markBytes,
                    int originX, int originZ, String label, String trainName, String screenText,
                    int screenScroll, int screenColor, int carIndex,
                    int carCount, TrackRoute route, List<RouteFinder.Place> places) {
@@ -151,6 +171,7 @@ public class AtcMenu extends AbstractContainerMenu {
         this.map = map == null ? RouteMap.EMPTY : map;
         this.stations = stations == null ? List.of() : stations;
         this.cars = cars == null ? List.of() : cars;
+        this.marks = RouteMap.decodeMarks(markBytes);
         this.originX = originX;
         this.originZ = originZ;
         this.label = label == null ? "" : label;
@@ -191,6 +212,7 @@ public class AtcMenu extends AbstractContainerMenu {
         byte[] map = buf.readByteArray();
         byte[] stationBytes = buf.readByteArray();
         byte[] carBytes = buf.readByteArray();
+        byte[] markBytes = buf.readByteArray();
         int originX = buf.readVarInt();
         int originZ = buf.readVarInt();
         String label = buf.readUtf();
@@ -203,7 +225,7 @@ public class AtcMenu extends AbstractContainerMenu {
         byte[] routeBytes = buf.readByteArray();
         List<RouteFinder.Place> places = RouteFinder.readPlaces(buf, originX, originZ);
         return new AtcMenu(id, inventory, pos, null, map,
-                RouteMap.decodeStations(stationBytes), RouteMap.decodeCars(carBytes),
+                RouteMap.decodeStations(stationBytes), RouteMap.decodeCars(carBytes), markBytes,
                 originX, originZ, label, trainName, screenText, screenScroll, screenColor,
                 carIndex, carCount, TrackRoute.decode(routeBytes, originX, originZ), places);
     }
@@ -223,6 +245,36 @@ public class AtcMenu extends AbstractContainerMenu {
     /** The consist's footprint, in offsets from the train's centre; one segment per car. */
     public List<RouteMap.Car> cars() {
         return cars;
+    }
+
+    /** The marks the picture carries: point machines, then block sections. */
+    public List<RouteMap.TrackMark> marks() {
+        return marks;
+    }
+
+    /** The state of mark {@code index}, or the one the picture carried when none has arrived. */
+    public int aspect(int index) {
+        if (index < 0 || index >= marks.size()) {
+            return 0;
+        }
+        if (index >= aspects.length) {
+            return marks.get(index).state();
+        }
+        return aspects[index] & 0xFF;
+    }
+
+    /**
+     * Take a refreshed set of states.
+     *
+     * <p>Dropped rather than truncated when the length does not match: the picture may have been
+     * replaced between the two packets, and painting a state onto a different switch is worse than
+     * showing the previous one for another fifth of a second.
+     */
+    public void acceptAspects(byte[] next) {
+        if (next == null || next.length != marks.size()) {
+            return;
+        }
+        this.aspects = next;
     }
 
     /** Every named station on the level, nearest first. */
@@ -362,10 +414,14 @@ public class AtcMenu extends AbstractContainerMenu {
      * picture be replaced under a reader who has panned away without the view jumping.
      */
     public void acceptMap(byte[] next, List<RouteMap.Station> nextStations,
-                          List<RouteMap.Car> nextCars, int ox, int oz) {
+                          List<RouteMap.Car> nextCars, List<RouteMap.TrackMark> nextMarks,
+                          int ox, int oz) {
         this.map = next == null ? RouteMap.EMPTY : next;
         this.stations = nextStations == null ? List.of() : nextStations;
         this.cars = nextCars == null ? List.of() : nextCars;
+        // A new picture is a new set of marks; states cut against the old one are not this one's.
+        this.marks = nextMarks == null ? List.of() : nextMarks;
+        this.aspects = new byte[0];
         this.originX = ox;
         this.originZ = oz;
         this.mapEpoch++;
@@ -582,7 +638,18 @@ public class AtcMenu extends AbstractContainerMenu {
                 PacketDistributor.sendToPlayer(server, new AtcMapPayload(pos,
                         unit.mapOrigin().getX(), unit.mapOrigin().getZ(),
                         unit.mapBytes(), RouteMap.encodeStations(unit.stationList()),
-                        RouteMap.encodeCars(unit.carList())));
+                        RouteMap.encodeCars(unit.carList()),
+                        RouteMap.encodeMarks(unit.markList())));
+            }
+            // The states on their own clock: five times a second, and only when they differ. A
+            // switch thrown by a route or a section taken by a train is worth seeing at once, and
+            // twenty bytes five times a second is nothing next to a picture.
+            if (marksTimer++ % 4 == 0 && owner instanceof ServerPlayer reader) {
+                byte[] next = unit.markAspects();
+                if (!java.util.Arrays.equals(next, sentAspects)) {
+                    sentAspects = next;
+                    PacketDistributor.sendToPlayer(reader, new AtcMarksPayload(pos, next));
+                }
             }
         }
         super.broadcastChanges();

@@ -229,6 +229,11 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
                             unit.stationList()));
             buffer.writeByteArray(
                     com.echorbit.railwayengineering.logic.rail.RouteMap.encodeCars(unit.carList()));
+            // The marks the picture can state: point machines and block sections. Their states
+            // follow on their own clock, as {@code AtcMarksPayload}.
+            buffer.writeByteArray(
+                    com.echorbit.railwayengineering.logic.rail.RouteMap.encodeMarks(
+                            unit.markList()));
             buffer.writeVarInt(unit.mapOrigin().getX());
             buffer.writeVarInt(unit.mapOrigin().getZ());
             buffer.writeUtf(unit.screenLabel());

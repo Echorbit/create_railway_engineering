@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.blockentity;
 
+import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.Couplers;
 import com.echorbit.railwayengineering.logic.GogglePanel;
@@ -19,6 +20,8 @@ import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -286,6 +289,28 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * would drag the picture along with it.
      */
     private List<RouteMap.Car> cars = List.of();
+
+    /**
+     * The point machines and block sections inside the picture, in the same frame as its lines.
+     *
+     * <p>Where they are travels with the picture; what state they are in does not, because a switch
+     * changes when a lever is pulled and a section changes with every wheel - both far more often
+     * than the railway is rebuilt. The two halves are kept in this order, mark by mark, and the
+     * states are sent separately against it.
+     */
+    private List<RouteMap.TrackMark> marks = List.of();
+
+    /** One state per mark above, in that order; replaced whenever it is worth telling a window. */
+    private byte[] markAspects = new byte[0];
+
+    /** The tick the states above were measured in. */
+    private long aspectsTick = Long.MIN_VALUE;
+
+    /** Whether {@link #marks} has been taken at least once since this unit loaded. */
+    private boolean marksReady;
+
+    /** How many block sections a picture may mark, nearest first. */
+    private static final int SECTION_MARKS = 40;
 
     /** Where the train was when the footprint was last pushed, so the next push is worth sending. */
     private double carSentX = Double.NaN;
@@ -723,14 +748,134 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             }
             return;
         }
-        if (!moved && java.util.Arrays.equals(next, mapData) && nextStations.equals(stations)) {
+        // The marks are taken on every pass, not only when the lines change, and they join the
+        // comparison: a machine placed beside track that was already mapped, or one broken off,
+        // changes no line at all, and a unit loaded into a world whose picture is byte-for-byte the
+        // one it saved would never take them up if they rode on the picture's own equality.
+        List<RouteMap.TrackMark> nextMarks = captureMarks(level, centre);
+        if (!moved && marksReady && java.util.Arrays.equals(next, mapData)
+                && nextStations.equals(stations) && nextMarks.equals(marks)) {
             return;
         }
         mapData = next;
         stations = nextStations;
+        marks = nextMarks;
+        marksReady = true;
+        aspectsTick = Long.MIN_VALUE;
         mapCenter = centre;
         mapEpoch++;
         sendData();
+    }
+
+    /**
+     * Everything the picture can put a state on: the point machines beside it and its block sections.
+     *
+     * <p><b>Both are taken at the same moment and in one order.</b> The window draws a state at a
+     * mark's position, so the position and the state have to be agreed on an index rather than
+     * re-found by coordinate every frame: switches first, sorted by position so that two captures of
+     * the same yard agree, then sections numbered as the partition numbers them.
+     *
+     * <p>Machines are ordered by their own coordinates rather than the registry's, which is a hash
+     * map and would give a different order - and therefore a different mark index - after a reload.
+     */
+    private List<RouteMap.TrackMark> captureMarks(Level level, BlockPos centre) {
+        List<RouteMap.TrackMark> found = new ArrayList<>();
+        List<BlockPos> machines = new ArrayList<>(PointMachineIndex.all(level).keySet());
+        machines.sort(Comparator.<BlockPos>comparingInt(pos -> pos.getX())
+                .thenComparingInt(pos -> pos.getZ()));
+        int number = 0;
+        for (BlockPos pos : machines) {
+            int dx = pos.getX() - centre.getX();
+            int dz = pos.getZ() - centre.getZ();
+            if (Math.abs(dx) > mapRadius || Math.abs(dz) > mapRadius) {
+                continue;
+            }
+            // The lamp is the machine's own answer, read from the block state it keeps it in. A
+            // machine that has been broken off is not in the registry any more; one whose chunk went
+            // away keeps its last known state rather than claiming to be dark.
+            found.add(new RouteMap.TrackMark(dx, dz, RouteMap.MARK_SWITCH,
+                    lampAt(level, pos), ++number));
+            if (found.size() >= RouteMap.MAX_MARKS) {
+                return List.copyOf(found);
+            }
+        }
+        for (BlockNetwork.Span span
+                : BlockNetwork.spans(level, centre.getX() + 0.5, centre.getZ() + 0.5,
+                        mapRadius, SECTION_MARKS)) {
+            int dx = (int) Math.round(span.x()) - centre.getX();
+            int dz = (int) Math.round(span.z()) - centre.getZ();
+            found.add(new RouteMap.TrackMark(dx, dz, RouteMap.MARK_SECTION,
+                    RouteMap.SECTION_CLEAR, span.id()));
+            if (found.size() >= RouteMap.MAX_MARKS) {
+                break;
+            }
+        }
+        return List.copyOf(found);
+    }
+
+    /**
+     * One state per mark, measured now.
+     *
+     * <p>Cheap enough to ask for several times a second and too expensive to ask for every tick: a
+     * section's state is a cache lookup, but a switch's is a block lookup and the occupancy behind
+     * either is a pass over the bogeys. Callers that push this to a window ask on a timer.
+     */
+    public byte[] markAspects() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return markAspects;
+        }
+        long now = level.getGameTime();
+        if (now == aspectsTick) {
+            return markAspects;
+        }
+        aspectsTick = now;
+        if (marks.isEmpty()) {
+            markAspects = new byte[0];
+            return markAspects;
+        }
+        Set<UUID> mine = Set.of();
+        DriverCabBlockEntity cab = cab();
+        if (cab != null) {
+            mine = Consist.of(level, cab).subLevels();
+        }
+        byte[] next = new byte[marks.size()];
+        BlockPos origin = mapOrigin();
+        for (int i = 0; i < marks.size(); i++) {
+            RouteMap.TrackMark mark = marks.get(i);
+            if (mark.kind() == RouteMap.MARK_SWITCH) {
+                next[i] = (byte) lampAt(level, origin.offset(mark.dx(), 0, mark.dz()));
+            } else {
+                next[i] = (byte) sectionAspect(level, mark.number(), mine);
+            }
+        }
+        markAspects = next;
+        return next;
+    }
+
+    /**
+     * The machine's own lamp, read from the block state it keeps it in.
+     *
+     * <p>Dark when the chunk is not loaded: the machine's last indication is not known here, and a
+     * mark that claimed to be clear because the box could not be seen would be the one wrong answer
+     * on the picture.
+     */
+    private static int lampAt(Level level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return RouteMap.SWITCH_DARK;
+        }
+        BlockState state = level.getBlockState(pos);
+        return state.getBlock() instanceof PointMachineBlock
+                ? state.getValue(PointMachineBlock.LAMP) : RouteMap.SWITCH_DARK;
+    }
+
+    /** Free, occupied by this train, occupied by somebody else, or given to this train and still empty. */
+    private static int sectionAspect(Level level, int id, Set<UUID> mine) {
+        BlockNetwork.State state = BlockNetwork.state(level, id, mine);
+        if (state.cars() > 0) {
+            return state.foreign() ? RouteMap.SECTION_OTHER : RouteMap.SECTION_MINE;
+        }
+        return BlockNetwork.held(level, id) ? RouteMap.SECTION_HELD : RouteMap.SECTION_CLEAR;
     }
 
     /**
@@ -955,6 +1100,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The consist's footprint, in offsets from the train's centre; empty until the first sample. */
     public List<RouteMap.Car> carList() {
         return cars;
+    }
+
+    /** The marks carried with the picture; the states against them are {@link #markAspects()}. */
+    public List<RouteMap.TrackMark> markList() {
+        return marks;
     }
 
     /**
@@ -2025,7 +2175,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     public AbstractContainerMenu createMenu(int id, net.minecraft.world.entity.player.Inventory
             inventory, net.minecraft.world.entity.player.Player player) {
         return new com.echorbit.railwayengineering.menu.AtcMenu(id, inventory, worldPosition, this,
-                mapData, stations, cars, mapOrigin().getX(), mapOrigin().getZ(), label, trainName,
+                mapData, stations, cars, RouteMap.encodeMarks(marks), mapOrigin().getX(),
+                mapOrigin().getZ(), label, trainName,
                 screenText, screenScroll, screenColor, carIndex, carCount, route,
                 placeList(com.echorbit.railwayengineering.menu.AtcMenu.PLACE_LIMIT));
     }

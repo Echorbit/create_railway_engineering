@@ -112,6 +112,48 @@ public final class RouteMap {
         }
     }
 
+    /**
+     * A thing beside the railway that the map draws a state for: a point machine, or a block
+     * section.
+     *
+     * <p><b>Position and state travel together but not at the same rate.</b> Where a switch or a
+     * section is only changes when the railway is rebuilt, and that is when the picture is re-cut;
+     * what state it is in changes with every wheel that rolls and every lever that is pulled. Sending
+     * both together would put the slow half on the fast path, so the mark is carried with the picture
+     * and the state is refreshed separately, in the order these marks were written.
+     */
+    public record TrackMark(int dx, int dz, int kind, int state, int number) {
+    }
+
+    /** A point machine. */
+    public static final int MARK_SWITCH = 0;
+
+    /** A block section. */
+    public static final int MARK_SECTION = 1;
+
+    /**
+     * The machine's own lamp, verbatim.
+     *
+     * <p>Not a second vocabulary: a driver standing beside the box and a dispatcher looking at the
+     * window have to read the same three states, and inventing a parallel set of words is how the
+     * two start disagreeing.
+     */
+    public static final int SWITCH_DARK = 0;
+    public static final int SWITCH_CLEAR = 1;
+    public static final int SWITCH_FAULT = 2;
+
+    /** A section nobody is standing on. */
+    public static final int SECTION_CLEAR = 0;
+
+    /** A section with one of this train's own cars on it. */
+    public static final int SECTION_MINE = 1;
+
+    /** A section somebody else's train is standing on. */
+    public static final int SECTION_OTHER = 2;
+
+    /** A section given to this train and still empty: the line ahead it has already been promised. */
+    public static final int SECTION_HELD = 3;
+
     /** An edge with the distance that decides whether it survives the budget. */
     private record Candidate(TrackGraph graph, TrackEdge edge, double distance) {
     }
@@ -477,6 +519,52 @@ public final class RouteMap {
             out.add(new Station(name, dx, dz, own));
         }
         return out;
+    }
+
+    /**
+     * Bytes per mark: two coordinates, a kind, a state and a number.
+     *
+     * <p>The number is two bytes because a section is numbered by the partition, and a large world
+     * can number more of them than a byte holds. Truncating it would not merely mislabel a chip: the
+     * state is refreshed against that number, and a wrapped one would paint the state of one block
+     * onto another.
+     */
+    private static final int BYTES_PER_MARK = 8;
+
+    /** How many marks one picture may carry; more than this would not be readable anyway. */
+    public static final int MAX_MARKS = 255;
+
+    public static byte[] encodeMarks(List<TrackMark> marks) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(VERSION);
+        int count = Math.min(marks.size(), MAX_MARKS);
+        out.write(count);
+        for (int i = 0; i < count; i++) {
+            TrackMark mark = marks.get(i);
+            writeCoord(out, mark.dx());
+            writeCoord(out, mark.dz());
+            out.write(mark.kind() & 0xFF);
+            out.write(mark.state() & 0xFF);
+            writeCoord(out, mark.number());
+        }
+        return out.toByteArray();
+    }
+
+    public static List<TrackMark> decodeMarks(byte[] data) {
+        if (data == null || data.length < 2 || data[0] != VERSION) {
+            return List.of();
+        }
+        int count = data[1] & 0xFF;
+        if (data.length < 2 + count * BYTES_PER_MARK) {
+            return List.of();
+        }
+        List<TrackMark> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            int at = 2 + i * BYTES_PER_MARK;
+            out.add(new TrackMark(readCoord(data, at), readCoord(data, at + 2),
+                    data[at + 4] & 0xFF, data[at + 5] & 0xFF, readCoord(data, at + 6)));
+        }
+        return List.copyOf(out);
     }
 
     /** Stations as NBT, for the block entity's own save. */

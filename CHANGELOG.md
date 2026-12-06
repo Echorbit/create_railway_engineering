@@ -17,6 +17,20 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **The unit's map shows the points and the block sections.** A cross marks every point machine
+  inside the picture, in the three colours of the machine's own lamp - green where the points stand
+  where they were asked to, red where they do not, quiet grey where nothing is held - so a driver
+  reading the box and a dispatcher reading the window are looking at one fact. A chip marks each
+  block section with its number, in four states: free, held by this train, held by another, and
+  granted to this train and still empty. A legend names both rows, because green and amber already
+  mean a station and a route on this map.
+
+  Positions travel with the picture, which is re-cut as the train moves; the states travel on their
+  own channel five times a second, and only when they differ, because a switch changes when a lever
+  is pulled and a section changes with every wheel - neither keeps to the picture's clock. Chips
+  appear only once a block is wider than a chip: a yard has more sections than a zoomed-out picture
+  can carry, and a field of marks is less use than none. Switches stay at every zoom.
+
 - **An automatic point machine can be aimed at its switch, and it now says so.** Right-click a SimuRail track
   switch (or the rails over the points) with the machine in hand to choose the turnout, then place
   the box; a sneak-right-click skips the choosing. Pressing the box with anything in hand walks it

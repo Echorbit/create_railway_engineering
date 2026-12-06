@@ -91,6 +91,27 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int MAP_BACK = 0xFF0B1620;
 
     /**
+     * The apparatus layer: what the points and the blocks are doing.
+     *
+     * <p><b>The switch takes the machine's own lamp colours.</b> A driver reads green on the box
+     * beside the points and the same green on the window; a third meaning invented for the map
+     * would be a second vocabulary for one fact. Dark is "nothing held", which is a state and not a
+     * fault, so it is drawn quiet rather than as a warning.
+     */
+    private static final int SWITCH_CLEAR = 0xFF57C97A;
+    private static final int SWITCH_FAULT = 0xFFE05252;
+    private static final int SWITCH_DARK = 0xFF6C7A86;
+
+    /** A section with this train on it is the colour of this train's own line. */
+    private static final int SECTION_MINE = 0xFF9BD6F2;
+    private static final int SECTION_OTHER = 0xFFE05252;
+    private static final int SECTION_HELD = 0xFFFFB347;
+    private static final int SECTION_CLEAR = 0xFF3A556B;
+
+    /** The legend's plate, dark enough to read on any part of the picture. */
+    private static final int LEGEND_BACK = 0xB2101C26;
+
+    /**
      * The chrome is translucent, because it sits on the picture rather than beside it.
      *
      * <p>A button with an opaque face would read as a hole punched in the map. At four-fifths alpha
@@ -374,6 +395,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         grid(graphics);
         track(graphics);
         route(graphics);
+        marks(graphics);
         stations(graphics);
         train(graphics);
     }
@@ -619,6 +641,114 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         vertices.addVertex(matrix, x1 + nx, y1 + ny, 0).setColor(r, g, b, a);
         vertices.addVertex(matrix, x1 - nx, y1 - ny, 0).setColor(r, g, b, a);
         vertices.addVertex(matrix, x0 - nx, y0 - ny, 0).setColor(r, g, b, a);
+    }
+
+    /**
+     * The apparatus: a cross for a point machine, a chip and a number for a block section.
+     *
+     * <p><b>Drawn after the route, before the stations.</b> A route is a plan and the points are the
+     * railway: a reader asking "will this go through" has to see both, and the route drawn last was
+     * an opaque amber line through every switch it crosses.
+     *
+     * <p><b>Sections disappear before they would turn into a field.</b> A yard has more blocks than
+     * a picture can chip at a zoomed-out scale, and a wall of marks is less informative than none -
+     * so the chips are only drawn when a block is wider than they are. Switches stay at every zoom:
+     * there are few of them, and they are what the map is for.
+     */
+    private void marks(GuiGraphics graphics) {
+        List<RouteMap.TrackMark> list = menu.marks();
+        if (list.isEmpty()) {
+            return;
+        }
+        boolean chips = zoom >= SECTION_CHIP_ZOOM;
+        for (int i = 0; i < list.size(); i++) {
+            RouteMap.TrackMark mark = list.get(i);
+            int x = Math.round(pxData(mark.dx()));
+            int y = Math.round(pyData(mark.dz()));
+            if (x < -10 || x > imageWidth + 10 || y < -10 || y > imageHeight + 10) {
+                continue;
+            }
+            if (mark.kind() == RouteMap.MARK_SWITCH) {
+                int colour = switch (menu.aspect(i)) {
+                    case RouteMap.SWITCH_CLEAR -> SWITCH_CLEAR;
+                    case RouteMap.SWITCH_FAULT -> SWITCH_FAULT;
+                    default -> SWITCH_DARK;
+                };
+                // A cross, with a dark backing: a switch sits on a line, and a mark that shares the
+                // line's colour would read as a piece of track rather than as the thing that sets it.
+                graphics.fill(x - 3, y - 3, x + 4, y + 4, MAP_BACK);
+                graphics.fill(x - 3, y, x + 4, y + 1, colour);
+                graphics.fill(x, y - 3, x + 1, y + 4, colour);
+                continue;
+            }
+            if (!chips) {
+                continue;
+            }
+            int colour = switch (menu.aspect(i)) {
+                case RouteMap.SECTION_MINE -> SECTION_MINE;
+                case RouteMap.SECTION_OTHER -> SECTION_OTHER;
+                case RouteMap.SECTION_HELD -> SECTION_HELD;
+                default -> SECTION_CLEAR;
+            };
+            graphics.fill(x - 3, y - 3, x + 4, y + 4, MAP_BACK);
+            graphics.fill(x - 2, y - 2, x + 3, y + 3, colour);
+            if (zoom >= SECTION_LABEL_ZOOM) {
+                graphics.drawString(font, "S" + mark.number(), x + 5, y - 4, colour, false);
+            }
+        }
+    }
+
+    /** Below this the block chips would overlap; only the switches are drawn. */
+    private static final float SECTION_CHIP_ZOOM = 0.62f;
+
+    /** And above this each chip is wide enough to carry its number. */
+    private static final float SECTION_LABEL_ZOOM = 1.05f;
+
+    /**
+     * What the marks mean, in one line each.
+     *
+     * <p>Colour alone is not a legend: green and amber are already the station and route colours, so
+     * a reader looking at four hues needs the words beside them. The plate keeps the words legible
+     * on the pale part of the picture without hiding much of it.
+     */
+    private void legend(GuiGraphics graphics) {
+        if (menu.marks().isEmpty()) {
+            return;
+        }
+        int x = MARGIN;
+        int y = imageHeight - BOTTOM_BAR - 24;
+        graphics.fill(x - 5, y - 5, x + LEGEND_WIDTH, y + 22, LEGEND_BACK);
+        graphics.drawString(font, Component.translatable("create_railway_engineering.atc.legend.switch"),
+                x, y, QUIET, false);
+        int at = x + 26;
+        at = chip(graphics, at, y, SWITCH_CLEAR,
+                "create_railway_engineering.atc.legend.switch.clear");
+        at = chip(graphics, at, y, SWITCH_FAULT,
+                "create_railway_engineering.atc.legend.switch.fault");
+        chip(graphics, at, y, SWITCH_DARK, "create_railway_engineering.atc.legend.switch.dark");
+
+        int row = y + 11;
+        graphics.drawString(font, Component.translatable("create_railway_engineering.atc.legend.section"),
+                x, row, QUIET, false);
+        int at2 = x + 26;
+        at2 = chip(graphics, at2, row, SECTION_MINE,
+                "create_railway_engineering.atc.legend.section.mine");
+        at2 = chip(graphics, at2, row, SECTION_OTHER,
+                "create_railway_engineering.atc.legend.section.other");
+        at2 = chip(graphics, at2, row, SECTION_HELD,
+                "create_railway_engineering.atc.legend.section.held");
+        chip(graphics, at2, row, SECTION_CLEAR, "create_railway_engineering.atc.legend.section.clear");
+    }
+
+    /** Width of the legend plate; the wider of its two rows plus its own margin. */
+    private static final int LEGEND_WIDTH = 252;
+
+    /** A colour square and its word, returning the x the next one starts at. */
+    private int chip(GuiGraphics graphics, int x, int y, int colour, String key) {
+        graphics.fill(x, y + 1, x + 5, y + 6, colour);
+        String word = Component.translatable(key).getString();
+        graphics.drawString(font, word, x + 7, y + 1, TEXT, false);
+        return x + 7 + font.width(word) + 7;
     }
 
     /** Station markers: a filled square for this mod's stops, hollow for Create's own. */
@@ -1157,6 +1287,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // see. They now go on in renderBackground, which runs first.
         compass(graphics);
         title(graphics);
+        legend(graphics);
         buttons(graphics, mouseX, mouseY);
         foot(graphics, mouseX, mouseY);
         if (listOpen) {
