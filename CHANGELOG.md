@@ -17,12 +17,14 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
-- **A point machine can be aimed at its switch, and it now says so.** Right-click a SimuRail track
+- **An automatic point machine can be aimed at its switch, and it now says so.** Right-click a SimuRail track
   switch (or the rails over the points) with the machine in hand to choose the turnout, then place
   the box; a sneak-right-click skips the choosing. Pressing the box with anything in hand walks it
   through its roads, so the machine's own item no longer tries to build a second box on top of it.
   The goggle panel reads the machine's real state: a plain block entity sent nothing to the client,
   so a machine that had just reported "bound" went on claiming it had no switch within eight blocks.
+  The block is named the automatic point machine, which distinguishes it from the track switch it
+  drives rather than naming both of them the same thing.
 
 - **The gearbox has a clutch worked by the reverser.** A centred handle previously cut only the
   output speed: the block stopped generating, but continued to republish the upstream capacity
@@ -31,6 +33,16 @@ that can say which end it is, a place for the decision to live, and stations a t
   reason. The panel names the state and the goggles explain a zero output.
 
 ### Fixed
+
+- **Automatic braking is one application instead of a burst of them.** The controller's brake
+  demand had two positions in practice - nothing, or the whole handle - because a floor put the
+  smallest correction at a sixth of the travel and a gain saturated on two and a half metres per
+  second of overspeed. It then fell back to nothing the moment the train was inside the release
+  band, where the throttle was already waiting, so the drive pulled a train the blocks were still
+  holding. The demand is proportional and gentler now, the handle travels to it at a finite rate,
+  and the throttle is only released once the brake has actually come off. The bogey's brake
+  override is also released explicitly rather than left to expire: it is a lease a couple of ticks
+  long, and a desk that merely stopped writing it kept braking while the throttle was open.
 
 - **A track walk that fails no longer wipes the map.** Create rebuilds its graphs while track is
   laid, pasted or loaded, and a walk that runs into the rebuild throws. That was reported as an empty
