@@ -28,6 +28,25 @@ that can say which end it is, a place for the decision to live, and stations a t
   itself, and two boxes deciding on their own is the disagreement the one-lead rule exists to stop.
   The unit reports what it became: `driving, authority at this end`, `driving, authority at the other
   end`, `helper, under L000001`, or the state it is stuck in.
+- **The unit has a screen instead of a cabinet front.** The model is now the console's desk with a
+  display where the instruments were: a train-number strip that scrolls behind the bezel, and the
+  railway underneath it. The strip is cut glyph by glyph rather than clipped, because a block entity
+  renderer has no scissor without taking over the frame - so a number is placed only when it falls
+  inside the glass and the panel reads as a flap display. Both halves are drawn from fields the
+  server resolves and mirrors; the client has no track graph and no coupling graph, and can work
+  neither out for itself.
+- **The track around the unit, on the glass and in a window.** The server walks Create's track graph
+  five times a minute and sends the edges near the unit as flat segments, quantised to a byte each
+  and captured through `TrackEdge.getPosition` so that curves are sampled rather than cut into their
+  chords. Edges are taken nearest first: 128 blocks of radius holds more track than the budget for
+  the glass, and the yard the engine is standing in is worth more than the far end of the line. The
+  lower half of the screen fits that picture to whatever track was actually found; pressing the
+  glass opens a window with the same picture at a larger size, a list of the stations on it, and the
+  train's own position sliding across it while the picture stands still. Stations come in two kinds -
+  this mod's stop markers and Create's - and are drawn apart because they are different promises
+  about where a train can stop. Nothing on the client reads a graph or asks a block entity anything:
+  the picture and the station list arrive in the packet that opens the window, and only the moving
+  parts travel in data slots.
 - **`/create_railway_engineering cab swap`.** Exchange the two ends of a locomotive, so the Ⅰ end is
   the one the number plate is on rather than the one the coordinates happen to put first. Gated like
   a change of ends: driving locomotive, throttle at zero, reverser centred, train standing.

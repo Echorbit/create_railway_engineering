@@ -26,5 +26,6 @@ public final class ModScreens {
         event.register(ModMenus.FREQUENCY.get(), FrequencyScreen::new);
         event.register(ModMenus.DRIVER_CAB.get(), DriverCabScreen::new);
         event.register(ModMenus.TRAIN_GEARBOX.get(), TrainGearboxScreen::new);
+        event.register(ModMenus.ATC.get(), AtcScreen::new);
     }
 }

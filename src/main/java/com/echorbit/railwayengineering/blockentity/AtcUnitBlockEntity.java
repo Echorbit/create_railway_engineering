@@ -1,18 +1,22 @@
 package com.echorbit.railwayengineering.blockentity;
 
+import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SableBogeys;
+import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -38,7 +42,8 @@ import net.minecraft.world.level.block.state.BlockState;
  * car's block map, which is a hash lookup per block, and a unit is not something a player stares at
  * for its reaction time - ten ticks is fast enough to see and slow enough to be free.
  */
-public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleInformation {
+public class AtcUnitBlockEntity extends SmartBlockEntity
+        implements IHaveGoggleInformation, net.minecraft.world.MenuProvider {
 
     /** How often the unit re-checks its place in the car, in ticks. */
     private static final int CHECK_PERIOD = 10;
@@ -46,6 +51,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
     private static final String TAG_STATUS = "atcStatus";
     private static final String TAG_ROLE = "atcRole";
     private static final String TAG_LEAD = "atcLead";
+    private static final String TAG_LABEL = "atcLabel";
+    private static final String TAG_CAR_INDEX = "atcCar";
+    private static final String TAG_CAR_COUNT = "atcCars";
+    private static final String TAG_MAP = "atcMap";
+    private static final String TAG_STATIONS = "atcStations";
+
+    /** How often the track picture is rebuilt, in ticks. Track does not move; five seconds is plenty. */
+    private static final int MAP_PERIOD = 100;
+
+    /** Longest train-number strip sent to clients, in characters. */
+    private static final int LABEL_MAX = 96;
 
     /** No answer yet, or no console to answer for. */
     private static final int ROLE_NONE = 0;
@@ -91,12 +107,39 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
     /** The driving locomotive's name when this unit is on a helper; empty otherwise. */
     private String roleLead = "";
 
+    /** The train-number strip on the screen: every car's number, in consist order, space-separated. */
+    private String label = "";
+
+    /** Which of those cars is the driving one, counted from zero. */
+    private int carIndex;
+
+    /** How many cars the strip stands for; at least one. */
+    private int carCount = 1;
+
+    /**
+     * The track around this unit, as flat segments: a version byte, then four signed bytes per
+     * segment. Built here and mirrored, because the client has no track graph to draw from.
+     */
+    private byte[] mapData = RouteMap.EMPTY;
+
+    /** Stations inside the picture, nearest first. Same reason as the picture. */
+    private List<RouteMap.Station> stations = List.of();
+
+    /** Ticks until the picture is rebuilt. */
+    private int mapTimer;
+
+    /** The measured speed carried to the window, refreshed with the role rather than every tick. */
+    private double shownSpeed = Double.NaN;
+
     /** Last state pushed to watching clients; null until the first push. */
     private Status sent;
 
     /** Last role and lead name pushed, so a change also pushes. */
     private int sentRole = ROLE_NONE;
     private String sentLead = "";
+    private String sentLabel = "";
+    private int sentCar;
+    private int sentCars = 1;
 
     private int checkTimer;
 
@@ -114,6 +157,59 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         return status == Status.OK;
     }
 
+    /** The train-number strip the screen scrolls; empty until the consist is resolved. */
+    public String screenLabel() {
+        return label;
+    }
+
+    /** Which car of the strip drives, counted from zero. */
+    public int screenCar() {
+        return carIndex;
+    }
+
+    /** How many cars the strip stands for; at least one. */
+    public int screenCars() {
+        return carCount;
+    }
+
+    /** The track picture, as bytes; empty until the first capture. */
+    public byte[] mapBytes() {
+        return mapData;
+    }
+
+    /** The stations inside the picture, nearest first. */
+    public List<RouteMap.Station> stationList() {
+        return stations;
+    }
+
+    /** Where the picture was taken from: the offsets in it are relative to this block. */
+    public BlockPos mapOrigin() {
+        return worldPosition;
+    }
+
+    /** Measured speed of the train this unit stands on, blocks per second; NaN when unreadable. */
+    public double speedMps() {
+        // Cached rather than asked for: the answer needs the car's block map and the consist, and
+        // the window asks for it once a tick. Ten ticks of lag on a speed readout is invisible;
+        // walking the sub-level's block map every tick is not.
+        return shownSpeed;
+    }
+
+    /** The role as a small number, for the window's data slot. */
+    public int roleIndex() {
+        return role;
+    }
+
+    /** The status as a small number, for the window's data slot. */
+    public int statusIndex() {
+        return status.ordinal();
+    }
+
+    /** The lead locomotive's name when this unit is on a helper; empty otherwise. */
+    public String roleLeadName() {
+        return roleLead;
+    }
+
     @Override
     public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
         // None. The unit has nothing to delegate yet; the automatic side will hang off this entity.
@@ -125,6 +221,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
             check(level);
+            refreshMap();
         }
     }
 
@@ -139,6 +236,28 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
             checkTimer = 0;
             check(level);
         }
+        if (++mapTimer >= MAP_PERIOD) {
+            mapTimer = 0;
+            refreshMap();
+        }
+    }
+
+    /**
+     * Rebuild the track picture if the track around this unit changed.
+     *
+     * <p>The comparison is the point: the walk itself is cheap, but pushing half a kilobyte of
+     * segments to every watching client four times a minute when nothing has been built would be a
+     * leak. Laying one piece of track already changes the picture, so no separate version is kept.
+     */
+    private void refreshMap() {
+        byte[] next = RouteMap.capture(worldPosition);
+        List<RouteMap.Station> nextStations = RouteMap.stations(worldPosition);
+        if (java.util.Arrays.equals(next, mapData) && nextStations.equals(stations)) {
+            return;
+        }
+        mapData = next;
+        stations = nextStations;
+        sendData();
     }
 
     /**
@@ -160,10 +279,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         }
         status = next;
         refreshRole(next, cab);
-        if (next != sent || role != sentRole || !roleLead.equals(sentLead)) {
+        if (next != sent || role != sentRole || !roleLead.equals(sentLead)
+                || carIndex != sentCar || carCount != sentCars || !label.equals(sentLabel)) {
             sent = next;
             sentRole = role;
             sentLead = roleLead;
+            sentLabel = label;
+            sentCar = carIndex;
+            sentCars = carCount;
             sendData();
         }
     }
@@ -174,20 +297,59 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
      * <p>A duplicate unit answers nothing. It is not the box the locomotive listens to, and if it
      * also reported the train's role the player would see two units on one engine both claiming to
      * be in charge - the exact confusion the uniqueness rule exists to prevent.
+     *
+     * <p>The same pass ends up with what the screen shows: the consist's train numbers in order, and
+     * which of them drives. Both are worked out here rather than on the client because the client has
+     * no coupling graph; the strip and the car strip on the glass are mirror images of these fields.
      */
     private void refreshRole(Status state, DriverCabBlockEntity cab) {
         int next = ROLE_NONE;
         String lead = "";
-        if (state == Status.OK && cab != null) {
+        String strip = "";
+        int index = 0;
+        int count = 1;
+        Level level = getLevel();
+        if (state == Status.OK && cab != null && level != null) {
+            Consist.Info info = Consist.of(level, cab);
             if (cab.onLeadLocomotive()) {
                 next = cab.isActiveEnd() ? ROLE_LEAD_HERE : ROLE_LEAD_FAR;
             } else {
                 next = ROLE_HELPER;
                 lead = cab.leadNumber();
             }
+            // One entry per machine, in the order the consist lists them: a double-ended engine has
+            // two desks and one number, and listing it twice would show a train longer than it is.
+            java.util.LinkedHashMap<UUID, String> cars = new java.util.LinkedHashMap<>();
+            for (DriverCabBlockEntity one : info.cabs()) {
+                UUID car = info.cars().get(one);
+                if (car == null || cars.containsKey(car)) {
+                    continue;
+                }
+                String name = one.displayTrainName();
+                cars.put(car, name.isEmpty() ? "?" : name);
+            }
+            UUID driving = info.lead() == null ? null : info.cars().get(info.lead());
+            StringBuilder text = new StringBuilder();
+            int at = 0;
+            for (Map.Entry<UUID, String> entry : cars.entrySet()) {
+                if (!text.isEmpty()) {
+                    text.append("   ");
+                }
+                text.append(entry.getValue());
+                if (entry.getKey().equals(driving)) {
+                    index = at;
+                }
+                at++;
+            }
+            count = Math.max(1, cars.size());
+            strip = text.length() > LABEL_MAX ? text.substring(0, LABEL_MAX) : text.toString();
         }
         role = next;
         roleLead = lead;
+        label = strip;
+        carIndex = index;
+        carCount = count;
+        shownSpeed = cab == null ? Double.NaN : cab.actualMps();
     }
 
     /** Whether no other unit on this locomotive comes before this one by position. */
@@ -310,6 +472,26 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         return true;
     }
 
+    /**
+     * Open the window that shows the picture.
+     *
+     * <p>The picture and the station list travel in the open packet, not in the block entity's
+     * update stream: they are the largest thing this block knows, they change only when somebody
+     * lays track, and the window only needs the version that was current when it opened. Everything
+     * that moves afterwards goes in data slots instead.
+     */
+    @Override
+    public AbstractContainerMenu createMenu(int id, net.minecraft.world.entity.player.Inventory
+            inventory, net.minecraft.world.entity.player.Player player) {
+        return new com.echorbit.railwayengineering.menu.AtcMenu(id, inventory, worldPosition, this,
+                mapData, stations, label, carIndex, carCount);
+    }
+
+    @Override
+    public Component getDisplayName() {
+        return Component.translatable("create_railway_engineering.atc.window.title");
+    }
+
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(tag, registries, clientPacket);
@@ -318,6 +500,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         tag.putString(TAG_STATUS, status.key());
         tag.putInt(TAG_ROLE, role);
         tag.putString(TAG_LEAD, roleLead);
+        tag.putString(TAG_LABEL, label);
+        tag.putInt(TAG_CAR_INDEX, carIndex);
+        tag.putInt(TAG_CAR_COUNT, carCount);
+        tag.putByteArray(TAG_MAP, mapData);
+        tag.put(TAG_STATIONS, RouteMap.writeStations(stations));
     }
 
     @Override
@@ -326,9 +513,19 @@ public class AtcUnitBlockEntity extends SmartBlockEntity implements IHaveGoggleI
         status = parseStatus(tag.getString(TAG_STATUS));
         role = tag.getInt(TAG_ROLE);
         roleLead = tag.getString(TAG_LEAD);
+        label = tag.getString(TAG_LABEL);
+        carIndex = tag.getInt(TAG_CAR_INDEX);
+        carCount = Math.max(1, tag.getInt(TAG_CAR_COUNT));
+        mapData = tag.contains(TAG_MAP) ? tag.getByteArray(TAG_MAP) : RouteMap.EMPTY;
+        stations = tag.contains(TAG_STATIONS)
+                ? RouteMap.readStations(tag.getList(TAG_STATIONS, net.minecraft.nbt.Tag.TAG_COMPOUND))
+                : List.of();
         sent = status;
         sentRole = role;
         sentLead = roleLead;
+        sentLabel = label;
+        sentCar = carIndex;
+        sentCars = carCount;
     }
 
     private static Status parseStatus(String key) {

@@ -45,6 +45,15 @@ public final class ModMenus {
             MENUS.register("train_gearbox",
                     () -> IMenuTypeExtension.create(TrainGearboxMenu::fromNetwork));
 
+    /**
+     * ATC window: the track picture and the stations on it. No slots; the picture arrives in the
+     * open packet because it is too large for a data slot and too slow-changing to need one.
+     */
+    public static final DeferredHolder<MenuType<?>, MenuType<com.echorbit.railwayengineering.menu.AtcMenu>> ATC =
+            MENUS.register("atc",
+                    () -> IMenuTypeExtension.create(
+                            com.echorbit.railwayengineering.menu.AtcMenu::fromNetwork));
+
     private ModMenus() {
     }
 }

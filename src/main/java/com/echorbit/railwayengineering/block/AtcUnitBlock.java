@@ -85,12 +85,14 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
     }
 
     /**
-     * Press the unit: put this locomotive in charge, or say why it cannot.
+     * Press the unit: read its window, or put this locomotive in charge.
      *
-     * <p>The press is the same act as the key on the console - the unit has no claim of its own and
-     * routes through the console's checked path - so a train taken over here behaves exactly like a
-     * train taken over by hand, interlocks included. What the player reads afterwards is the unit's
-     * own one line: driving here, driving at the far end, or somebody else's helper.
+     * <p><b>Two answers on one face.</b> The screen is the window: pressing it opens the picture of
+     * the track, because that is what a screen is for and what a player aims at when they want to
+     * look at the railway. The rest of the cabinet is the takeover: pressing it is the same act as
+     * the key on the console, routed through the console's checked path, so the unit never holds a
+     * claim of its own. Aiming at the glass separates the two without a shift-click, a mode or a
+     * second block.
      */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
@@ -102,6 +104,11 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
         if (unit == null) {
             return InteractionResult.PASS;
         }
+        if (onScreen(state, pos, hit) && player instanceof net.minecraft.server.level.ServerPlayer
+                server) {
+            openWindow(server, unit, pos);
+            return InteractionResult.SUCCESS;
+        }
         String refusal = unit.requestLead();
         player.displayClientMessage(unit.readout().copy().withStyle(ChatFormatting.GRAY), true);
         if (refusal != null) {
@@ -109,6 +116,45 @@ public class AtcUnitBlock extends FacingBlock implements IBE<AtcUnitBlockEntity>
                     .withStyle(ChatFormatting.GRAY), false);
         }
         return InteractionResult.SUCCESS;
+    }
+
+    /**
+     * Whether the ray landed on the glass rather than the cabinet.
+     *
+     * <p>The hit is turned back into model space with the console's own transform, then compared
+     * against the display's place on the model. A hit that is not inside this block at all counts as
+     * the cabinet: a sub-level and the world it is drawn in are two coordinate spaces, and if a
+     * client hands back a point from the other one, "take the train" is the answer that does not
+     * depend on knowing which space it was.
+     */
+    private static boolean onScreen(BlockState state, BlockPos pos, BlockHitResult hit) {
+        double x = hit.getLocation().x - pos.getX();
+        double y = hit.getLocation().y - pos.getY();
+        double z = hit.getLocation().z - pos.getZ();
+        if (x < -0.5 || x > 1.5 || y < -0.5 || y > 1.5 || z < -0.5 || z > 1.5) {
+            return false;
+        }
+        net.minecraft.core.Direction facing = state.getValue(FACING);
+        float modelZ = com.echorbit.railwayengineering.logic.CabPanel.toModelZ(facing, x, z);
+        float modelY = (float) (y * 16.0);
+        // The bezel starts at the desk top and the whole glass is set back behind it.
+        return modelY >= 8.2f && modelZ >= 11.4f;
+    }
+
+    /** Send the window: the picture once, because it changes only when track is laid. */
+    private static void openWindow(net.minecraft.server.level.ServerPlayer server,
+                                   AtcUnitBlockEntity unit, BlockPos pos) {
+        server.openMenu(unit, buffer -> {
+            // Keep this order in step with AtcMenu.fromNetwork.
+            buffer.writeBlockPos(pos);
+            buffer.writeByteArray(unit.mapBytes());
+            buffer.writeByteArray(
+                    com.echorbit.railwayengineering.logic.rail.RouteMap.encodeStations(
+                            unit.stationList()));
+            buffer.writeUtf(unit.screenLabel());
+            buffer.writeVarInt(unit.screenCar());
+            buffer.writeVarInt(unit.screenCars());
+        });
     }
 
     /**
