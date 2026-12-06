@@ -8,6 +8,8 @@ import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
+import com.echorbit.railwayengineering.menu.AtcMenu;
+import com.echorbit.railwayengineering.network.AtcConsistPayload;
 import com.echorbit.railwayengineering.network.AtcMotionPayload;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
@@ -23,6 +25,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -903,6 +906,212 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * follows. Re-planning on start would mean the destination could differ from the line the
      * dispatcher is looking at, which is the one thing the picture and the drive must not do.
      */
+    /**
+     * This train's cars, front to back, with what each one is doing.
+     *
+     * <p><b>Why the whole train and not the engines.</b> "Which of these is pulling" and "which of
+     * these is dead weight" are the same question asked twice, and a list of locomotives answers
+     * only the first. Every car appears, so the wagons are counted as wagons rather than being
+     * invisible between the entries that matter.
+     *
+     * <p><b>Front to back is measured, not stored.</b> The coupling graph says who touches whom and
+     * nothing about order, so it is walked outward from the lead's car, one ring at a time, and each
+     * ring is sorted by distance from where the lead stands. That puts the train roughly in the
+     * order a driver would walk it, which is the order a dispatcher expects to read. A true ordering
+     * along the rails needs the direction the cars are facing, and that is a separate job.
+     */
+    private List<ConsistRow> listConsist(Level level) {
+        List<ConsistRow> rows = new java.util.ArrayList<>();
+        DriverCabBlockEntity desk = cab();
+        if (desk == null) {
+            return rows;
+        }
+        Consist.Info info = Consist.of(level, desk);
+        DriverCabBlockEntity lead = info.lead();
+        Map<UUID, DriverCabBlockEntity> engineByCar = new java.util.HashMap<>();
+        for (DriverCabBlockEntity engine : info.engines()) {
+            UUID car = info.cars().get(engine);
+            if (car != null) {
+                engineByCar.put(car, engine);
+            }
+        }
+        UUID leadCar = lead == null ? null : info.cars().get(lead);
+        for (UUID car : orderCars(level, info, leadCar)) {
+            DriverCabBlockEntity engine = engineByCar.get(car);
+            byte kind;
+            String name = "";
+            if (engine == null) {
+                kind = AtcConsistPayload.WAGON;
+            } else {
+                name = engine.displayName();
+                if (leadCar != null && leadCar.equals(car)) {
+                    kind = AtcConsistPayload.LEAD;
+                } else if (engine.tractionCut()) {
+                    kind = AtcConsistPayload.HELPER_CUT;
+                } else if (engine.hasTraction()) {
+                    kind = AtcConsistPayload.HELPER;
+                } else {
+                    // A cab with no drive line behind it. Reported as what it is rather than as an
+                    // engine that will not pull: the switch the window would offer has nothing to
+                    // switch in.
+                    kind = AtcConsistPayload.HELPER_DEAD;
+                }
+            }
+            rows.add(new ConsistRow(name == null ? "" : name, kind, car));
+        }
+        return rows;
+    }
+
+    /** One line of the consist list: what to print, what it is, and which car it is. */
+    private record ConsistRow(String name, byte kind, UUID car) {
+    }
+
+    /**
+     * The cars of this consist, starting at the lead and working outward.
+     *
+     * <p>Ring by ring over the coupling graph, each ring sorted by how far the car's bogeys stand
+     * from the lead's. Distance is measured in the world, because plot coordinates from different
+     * cars mean nothing to each other - two cars whose plots overlap are nowhere near each other on
+     * the rails.
+     */
+    private List<UUID> orderCars(Level level, Consist.Info info, UUID start) {
+        List<UUID> ordered = new java.util.ArrayList<>();
+        if (start == null || info.subLevels().isEmpty()) {
+            ordered.addAll(info.subLevels());
+            return ordered;
+        }
+        Map<UUID, java.util.Set<UUID>> links = SableBogeys.couplerLinks(level);
+        Map<UUID, double[]> centres = new java.util.HashMap<>();
+        for (UUID car : info.subLevels()) {
+            List<SableBogeys.Bogey> bogeys = SableBogeys.inCar(level, car);
+            if (bogeys.isEmpty()) {
+                continue;
+            }
+            double x = 0;
+            double z = 0;
+            for (SableBogeys.Bogey bogey : bogeys) {
+                x += bogey.x();
+                z += bogey.z();
+            }
+            centres.put(car, new double[]{x / bogeys.size(), z / bogeys.size()});
+        }
+        double[] origin = centres.getOrDefault(start, new double[]{0, 0});
+        java.util.Set<UUID> seen = new java.util.HashSet<>();
+        List<UUID> ring = new java.util.ArrayList<>();
+        ring.add(start);
+        seen.add(start);
+        while (!ring.isEmpty()) {
+            ring.sort(java.util.Comparator.comparingDouble(car -> {
+                double[] at = centres.get(car);
+                if (at == null) {
+                    return Double.MAX_VALUE;
+                }
+                double dx = at[0] - origin[0];
+                double dz = at[1] - origin[1];
+                return dx * dx + dz * dz;
+            }));
+            List<UUID> next = new java.util.ArrayList<>();
+            for (UUID car : ring) {
+                ordered.add(car);
+                for (UUID neighbour : links.getOrDefault(car, java.util.Set.of())) {
+                    if (!seen.contains(neighbour) && info.subLevels().contains(neighbour)) {
+                        seen.add(neighbour);
+                        next.add(neighbour);
+                    }
+                }
+            }
+            ring = next;
+        }
+        // A car the coupling graph did not reach - a sub-level that was not listed yet - still
+        // belongs to the train, and leaving it out of the list would be a wagon the dispatcher
+        // cannot see.
+        for (UUID car : info.subLevels()) {
+            if (!seen.contains(car)) {
+                ordered.add(car);
+            }
+        }
+        return ordered;
+    }
+
+    /**
+     * Send the consist list to every window looking at this unit.
+     *
+     * <p>Called when the answer can have changed - a window opened, an engine switched, a run
+     * started or ended - rather than on a timer. The walk is a coupling graph and a bogey sweep per
+     * car, which is cheap once and wasteful twenty times a second.
+     */
+    public void sendConsist() {
+        Level level = getLevel();
+        if (!(level instanceof ServerLevel server)) {
+            return;
+        }
+        List<ConsistRow> rows = listConsist(level);
+        if (rows.isEmpty()) {
+            return;
+        }
+        List<String> names = new java.util.ArrayList<>();
+        List<Byte> kinds = new java.util.ArrayList<>();
+        for (ConsistRow row : rows) {
+            names.add(row.name());
+            kinds.add(row.kind());
+        }
+        AtcConsistPayload payload = new AtcConsistPayload(worldPosition, names, kinds);
+        for (ServerPlayer player : server.players()) {
+            if (player.containerMenu instanceof AtcMenu atc && atc.pos().equals(worldPosition)) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+        }
+    }
+
+    /**
+     * Switch one of this train's engines in or out.
+     *
+     * <p><b>Checked against a list rebuilt here, not against the one the window was showing.</b>
+     * The index means "the car at this place in the train", and the train can be shunted while a
+     * window is open; resolving it against a fresh list is what stops the wrong engine being cut.
+     *
+     * <p><b>The lead cannot be switched out from its own window.</b> Allowing it would leave a train
+     * whose only engine is isolated, with the one symptom being that it will not move - and the
+     * console that would explain why is the same console that did it. Switching the authority to
+     * another engine is a job for the key, not for this list.
+     */
+    public String setTractionCut(int index, boolean cut, Player player) {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return "create_railway_engineering.atc.refused.state";
+        }
+        DriverCabBlockEntity desk = cab();
+        if (desk == null) {
+            return "create_railway_engineering.atc.refused.noCab";
+        }
+        Consist.Info info = Consist.of(level, desk);
+        DriverCabBlockEntity lead = info.lead();
+        if (lead == null || !lead.permitted(player)) {
+            return "create_railway_engineering.cab.refused.key";
+        }
+        List<ConsistRow> rows = listConsist(level);
+        if (index < 0 || index >= rows.size()) {
+            return "create_railway_engineering.atc.consist.refused.index";
+        }
+        UUID car = rows.get(index).car();
+        DriverCabBlockEntity engine = null;
+        for (DriverCabBlockEntity candidate : info.engines()) {
+            if (car.equals(info.cars().get(candidate))) {
+                engine = candidate;
+                break;
+            }
+        }
+        if (engine == null) {
+            return "create_railway_engineering.atc.consist.refused.noEngine";
+        }
+        if (engine == info.engineOf(lead)) {
+            return "create_railway_engineering.atc.consist.refused.lead";
+        }
+        engine.applyTractionCut(cut);
+        sendConsist();
+        return null;
+    }
+
     public String startAuto() {
         if (status != Status.OK) {
             return "create_railway_engineering.atc.refused.state";

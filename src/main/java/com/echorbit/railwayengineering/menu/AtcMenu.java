@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.menu;
 
 import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
+import com.echorbit.railwayengineering.client.AtcConsistCache;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.logic.rail.StationPoint;
@@ -76,6 +77,9 @@ public class AtcMenu extends AbstractContainerMenu {
 
     /** Server side only; null on the client, which has no block entity to ask. */
     private final AtcUnitBlockEntity unit;
+
+    /** Ticks until the consist list is sent again; see {@link #broadcastChanges}. */
+    private int consistTimer;
 
     /** Server side only, for reporting a refusal and for sending the picture as it is re-cut. */
     private final Player owner;
@@ -400,6 +404,29 @@ public class AtcMenu extends AbstractContainerMenu {
     }
 
     /**
+     * Switch one of the train's engines in or out, from this window.
+     *
+     * <p>The index is resolved against a list rebuilt on the spot rather than against whatever the
+     * client was looking at. A window left open while the train was shunted would otherwise switch
+     * out whichever engine now happens to sit at that position in a list the player never saw.
+     */
+    public void setTractionCut(Player player, int index, boolean cut) {
+        if (unit == null) {
+            return;
+        }
+        String refusal = unit.setTractionCut(index, cut, player);
+        if (refusal != null && !refusal.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable(refusal).withStyle(ChatFormatting.YELLOW), true);
+        }
+    }
+
+    /** The train's engines, as the window was last told. Empty until the first list arrives. */
+    public AtcConsistCache.State consist() {
+        return AtcConsistCache.get(pos());
+    }
+
+    /**
      * Apply the glass settings from this window.
      *
      * <p>The unit clamps and stores; the menu only passes the ask along after checking that the
@@ -473,6 +500,13 @@ public class AtcMenu extends AbstractContainerMenu {
     @Override
     public void broadcastChanges() {
         if (unit != null) {
+            // The train can be shunted while the window is open, and nothing announces it: a
+            // coupling is a physics constraint rather than a block change, so there is no event to
+            // hang the refresh on. Once a second is fast enough for a list a person reads, and the
+            // walk is over loaded cars only.
+            if (consistTimer++ % 20 == 0) {
+                unit.sendConsist();
+            }
             // Only the moving parts go in slots; the picture travels on its own clock, below.
             data.set(DATA_TRAIN_X, unit.trainX());
             data.set(DATA_TRAIN_Z, unit.trainZ());

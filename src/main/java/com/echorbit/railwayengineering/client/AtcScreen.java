@@ -5,7 +5,9 @@ import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.menu.AtcMenu;
+import com.echorbit.railwayengineering.client.AtcConsistCache;
 import com.echorbit.railwayengineering.network.AtcCommandPayload;
+import com.echorbit.railwayengineering.network.AtcConsistCommandPayload;
 import com.echorbit.railwayengineering.network.AtcPlanPayload;
 import com.echorbit.railwayengineering.network.AtcScreenPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
@@ -125,6 +127,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int ICON_OUT = 5;
     private static final int ICON_FIT = 6;
     private static final int ICON_GLASS = 7;
+    private static final int ICON_CARS = 8;
 
     private static final String[] ICON_KEYS = {
             "create_railway_engineering.atc.window.lead",
@@ -134,7 +137,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             "create_railway_engineering.atc.window.zoom.in",
             "create_railway_engineering.atc.window.zoom.out",
             "create_railway_engineering.atc.window.recentre",
-            "create_railway_engineering.atc.window.glass"};
+            "create_railway_engineering.atc.window.glass",
+            "create_railway_engineering.atc.window.consist"};
 
     /**
      * The pass times the glass panel cycles through, in milliseconds; 0 holds the text still.
@@ -152,6 +156,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     /** The glass settings panel: its size, and how tall one row of it is. */
     private static final int GLASS_W = 232;
     private static final int GLASS_H = 116;
+
+    /** One row of the car list, in pixels: tight enough for a long train, tall enough to click. */
+    private static final int CARS_STEP = 11;
+
+    /** An engine that is switched out: amber, the same warning colour a held run uses. */
+    private static final int ISOLATED = 0xFFE0A33A;
     private static final int GLASS_ROW = 18;
     private static final int SWATCH = 14;
 
@@ -241,6 +251,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     /** The glass panel: open or not, its field, and the two settings the field does not carry. */
     private boolean glassOpen;
+
+    /** Whether the train's car list is open over the picture. */
+    private boolean carsOpen;
     private EditBox glassField;
     private int glassScroll;
     private int glassColor;
@@ -711,6 +724,132 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * full-screen map is that the map continues behind everything, and a modal would hide the
      * railway while the colour was being chosen.
      */
+    /** Where the car list sits: down the left edge, under the buttons. */
+    private int[] carsRect(int rows) {
+        int width = 190;
+        int height = 18 + Math.max(1, rows) * CARS_STEP + 4;
+        height = Math.min(height, imageHeight - TOP_BAR - BOTTOM_BAR - 12);
+        return new int[]{MARGIN, TOP_BAR + 8, width, height};
+    }
+
+    /**
+     * The whole train, front to back, with a switch on every engine.
+     *
+     * <p><b>Why the wagons are listed too.</b> A dispatcher asking "what is this train" and "what
+     * can I switch" are asking one question: an engine that is a helper is only a helper because it
+     * is not a wagon, and the wagons are what make that visible. Blank lines between the engines
+     * would leave the length of the train a guess.
+     *
+     * <p><b>The lead has no switch.</b> Cutting the lead out from its own window would leave a
+     * train with no engine pulling it and no console able to say why - the one control in this list
+     * that is refused by the panel rather than by the server.
+     */
+    private void carsPanel(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (!carsOpen) {
+            return;
+        }
+        AtcConsistCache.State state = menu.consist();
+        int rows = state == null ? 0 : state.size();
+        int[] rect = carsRect(rows);
+        int x = rect[0];
+        int y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        graphics.fill(x - 1, y - 1, x + width + 1, y + height + 1, OUTLINE);
+        graphics.fill(x, y, x + width, y + height, FACE);
+        graphics.fill(x, y, x + width, y + 15, FACE_LIGHT);
+        graphics.fill(x, y + 15, x + width, y + 16, EDGE);
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.consist.title"), x + 6, y + 4, TEXT, false);
+        // Close, in the corner every other panel in this window uses.
+        boolean shut = isOver(x + width - 12, y, 12, 13, mouseX, mouseY);
+        graphics.fill(x + width - 12, y + 4, x + width - 5, y + 5, shut ? ACCENT : QUIET);
+        graphics.fill(x + width - 9, y + 1, x + width - 8, y + 8, shut ? ACCENT : QUIET);
+        if (rows == 0) {
+            graphics.drawString(font, Component.translatable(
+                    "create_railway_engineering.atc.consist.empty"), x + 6, y + 20, QUIET, false);
+            return;
+        }
+        for (int i = 0; i < rows; i++) {
+            int rowY = y + 17 + i * CARS_STEP;
+            if (rowY + CARS_STEP > y + height) {
+                break;
+            }
+            byte kind = state.kind(i);
+            String name = state.name(i);
+            if (name.isEmpty()) {
+                name = Component.translatable(
+                        "create_railway_engineering.atc.consist.wagon").getString();
+            }
+            int colour = switch (kind) {
+                case AtcConsistCache.LEAD -> ACCENT;
+                case AtcConsistCache.HELPER_CUT -> ISOLATED;
+                case AtcConsistCache.HELPER_DEAD -> QUIET;
+                default -> TEXT;
+            };
+            graphics.drawString(font, (i + 1) + "  " + name, x + 6, rowY + 1, colour, false);
+            int bx = x + width - 44;
+            if (kind == AtcConsistCache.HELPER || kind == AtcConsistCache.HELPER_CUT) {
+                boolean hover = isOver(bx, rowY, 38, CARS_STEP - 1, mouseX, mouseY);
+                graphics.fill(bx, rowY, bx + 38, rowY + CARS_STEP - 1,
+                        hover ? FACE_LIGHT : FACE_DEEP);
+                graphics.fill(bx, rowY, bx + 38, rowY + 1, hover ? ACCENT : EDGE);
+                String label = Component.translatable(kind == AtcConsistCache.HELPER_CUT
+                        ? "create_railway_engineering.atc.consist.cut.in"
+                        : "create_railway_engineering.atc.consist.cut.out").getString();
+                graphics.drawString(font, label, bx + 3, rowY + 1, hover ? TEXT : QUIET, false);
+            } else if (kind == AtcConsistCache.LEAD) {
+                graphics.drawString(font, Component.translatable(
+                        "create_railway_engineering.atc.consist.lead"), bx, rowY + 1, QUIET,
+                        false);
+            } else if (kind == AtcConsistCache.HELPER_DEAD) {
+                // A cab on a wagon: worth saying out loud, because the engine the player expected
+                // to help is the one car that cannot.
+                graphics.drawString(font, Component.translatable(
+                        "create_railway_engineering.atc.consist.nodrive"), bx, rowY + 1, QUIET,
+                        false);
+            }
+        }
+    }
+
+    /** Whether a click landed on the car list; a switch, the close box, or the frame itself. */
+    private boolean carsClick(double mouseX, double mouseY) {
+        AtcConsistCache.State state = menu.consist();
+        int rows = state == null ? 0 : state.size();
+        int[] rect = carsRect(rows);
+        int x = rect[0];
+        int y = rect[1];
+        int width = rect[2];
+        int height = rect[3];
+        if (!isOver(x - 1, y - 1, width + 2, height + 2, mouseX, mouseY)) {
+            return false;
+        }
+        if (isOver(x + width - 12, y, 12, 13, mouseX, mouseY)) {
+            carsOpen = false;
+            return true;
+        }
+        if (state == null) {
+            return true;
+        }
+        for (int i = 0; i < state.size(); i++) {
+            int rowY = y + 17 + i * CARS_STEP;
+            if (rowY + CARS_STEP > y + height) {
+                break;
+            }
+            if (!isOver(x + width - 44, rowY, 38, CARS_STEP - 1, mouseX, mouseY)) {
+                continue;
+            }
+            if (state.isEngine(i)) {
+                // The server resolves this index against a list it rebuilds, so a stale window
+                // switches nothing rather than switching the wrong engine.
+                boolean cut = state.kind(i) == AtcConsistCache.HELPER_CUT;
+                AtcConsistCommandPayload.sendToServer(menu.pos(), i, !cut);
+            }
+            return true;
+        }
+        return true;
+    }
+
     private void glassPanel(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         if (!glassOpen) {
             return;
@@ -889,6 +1028,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // Last, and over everything: a panel that the map can draw across is a panel that cannot be
         // read. It also has to be able to close on a press anywhere else, which the click order
         // above gives it.
+        // Before the glass panel: the glass is a modal strip and has to be able to sit over it.
+        carsPanel(graphics, mouseX, mouseY);
         glassPanel(graphics, mouseX, mouseY, partialTick);
     }
 
@@ -1111,6 +1252,13 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(cx - 4, cy - 4, cx - 3, cy + 4, colour);
                 graphics.fill(cx + 3, cy - 4, cx + 4, cy + 4, colour);
                 graphics.fill(cx - 1, cy - 1, cx + 2, cy + 2, colour);
+            }
+            case ICON_CARS -> {
+                // Three short blocks riding one line: the glyph for "the whole train".
+                graphics.fill(cx - 5, cy + 2, cx + 6, cy + 3, colour);
+                graphics.fill(cx - 5, cy - 3, cx - 2, cy + 1, colour);
+                graphics.fill(cx - 1, cy - 1, cx + 2, cy + 1, colour);
+                graphics.fill(cx + 3, cy - 3, cx + 6, cy + 1, colour);
             }
             default -> {
             }
@@ -1356,6 +1504,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             if (listOpen && listClick(mouseX, mouseY)) {
                 return true;
             }
+            if (carsOpen && carsClick(mouseX, mouseY)) {
+                return true;
+            }
             // Everything else is the picture. A press on it may become a drag; whether it also
             // picks a station is decided when the button comes back up, so a reader who panned
             // gets no stray pick.
@@ -1407,6 +1558,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             case ICON_LEAD -> AtcCommandPayload.sendToServer(menu.pos(),
                     AtcCommandPayload.TAKE_LEAD);
             case ICON_LIST -> listOpen = !listOpen;
+            case ICON_CARS -> carsOpen = !carsOpen;
             case ICON_ROUTE -> AtcPlanPayload.sendToServer(menu.pos(), pickedName);
             case ICON_DRIVE -> AtcCommandPayload.sendToServer(menu.pos(),
                     AtcCommandPayload.TOGGLE_AUTO);

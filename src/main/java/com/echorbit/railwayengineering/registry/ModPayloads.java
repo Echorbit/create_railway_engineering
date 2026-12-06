@@ -7,6 +7,8 @@ import com.echorbit.railwayengineering.network.AtcPlanPayload;
 import com.echorbit.railwayengineering.network.AtcRoutePayload;
 import com.echorbit.railwayengineering.network.AtcScreenPayload;
 import com.echorbit.railwayengineering.network.AtcMapRadiusPayload;
+import com.echorbit.railwayengineering.network.AtcConsistCommandPayload;
+import com.echorbit.railwayengineering.network.AtcConsistPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
 import com.echorbit.railwayengineering.network.CabCommandPayload;
 import com.echorbit.railwayengineering.network.CabSwitchKeyPayload;
@@ -59,10 +61,14 @@ public final class ModPayloads {
                 AtcScreenPayload::handle);
         registrar.playToServer(AtcMapRadiusPayload.TYPE, AtcMapRadiusPayload.CODEC,
                 AtcMapRadiusPayload::handle);
+        registrar.playToServer(AtcConsistCommandPayload.TYPE, AtcConsistCommandPayload.CODEC,
+                AtcConsistCommandPayload::handle);
         registrar.playToServer(StopMarkerNamePayload.TYPE, StopMarkerNamePayload.CODEC,
                 StopMarkerNamePayload::handle);
         registrar.playToServer(SetCruisePayload.TYPE, SetCruisePayload.CODEC,
                 SetCruisePayload::handle);
+        registrar.playToClient(AtcConsistPayload.TYPE, AtcConsistPayload.CODEC,
+                AtcConsistPayload::handle);
         registrar.playToClient(AtcMapPayload.TYPE, AtcMapPayload.CODEC, AtcMapPayload::handle);
         registrar.playToClient(AtcMotionPayload.TYPE, AtcMotionPayload.CODEC,
                 AtcMotionPayload::handle);
