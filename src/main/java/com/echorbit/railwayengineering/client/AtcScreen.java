@@ -16,6 +16,7 @@ import com.echorbit.railwayengineering.network.AtcPickPayload;
 import com.echorbit.railwayengineering.network.AtcScreenPayload;
 import com.echorbit.railwayengineering.network.AtcTrainNamePayload;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
@@ -605,17 +606,112 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
         double base = (double) Math.min(imageWidth, imageHeight) / (2.0 * RouteMap.RADIUS);
         double pad = 56.0;
-        double spanX = Math.max(16.0, plan.maxX() - plan.minX());
-        double spanZ = Math.max(16.0, plan.maxZ() - plan.minZ());
+        // <b>The frame is the journey, not the line.</b> A route's own box leaves the stations it
+        // calls at and the train that will run it outside the window, where they turn into edge marks:
+        // the overview was showing a thread through an empty map. The stations along the plan and the
+        // train both belong to "where does this go", so the camera must hold them and the zoom must
+        // give way - that is what an overview is for.
+        double minX = plan.minX();
+        double maxX = plan.maxX();
+        double minZ = plan.minZ();
+        double maxZ = plan.maxZ();
+        for (RouteMap.Station station : routeStations()) {
+            double sx = menu.originX() + station.dx();
+            double sz = menu.originZ() + station.dz();
+            minX = Math.min(minX, sx);
+            maxX = Math.max(maxX, sx);
+            minZ = Math.min(minZ, sz);
+            maxZ = Math.max(maxZ, sz);
+        }
+        minX = Math.min(minX, menu.trainX());
+        maxX = Math.max(maxX, menu.trainX());
+        minZ = Math.min(minZ, menu.trainZ());
+        maxZ = Math.max(maxZ, menu.trainZ());
+        double spanX = Math.max(16.0, maxX - minX);
+        double spanZ = Math.max(16.0, maxZ - minZ);
         double fitX = (imageWidth - 2 * pad) / spanX;
         double fitZ = (imageHeight - 2 * pad - TOP_BAR - BOTTOM_BAR) / spanZ;
         float target = (float) (Math.min(fitX, fitZ) / base);
         zoom = Math.max(zoomMin(), Math.min(ZOOM_MAX, target));
-        camX = (plan.minX() + plan.maxX()) / 2.0;
-        camZ = (plan.minZ() + plan.maxZ()) / 2.0;
+        camX = (minX + maxX) / 2.0;
+        camZ = (minZ + maxZ) / 2.0;
         follow = false;
         clampCamera();
         syncRadius();
+    }
+
+    /**
+     * The stations the plan runs past, in the picture's own offsets.
+     *
+     * <p><b>Read off the line, not off the plan's stop list.</b> A route carries the place it was
+     * asked to reach and nothing else - the stations between are on the railway, not on the answer -
+     * so "does this call at the yard" is answered by measuring the map's stations against the line.
+     * The reach is generous because the line is sampled every few blocks and a platform sits a few
+     * blocks off the running line: a marker that misses its own station by being exact would be an
+     * exact answer to the wrong question.
+     */
+    private List<RouteMap.Station> routeStations() {
+        TrackRoute plan = menu.route();
+        if (plan == null || plan.empty()) {
+            return List.of();
+        }
+        // Measured once per plan and per station list rather than per frame: the walk is a few
+        // hundred segments against a station or two dozen, which is nothing twice and wasteful sixty
+        // times a second over a picture that has not changed.
+        List<RouteMap.Station> stations = menu.stations();
+        if (plan == stopCacheRoute && stations == stopCacheStations
+                && menu.originX() == stopCacheOriginX && menu.originZ() == stopCacheOriginZ) {
+            return stopCacheStops;
+        }
+        List<RouteMap.Station> found = new ArrayList<>();
+        List<TrackRoute.Point> line = plan.line();
+        for (RouteMap.Station station : stations) {
+            double sx = menu.originX() + station.dx();
+            double sz = menu.originZ() + station.dz();
+            if (onLine(line, sx, sz)) {
+                found.add(station);
+            }
+        }
+        stopCacheRoute = plan;
+        stopCacheStations = stations;
+        stopCacheOriginX = menu.originX();
+        stopCacheOriginZ = menu.originZ();
+        stopCacheStops = List.copyOf(found);
+        return stopCacheStops;
+    }
+
+    private TrackRoute stopCacheRoute = TrackRoute.NONE;
+    private List<RouteMap.Station> stopCacheStations = List.of();
+    private List<RouteMap.Station> stopCacheStops = List.of();
+    private int stopCacheOriginX;
+    private int stopCacheOriginZ;
+
+    /** How far off the line a station may sit and still count as one the plan calls at. */
+    private static final double ON_LINE_REACH = 24.0;
+
+    private static boolean onLine(List<TrackRoute.Point> line, double x, double z) {
+        double reach = ON_LINE_REACH * ON_LINE_REACH;
+        for (int i = 0; i + 1 < line.size(); i++) {
+            TrackRoute.Point from = line.get(i);
+            TrackRoute.Point to = line.get(i + 1);
+            if (distanceToSegment(x, z, from.x(), from.z(), to.x(), to.z()) <= reach) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Squared distance from a point to a segment, in blocks. */
+    private static double distanceToSegment(double x, double z, double ax, double az,
+                                            double bx, double bz) {
+        double dx = bx - ax;
+        double dz = bz - az;
+        double length2 = dx * dx + dz * dz;
+        double t = length2 < 1.0E-6 ? 0.0 : ((x - ax) * dx + (z - az) * dz) / length2;
+        t = Math.max(0.0, Math.min(1.0, t));
+        double px = ax + dx * t - x;
+        double pz = az + dz * t - z;
+        return px * px + pz * pz;
     }
 
     /** The narrowest zoom allowed: the whole picture, or less when a route has to be framed. */
@@ -1616,6 +1712,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private boolean panePlaced;
     private String paneFocus = "\u0000";
     private TrackRoute paneRoute = TrackRoute.NONE;
+    private List<RouteMap.Station> paneStations = List.of();
     private boolean paneDragging;
     private double paneDragX;
     private double paneDragY;
@@ -1640,9 +1737,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.fill(x + width - 1, y, x + width, y + height, EDGE);
 
         TrackRoute plan = menu.route() == null ? TrackRoute.NONE : menu.route();
-        if (!panePlaced || !pickedName.equals(paneFocus) || plan != paneRoute) {
+        List<RouteMap.Station> stationList = menu.stations();
+        if (!panePlaced || !pickedName.equals(paneFocus) || plan != paneRoute
+                || (stationList != paneStations && !paneDragging)) {
             paneFocus = pickedName;
             paneRoute = plan;
+            paneStations = stationList;
             fitPane(pane, plan);
             panePlaced = true;
         }
@@ -1707,6 +1807,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // The marks are drawn inside the cut. A station two hundred blocks to one side is still a
         // station, and a marker laid down outside the pane is a square floating on the station list -
         // which is exactly what the train used to be, at a destination it had not reached yet.
+        List<RouteMap.Station> way = routeStations();
         for (RouteMap.Station station : menu.stations()) {
             int sx = (int) Math.round(midX + (originX + station.dx() - paneCamX) * paneScale);
             int sy = (int) Math.round(midZ + (originZ + station.dz() - paneCamZ) * paneScale);
@@ -1719,6 +1820,17 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             } else {
                 graphics.fill(sx - 3, sy - 3, sx + 4, sy + 4, colour);
                 graphics.fill(sx - 2, sy - 2, sx + 3, sy + 3, PANE_BACK);
+            }
+            // A ring on a station the plan calls at, in the route's own colour - the pane is a
+            // close view, so here every stop can also carry its name.
+            if (way.contains(station)) {
+                graphics.fill(sx - 5, sy - 5, sx + 6, sy - 4, ROUTE);
+                graphics.fill(sx - 5, sy + 5, sx + 6, sy + 6, ROUTE);
+                graphics.fill(sx - 5, sy - 5, sx - 4, sy + 6, ROUTE);
+                graphics.fill(sx + 5, sy - 5, sx + 6, sy + 6, ROUTE);
+                if (sx + 8 + font.width(station.name()) < x + width - 4) {
+                    graphics.drawString(font, station.name(), sx + 8, sy - 3, ROUTE, true);
+                }
             }
         }
         int tx = (int) Math.round(midX + (menu.trainX() - paneCamX) * paneScale);
@@ -1806,6 +1918,21 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 minZ = Math.min(minZ, point.z());
                 maxZ = Math.max(maxZ, point.z());
             }
+            // Same frame as the big map's overview: the stations the plan calls at and the train
+            // belong to the question "where does this go", so the pane gives way to them rather than
+            // pinning them to its edge.
+            for (RouteMap.Station station : routeStations()) {
+                double sx = menu.originX() + station.dx();
+                double sz = menu.originZ() + station.dz();
+                minX = Math.min(minX, sx);
+                maxX = Math.max(maxX, sx);
+                minZ = Math.min(minZ, sz);
+                maxZ = Math.max(maxZ, sz);
+            }
+            minX = Math.min(minX, menu.trainX());
+            maxX = Math.max(maxX, menu.trainX());
+            minZ = Math.min(minZ, menu.trainZ());
+            maxZ = Math.max(maxZ, menu.trainZ());
             double spanX = Math.max(1, maxX - minX);
             double spanZ = Math.max(1, maxZ - minZ);
             double pad = 24;
@@ -1977,12 +2104,14 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     /** Station markers: a filled square for this mod's stops, hollow for Create's own. */
     private void stations(GuiGraphics graphics) {
         List<RouteMap.Station> list = menu.stations();
+        List<RouteMap.Station> way = routeStations();
         int half = Math.max(2, Math.round(2f * zoom));
         for (int i = 0; i < list.size(); i++) {
             RouteMap.Station station = list.get(i);
             int x = Math.round(pxData(station.dx()));
             int y = Math.round(pyData(station.dz()));
-            if (x < -half || x > imageWidth + half || y < -half || y > imageHeight + half) {
+            if (x < -half - 3 || x > imageWidth + half + 3
+                    || y < -half - 3 || y > imageHeight + half + 3) {
                 continue;
             }
             int colour = station.own() ? STATION_OWN : STATION;
@@ -1997,8 +2126,35 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(x - half, y - half, x + half, y + half, colour);
                 graphics.fill(x - half + 1, y - half + 1, x + half - 1, y + half - 1, MAP_BACK);
             }
+            // <b>A ring on the stations the plan calls at.</b> The map drew a route straight through
+            // a yard without saying which of the places it passed were stops, so a journey of four
+            // stations looked like a line that stopped nowhere. The ring is the route's own colour,
+            // which is already the map's word for "part of this plan".
+            if (way.contains(station)) {
+                int ring = half + 2;
+                graphics.fill(x - ring, y - ring, x + ring + 1, y - ring + 1, ROUTE);
+                graphics.fill(x - ring, y + ring, x + ring + 1, y + ring + 1, ROUTE);
+                graphics.fill(x - ring, y - ring, x - ring + 1, y + ring + 1, ROUTE);
+                graphics.fill(x + ring, y - ring, x + ring + 1, y + ring + 1, ROUTE);
+            }
+        }
+        // The names go in a second pass, so a marker drawn later cannot cut a name in half. Only
+        // when the map is wide enough for letters: at an overview of a kilometre they would be a
+        // grey smear across the line, and the rings already say which stations the plan calls at.
+        if (zoom >= STATION_NAME_ZOOM) {
+            for (RouteMap.Station station : way) {
+                int x = Math.round(pxData(station.dx()));
+                int y = Math.round(pyData(station.dz()));
+                if (x < -40 || x > imageWidth || y < 0 || y > imageHeight) {
+                    continue;
+                }
+                graphics.drawString(font, station.name(), x + half + 5, y - 3, ROUTE, true);
+            }
         }
     }
+
+    /** How wide the map must be for the stations on the plan to carry their names. */
+    private static final float STATION_NAME_ZOOM = 0.5f;
 
     /**
      * The train: the stretch of line it stands on, then an arrow along its direction of travel.

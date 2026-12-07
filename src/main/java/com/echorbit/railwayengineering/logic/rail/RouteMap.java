@@ -94,8 +94,16 @@ public final class RouteMap {
         return Math.max(640, Math.min(4096, radius * 3));
     }
 
-    /** Stations carried alongside the picture; more than a reader can hold at once is noise. */
-    public static final int MAX_STATIONS = 12;
+    /**
+     * Stations carried alongside the picture.
+     *
+     * <p>Twelve was chosen for a disc a few hundred blocks across, where twelve was every station
+     * there was. A window framed to a plan a kilometre long covers far more railway than that, and
+     * the twelve nearest were the ones beside the train - the stations the plan actually calls at,
+     * out at the far end, were cut off before the window ever saw them. Forty still fits in a packet
+     * (names dominate, and a name is a few bytes) and still leaves the map readable.
+     */
+    public static final int MAX_STATIONS = 40;
 
     /** An empty picture: the version byte and nothing else. */
     public static final byte[] EMPTY = {VERSION};
