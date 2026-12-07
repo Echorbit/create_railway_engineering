@@ -52,7 +52,8 @@ public final class RunLog {
      */
     public record Sample(long tick, double along, double off, double speed, double target,
                          double power, double brake, int reverser, int mode, boolean road,
-                         int route, double blockAhead, int switches, int against) {
+                         int route, double blockAhead, int switches, int against,
+                         double x, double z) {
     }
 
     /** Half a minute at twenty ticks a second. */
@@ -155,7 +156,7 @@ public final class RunLog {
             text.append("# ").append(line).append('\n');
         }
         text.append("# t along off speed target power brake rev mode road routeState"
-                + " blockAhead switches/against\n");
+                + " blockAhead switches/against x z\n");
         text.append("# routeState 0 none 1 held 2 blocked; blockAhead inf = no block ahead of"
                 + " the train\n");
         // Notes and samples interleaved by tick: the file is the run, read downwards, and a note
@@ -168,13 +169,13 @@ public final class RunLog {
                 next++;
             }
             text.append(String.format(Locale.ROOT,
-                    "%d %.2f %.2f %.2f %.2f %.2f %.2f %d %s %s %d %s %d/%d%n",
+                    "%d %.2f %.2f %.2f %.2f %.2f %.2f %d %s %s %d %s %d/%d %.2f %.2f%n",
                     sample.tick(), sample.along(), sample.off(), sample.speed(), sample.target(),
                     sample.power(), sample.brake(), sample.reverser(),
                     AutoPilot.Mode.values()[Math.max(0, Math.min(sample.mode(),
                             AutoPilot.Mode.values().length - 1))],
                     sample.road() ? "open" : "closed", sample.route(), blocks(sample.blockAhead()),
-                    sample.switches(), sample.against()));
+                    sample.switches(), sample.against(), sample.x(), sample.z()));
         }
         while (next < notes.size()) {
             text.append(notes.get(next).text()).append('\n');

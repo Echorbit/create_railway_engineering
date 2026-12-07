@@ -107,6 +107,17 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A record now carries the plan and the path, so a divergence can be located instead of guessed
+  at.** The file said the train left its plan at mile five hundred and seventy-eight, which is an
+  event with no location: the two lines that matter - where the plan went next and where the train
+  went instead - are both positions, and neither could be recovered from a mileage. The header now
+  draws the plan as `pt x z` lines, every sample ends with the train's real `x z`, and the header
+  opens with how many point machines the dimension has told us about and one `machine` line for
+  every machine near the plan, giving the switch it drives, its distance along the plan and off it,
+  whether it found its points, the road it was told to hold and the road it reports. Those five
+  facts separate the three failures that all read as "the point machine did nothing": a machine that
+  never found its points, a machine whose points are not on the plan, and a machine whose road the
+  plan never asked for.
 - **The direction probe no longer starves a train that is standing still.** The throttle it opened
   was written as the current speed plus two points, capped at twelve: at a stand - where every probe
   begins - that is two points for ever. Two points is enough to keep a rolling train rolling and

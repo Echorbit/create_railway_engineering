@@ -2016,6 +2016,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     // ------------------------------------------------------------------ the record
 
+    /** How many points of the plan a record may carry; enough to draw its shape, small enough to read. */
+    private static final int PATH_POINTS = 160;
+
     /**
      * Start the record for a run that has just been granted its line.
      *
@@ -2047,6 +2050,47 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 trainX(), worldPosition.getY(), trainZ(), headX, headZ,
                 headingMeasured() ? "measured" : headingKnown() ? "axis" : "none",
                 roadOpen ? "open" : "closed", switchReport.total(), switchReport.against()));
+        // The machines the plan drives, and every machine near it that it does not. The two
+        // failures that both read as "the point machine did nothing" - a machine that never found
+        // its points, and a machine whose points are not on the plan at all - cannot be told apart
+        // from a table of mileages, and both end the same way: the train takes whichever road the
+        // points happen to be lying in. Written once per run, because a machine that was not seen at
+        // the start was not seen for the whole journey.
+        try {
+            // How many machines the dimension has told us about at all. Without this number an empty
+            // list below has two readings - "no machine on this plan" and "no machine in the
+            // registry" - and they are the difference between a dispatcher's mistake and a mod that
+            // never heard a machine announce itself.
+            head.add("machines " + PointMachineIndex.size(level) + " in this dimension");
+            for (PointMachineIndex.Audit audit : PointMachineIndex.audit(level, pilot,
+                    PointMachineIndex.HORIZON)) {
+                head.add(String.format(Locale.ROOT,
+                        "machine %s point %s ahead=%.1f off=%.1f bound=%s target=%d actual=%d"
+                                + " agrees=%s",
+                        audit.machine().toShortString(),
+                        audit.point() == null ? "none" : audit.point().toShortString(),
+                        audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
+                        audit.target(), audit.actual(), audit.open() ? "yes" : "no"));
+            }
+        } catch (RuntimeException guarded) {
+            head.add("machine (unreadable)");
+        }
+        // And the plan itself, drawn in the file. A record that says the train left the plan at
+        // mile five hundred and seventy-eight is a record of an event with no location: the two
+        // lines that matter - where the plan went next and where the train went instead - are both
+        // positions, and neither can be recovered from a mileage.
+        if (route != null) {
+            List<TrackRoute.Point> line = route.line();
+            int step = Math.max(1, line.size() / PATH_POINTS);
+            for (int i = 0; i < line.size(); i += step) {
+                head.add(String.format(Locale.ROOT, "pt %.1f %.1f",
+                        line.get(i).x(), line.get(i).z()));
+            }
+            TrackRoute.Point last = line.isEmpty() ? null : line.get(line.size() - 1);
+            if (last != null && (line.size() - 1) % step != 0) {
+                head.add(String.format(Locale.ROOT, "pt %.1f %.1f", last.x(), last.z()));
+            }
+        }
         runLog.begin(head, level == null ? 0 : level.getGameTime());
     }
 
@@ -2082,7 +2126,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         runLog.add(new RunLog.Sample(tick, pilot.along(), pilot.offset(), Math.abs(speed),
                 command.targetMps(), command.power(), command.brake(), command.reverser(),
                 command.mode().ordinal(), roadOpen, routeState, blockAhead,
-                switchReport.total(), switchReport.against()));
+                switchReport.total(), switchReport.against(),
+                // Where the train actually is, beside the mileage it was given. A mileage that stops
+                // advancing is a train that left the plan, and without a position the reader cannot
+                // tell which way it went - the one question a record of a derailment is for.
+                trainX() + 0.5, trainZ() + 0.5));
         if (command.mode() != lastMode) {
             runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
