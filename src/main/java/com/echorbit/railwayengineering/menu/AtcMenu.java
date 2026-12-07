@@ -512,18 +512,30 @@ public class AtcMenu extends AbstractContainerMenu {
         String refusal = switch (action) {
             case AtcCommandPayload.TAKE_LEAD -> unit.requestLead(player);
             case AtcCommandPayload.TOGGLE_AUTO -> unit.toggleAuto();
-            case AtcCommandPayload.CYCLE_CRUISE -> {
-                int kmh = unit.cycleCruise();
-                player.displayClientMessage(Component.translatable(
-                        "create_railway_engineering.atc.cruise.set", kmh), true);
-                yield null;
-            }
             default -> null;
         };
         if (refusal != null && !refusal.isEmpty()) {
             player.displayClientMessage(
                     Component.translatable(refusal).withStyle(ChatFormatting.YELLOW), false);
         }
+    }
+
+    /**
+     * Set this unit's automatic ceiling from the panel's scale, km/h.
+     *
+     * <p>Server side only, and separate from {@link #command} because it carries a number: the
+     * gesture on the scale is already the value, so there is nothing left for the server to decide -
+     * only to clamp, which the unit does. The readout is spoken back because the panel's own copy
+     * updates on the next slot refresh, up to ten ticks later, and a handle that was dragged and
+     * then clamped would otherwise sit on the wrong number for that half second.
+     */
+    public void setCruise(Player player, int kmh) {
+        if (unit == null) {
+            return;
+        }
+        int applied = unit.setCruiseKmh(kmh);
+        player.displayClientMessage(
+                Component.translatable("create_railway_engineering.atc.cruise.set", applied), true);
     }
 
     /**

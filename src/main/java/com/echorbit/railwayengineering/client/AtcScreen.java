@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.client;
 
+import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.logic.rail.AutoPilot;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
@@ -7,6 +8,7 @@ import com.echorbit.railwayengineering.logic.rail.TrackRoute;
 import com.echorbit.railwayengineering.menu.AtcMenu;
 import com.echorbit.railwayengineering.client.AtcConsistCache;
 import com.echorbit.railwayengineering.network.AtcCommandPayload;
+import com.echorbit.railwayengineering.network.AtcCruisePayload;
 import com.echorbit.railwayengineering.network.AtcConsistCommandPayload;
 import com.echorbit.railwayengineering.network.AtcUncouplePayload;
 import com.echorbit.railwayengineering.network.AtcPlanPayload;
@@ -146,53 +148,64 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int LIST_STEP = 11;
 
     private static final int ICON_LEAD = 0;
-    private static final int ICON_LIST = 1;
-    private static final int ICON_ROUTE = 2;
-    private static final int ICON_DRIVE = 3;
-    private static final int ICON_IN = 4;
-    private static final int ICON_OUT = 5;
-    private static final int ICON_FIT = 6;
-    private static final int ICON_GLASS = 7;
-    private static final int ICON_CARS = 8;
+    private static final int ICON_STATIONS = 1;
+    private static final int ICON_AUTO = 2;
+    private static final int ICON_HELP = 3;
+    private static final int ICON_CARS = 4;
+    private static final int ICON_GLASS = 5;
+    private static final int ICON_IN = 6;
+    private static final int ICON_OUT = 7;
+    private static final int ICON_FIT = 8;
+
+    /** Planned, but only ever drawn inside the automatic menu - it has no column of its own. */
+    private static final int ICON_ROUTE = 9;
 
     /**
-     * The buttons, in the three groups they belong to rather than in one column each.
+     * The two columns, in the order they are drawn: what the railway does on the left, what the
+     * window shows on the right.
      *
-     * <p><b>A button's shape is the first thing read, so the shape has to say what kind of act it
-     * is.</b> Nine identical squares along two edges made a row of boxes a reader had to hover over
-     * one at a time to tell apart, and the three buttons that move a train sat in the same column as
-     * the three that move the picture. The commands are now on the left, larger, and drawn bright
-     * only when they would do something; the window's own controls are on the right, smaller, in two
-     * groups split by a gap - what the window shows, and how the picture is framed.
+     * <p><b>Left is the railway, right is the view.</b> Every button that acts on the train or on the
+     * line it runs over stands in one column, top to bottom, in the order a reader works through
+     * them: take the train, choose where it goes, drive it, ask what the marks mean. Every button
+     * that only changes what the window is showing stands in the other: the whole rake, the screen
+     * beyond the cab, then the three framings. A reader who remembers "left acts, right looks" never
+     * has to hunt, and a button that moves a train can no longer be mistaken at a glance for one that
+     * moves the picture.
      *
-     * <p>A panel button that is open stays lit while it is open, because "this panel is showing" is
-     * a state, and a state that looks like every other button is a state the reader has to remember
-     * instead of see.
+     * <p><b>Four on the left and five on the right, not three and six.</b> The plan and the run used
+     * to be separate buttons, which put two of them in a column to be pressed in a fixed order with
+     * no indication that one depended on the other. They are one button now - the automatic side -
+     * and it opens a menu with the three things that belong to it: where to go, whether to go, and
+     * how fast. That is a second level rather than a fifth column, and it is where the scale for the
+     * ceiling lives.
      */
-    private static final int[] COMMANDS = {ICON_LEAD, ICON_ROUTE, ICON_DRIVE};
-    private static final int[] PANELS = {ICON_LIST, ICON_CARS, ICON_GLASS};
-    private static final int[] VIEWS = {ICON_IN, ICON_OUT, ICON_FIT};
+    private static final int[] LEFT = {ICON_LEAD, ICON_STATIONS, ICON_AUTO, ICON_HELP};
+    private static final int[] RIGHT = {ICON_CARS, ICON_GLASS, ICON_IN, ICON_OUT, ICON_FIT};
 
-    /** A command is drawn at this size, against {@link #BTN} for everything else. */
+    /** A left button is drawn at this size, against {@link #BTN} for the right-hand column. */
     private static final int BTN_CMD = 18;
-    private static final int CMD_STEP = 22;
+    private static final int CMD_STEP = 24;
 
-    /** The gap between the two groups on the right, tall enough for a rule across it. */
-    private static final int GROUP_GAP = 7;
-
-    /** The border a command carries while it is available: blue, not the neutral edge. */
+    /** The border a left button carries while it is available: blue, not the neutral edge. */
     private static final int CMD_EDGE = 0xFF3E6EA8;
 
+    /**
+     * The tooltip of each column button, indexed by the constant above.
+     *
+     * <p>Ordered by that index rather than by column: a table in drawing order is a table that has to
+     * be re-sorted the day a button moves, and the one thing a wrong row here costs is a tooltip that
+     * names the button next to the one under the pointer.
+     */
     private static final String[] ICON_KEYS = {
             "create_railway_engineering.atc.window.lead",
-            "create_railway_engineering.atc.window.list",
-            "create_railway_engineering.atc.window.route",
+            "create_railway_engineering.atc.window.stations",
             "create_railway_engineering.atc.window.auto",
+            "create_railway_engineering.atc.window.help",
+            "create_railway_engineering.atc.window.consist",
+            "create_railway_engineering.atc.window.glass",
             "create_railway_engineering.atc.window.zoom.in",
             "create_railway_engineering.atc.window.zoom.out",
-            "create_railway_engineering.atc.window.recentre",
-            "create_railway_engineering.atc.window.glass",
-            "create_railway_engineering.atc.window.consist"};
+            "create_railway_engineering.atc.window.recentre"};
 
     /**
      * The pass times the glass panel cycles through, in milliseconds; 0 holds the text still.
@@ -309,8 +322,40 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private double dragCamX;
     private double dragCamZ;
 
-    /** Whether the station list is laid over the picture. */
-    private boolean listOpen;
+    /**
+     * Which second-level menu is open, if any.
+     *
+     * <p><b>One at a time, on purpose.</b> Three panels hanging off one column, each anchored to its
+     * own button, would all open together and cover the picture the window exists to show; and two of
+     * them - the station list and the automatic menu - are used in sequence, pick a place and then
+     * drive there. A menu closes the one before it, and the button that opened a menu closes it
+     * again.
+     */
+    private static final int MENU_NONE = 0;
+    private static final int MENU_STATIONS = 1;
+    private static final int MENU_AUTO = 2;
+    private static final int MENU_HELP = 3;
+
+    private int openMenu = MENU_NONE;
+
+    /** Whether the station list is showing, asked often enough to be worth a name. */
+    private boolean stationsOpen() {
+        return openMenu == MENU_STATIONS;
+    }
+
+    /**
+     * What the station search field holds, and the field itself.
+     *
+     * <p><b>A filter, not a filter-and-apply.</b> Typing narrows the list as it is typed; there is
+     * nothing to commit, so Enter is not needed and the field never has to be "applied". The value
+     * lives here rather than in the menu because it is a way of looking at the list, not a setting of
+     * the unit - the same railway read through a narrower window.
+     */
+    private String stationQuery = "";
+    private EditBox stationField;
+
+    /** The automatic menu's speed scale, and the value it is holding while the hand is on it. */
+    private AtcSlider cruiseSlider;
 
     /**
      * The station the reader last selected, by name.
@@ -385,6 +430,24 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         glassField.setValue(menu.screenText());
         glassField.setVisible(false);
         addRenderableWidget(glassField);
+
+        // The station search. Beside its own list rather than in it: a field drawn over rows would
+        // put the rows under the cursor, and the point of searching is to read the rows.
+        stationField = new EditBox(font, 0, 0, 120, 12, Component.empty());
+        stationField.setMaxLength(48);
+        stationField.setValue(stationQuery);
+        stationField.setVisible(false);
+        // Live, not on Enter: the list narrows as the word is typed, which is what a search field is
+        // for. There is nothing to commit, so there is nothing Enter has to do.
+        stationField.setResponder(text -> stationQuery = text);
+        addRenderableWidget(stationField);
+
+        // The speed scale. Placed for real every frame, because its panel hangs off a button whose
+        // height depends on the display; created here only so the widget exists before it is shown.
+        cruiseSlider = new AtcSlider(0, 0, 120, 12, AtcUnitBlockEntity.CRUISE_MAX,
+                menu.cruiseKmh(), kmh -> AtcCruisePayload.sendToServer(menu.pos(), kmh));
+        cruiseSlider.visible = false;
+        addRenderableWidget(cruiseSlider);
         // Ask for a picture as wide as this window can show, before the first frame is drawn. A
         // window that opened on the unit's default reach showed the railway ending a third of the
         // way across until the reader touched the zoom.
@@ -413,6 +476,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // to be painted over it, which dimmed the name field as it was being typed into. Behind the
         // widgets and over the map is the only order that is right for both.
         shade(graphics);
+        // The left menus go on here too, and for exactly that reason twice over: they are over the
+        // picture, and they frame a text field and a scale. A widget draws itself in the pass after
+        // this one, so a panel painted from render() would paint over the control it exists to hold.
+        layoutMenus();
+        menus(graphics, mouseX, mouseY);
     }
 
     @Override
@@ -771,32 +839,94 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final float SECTION_LABEL_ZOOM = 1.05f;
 
     /**
-     * What the marks mean, in one line each.
+     * The page a second-level menu opens: the whole window above the status bar.
      *
-     * <p>Colour alone is not a legend: green and amber are already the station and route colours, so
-     * a reader looking at four hues needs the words beside them. The plate keeps the words legible
-     * on the pale part of the picture without hiding much of it.
+     * <p><b>A page, not a popout.</b> The first cut of these menus were cards a couple of hundred
+     * pixels wide, hung beside their buttons - and they were too small for what they hold: a station
+     * list wanted a search box and a map, and a speed scale wants a travel long enough that a
+     * kilometre an hour is more than a pixel. A menu that has to be squinted at is a menu a driver
+     * stops opening. The page takes the display, the columns stay drawn on top of it, and the status
+     * bar at the foot stays readable, because a dispatcher choosing a destination still wants to know
+     * where the train is.
+     *
+     * <p>Nothing about the picture is lost: the page is a sheet over it and the button that opened it
+     * closes it again, which is the same gesture as a menu.
      */
-    private void legend(GuiGraphics graphics) {
-        if (menu.marks().isEmpty()) {
-            return;
-        }
-        int x = MARGIN;
-        int y = imageHeight - BOTTOM_BAR - 24;
-        graphics.fill(x - 5, y - 5, x + LEGEND_WIDTH, y + 22, LEGEND_BACK);
-        graphics.drawString(font, Component.translatable("create_railway_engineering.atc.legend.switch"),
-                x, y, QUIET, false);
-        int at = x + 26;
-        at = chip(graphics, at, y, SWITCH_CLEAR,
-                "create_railway_engineering.atc.legend.switch.clear");
-        at = chip(graphics, at, y, SWITCH_FAULT,
-                "create_railway_engineering.atc.legend.switch.fault");
-        chip(graphics, at, y, SWITCH_DARK, "create_railway_engineering.atc.legend.switch.dark");
+    private int[] pageRect() {
+        return new int[]{MARGIN, TOP_BAR + 2, Math.max(200, imageWidth - 2 * MARGIN),
+                Math.max(120, imageHeight - TOP_BAR - BOTTOM_BAR - 6)};
+    }
 
-        int row = y + 11;
+    /** Height of a page's title bar, and the inset of its content. */
+    private static final int PAGE_HEAD = 22;
+    private static final int PAGE_PAD = 12;
+
+    /** The page's body: below the title bar, inside the padding. */
+    private int[] pageBody(int[] rect) {
+        return new int[]{rect[0] + PAGE_PAD, rect[1] + PAGE_HEAD + 8,
+                rect[2] - 2 * PAGE_PAD, rect[3] - PAGE_HEAD - 16};
+    }
+
+    /** The sheet itself: ground, title bar, title, and the close box. */
+    private void page(GuiGraphics graphics, int[] rect, String titleKey) {
+        int x = rect[0];
+        int y = rect[1];
+        graphics.fill(x - 1, y - 1, x + rect[2] + 1, y + rect[3] + 1, OUTLINE);
+        graphics.fill(x, y, x + rect[2], y + rect[3], PAGE_BACK);
+        graphics.fill(x, y, x + rect[2], y + PAGE_HEAD, FACE_LIGHT);
+        graphics.fill(x, y + PAGE_HEAD, x + rect[2], y + PAGE_HEAD + 1, EDGE);
+        graphics.drawString(font, Component.translatable(titleKey).getString(), x + 8, y + 7,
+                TEXT, false);
+        graphics.drawString(font, "x", closeX(rect), y + 7, QUIET, false);
+    }
+
+    /** The page's ground: darker than a popout so the map behind it does not read through. */
+    private static final int PAGE_BACK = 0xF0081018;
+
+    private int closeX(int[] rect) {
+        return rect[0] + rect[2] - 18;
+    }
+
+    /** Whether a press landed on a page's close box. */
+    private boolean overClose(int[] rect, double mouseX, double mouseY) {
+        return isOver(closeX(rect) - 4, rect[1] + 3, 16, 16, mouseX, mouseY);
+    }
+
+    /**
+     * What the marks mean, on request rather than on the picture.
+     *
+     * <p><b>A legend is read once.</b> It used to sit permanently in the lower left corner, taking a
+     * fifth of the picture for two rows of words that a driver learns in the first minute and never
+     * looks at again - and every reader paid that cost on every frame so that a newcomer would not
+     * have to. It is behind a button now: the same words, the same chips, and the picture belongs to
+     * the railway until somebody asks what a colour means.
+     *
+     * <p><b>Two columns of explanation, because a page has the room.</b> The legend proper is one
+     * column of chips; beside it is the part that was never on the map at all - what the two button
+     * columns are for, and the four reasons a held train can be held. Those are the questions the
+     * window cannot answer by being looked at.
+     */
+    private void helpPage(GuiGraphics graphics, int mouseX, int mouseY) {
+        int[] rect = pageRect();
+        page(graphics, rect, "create_railway_engineering.atc.window.help");
+        int[] body = pageBody(rect);
+        int x = body[0] + 4;
+        int width = body[2] - 8;
+
+        int row = body[1] + 6;
+        graphics.drawString(font, Component.translatable("create_railway_engineering.atc.legend.switch"),
+                x, row, QUIET, false);
+        int at = x + 40;
+        at = chip(graphics, at, row, SWITCH_CLEAR,
+                "create_railway_engineering.atc.legend.switch.clear");
+        at = chip(graphics, at, row, SWITCH_FAULT,
+                "create_railway_engineering.atc.legend.switch.fault");
+        chip(graphics, at, row, SWITCH_DARK, "create_railway_engineering.atc.legend.switch.dark");
+
+        row += 14;
         graphics.drawString(font, Component.translatable("create_railway_engineering.atc.legend.section"),
                 x, row, QUIET, false);
-        int at2 = x + 26;
+        int at2 = x + 40;
         at2 = chip(graphics, at2, row, SECTION_MINE,
                 "create_railway_engineering.atc.legend.section.mine");
         at2 = chip(graphics, at2, row, SECTION_OTHER,
@@ -805,10 +935,290 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // colour that is never on the map is a question a reader has to answer for nothing.
         chip(graphics, at2, row, SECTION_HELD,
                 "create_railway_engineering.atc.legend.section.held");
+
+        row += 20;
+        // The four waits, then the key to the controls. Both are read once and both are the answer to
+        // "why is this train not moving" and "what does this button do", which is what a reader opens
+        // this page for.
+        row = block(graphics, x, row, width / 2 - 10,
+                "create_railway_engineering.atc.help.holds");
+        block(graphics, x + width / 2, row - 20 + 20, width / 2 - 10,
+                "create_railway_engineering.atc.help.columns");
     }
 
-    /** Width of the legend plate; the wider of its two rows plus its own margin. */
-    private static final int LEGEND_WIDTH = 222;
+    /** A titled paragraph: a heading, then its body wrapped to the column. */
+    private int block(GuiGraphics graphics, int x, int y, int width, String titleKey) {
+        graphics.drawString(font, Component.translatable(titleKey).getString(), x, y, ACCENT, false);
+        int row = y + 12;
+        for (String line : wrap(Component.translatable(titleKey + ".body").getString(), width)) {
+            graphics.drawString(font, line, x, row, QUIET, false);
+            row += 10;
+        }
+        return row;
+    }
+
+    /** Where the automatic page's card sits: centred in the body, and never wider than it. */
+    private int[] autoCard(int[] rect) {
+        int[] body = pageBody(rect);
+        int width = Math.min(520, body[2] - 20);
+        int height = 132;
+        return new int[]{body[0] + (body[2] - width) / 2, body[1] + 10, width, height};
+    }
+
+    /** Rows inside the automatic card: their height, and where the scale starts. */
+    private static final int AUTO_ROW_H = 26;
+    private static final int AUTO_SLIDER_Y = 84;
+
+    /**
+     * The automatic side's own page: where to go, whether to go, and how fast.
+     *
+     * <p><b>Three things that were three buttons, in a fixed order, with nothing saying so.</b>
+     * Planning a route and running one are not independent: a run with no plan does nothing, and a
+     * plan nobody runs is a line on a map. Putting them in one page makes the order the reader's
+     * problem only once, and it leaves the button that opens it able to say what the run is doing -
+     * which is why it is lit while running and dark otherwise.
+     *
+     * <p><b>The plan row names the station, or says there is none.</b> A row that said only "plan"
+     * would be a row a reader presses twice to find out whether anything happened.
+     */
+    private void autoPage(GuiGraphics graphics, int mouseX, int mouseY) {
+        int[] rect = pageRect();
+        page(graphics, rect, "create_railway_engineering.atc.auto.title");
+        int[] card = autoCard(rect);
+        int x = card[0];
+        int y = card[1];
+        int width = card[2];
+
+        boolean running = menu.autoRunning();
+        boolean planLit = !pickedName.isEmpty();
+        boolean planHover = isOver(x, y, width, AUTO_ROW_H, mouseX, mouseY);
+        row(graphics, x, y, width, AUTO_ROW_H, planLit, planHover);
+        String planLabel = planLit
+                ? Component.translatable("create_railway_engineering.atc.auto.plan.to",
+                        pickedName).getString()
+                : Component.translatable("create_railway_engineering.atc.auto.plan.none")
+                        .getString();
+        graphics.drawString(font, planLabel, x + 8, y + 8, planLit ? TEXT : QUIET, false);
+        String mark = menu.route().empty() ? ""
+                : Component.translatable("create_railway_engineering.atc.auto.planned").getString();
+        graphics.drawString(font, mark, x + width - 8 - font.width(mark), y + 8, ACCENT, false);
+
+        int runY = y + AUTO_ROW_H + 4;
+        boolean runHover = isOver(x, runY, width, AUTO_ROW_H, mouseX, mouseY);
+        row(graphics, x, runY, width, AUTO_ROW_H, true, runHover);
+        String runLabel = Component.translatable(running
+                ? "create_railway_engineering.atc.auto.stop"
+                : "create_railway_engineering.atc.auto.start").getString();
+        graphics.drawString(font, runLabel, x + 8, runY + 8, running ? ACCENT : TEXT, false);
+
+        // The scale, and the number it is on. The readout is above the bar rather than on it, so the
+        // knob never sits on the figure it is setting.
+        int value = cruiseSlider.displayValue();
+        String readout = value == 0
+                ? Component.translatable("create_railway_engineering.atc.cruise.default",
+                        menu.cruiseKmh()).getString()
+                : Component.translatable("create_railway_engineering.atc.cruise.readout", value)
+                        .getString();
+        int labelY = y + AUTO_SLIDER_Y;
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.auto.speed").getString(), x, labelY, QUIET, false);
+        graphics.drawString(font, readout, x + width - font.width(readout), labelY, TEXT, false);
+    }
+
+    /**
+     * The station page: the list on the left, the plan on the right.
+     *
+     * <p><b>The shape a navigation screen has had for thirty years.</b> A searchable column of places
+     * on one side, the route drawn on the other, and the choice made by looking at both at once. A
+     * list alone answers "is this the name"; a map alone answers "where is that". Neither answers
+     * "is this where I meant" on its own, and the driver is about to send a train there.
+     *
+     * <p>The plan on the right is cut to fit its half rather than being the picture behind the page:
+     * the page covers the picture, and a reader comparing three ways to the same station wants all
+     * of each of them inside one frame.
+     */
+    private void stationPage(GuiGraphics graphics, int mouseX, int mouseY) {
+        int[] rect = pageRect();
+        page(graphics, rect, "create_railway_engineering.atc.window.stations");
+        int[] body = pageBody(rect);
+        int[] listPane = listPane(rect);
+        int[] mapPane = mapPane(rect);
+
+        // The list's own pane, so the two halves read as two panes rather than as a list on a page.
+        graphics.fill(listPane[0] - 4, listPane[1] - 4, listPane[0] + listPane[2] + 4,
+                listPane[1] + listPane[3] + 4, FACE);
+
+        List<RouteFinder.Place> places = visiblePlaces();
+        int rows = Math.max(1, (listPane[3] - LIST_TOP) / LIST_STEP);
+        if (places.isEmpty()) {
+            String none = stationQuery.isBlank()
+                    ? Component.translatable(
+                            "create_railway_engineering.atc.window.noStations").getString()
+                    : Component.translatable(
+                            "create_railway_engineering.atc.window.stations.none").getString();
+            graphics.drawString(font, none, listPane[0] + 4, listPane[1] + LIST_TOP, QUIET, false);
+        } else {
+            for (int i = 0; i < places.size() && i < rows; i++) {
+                RouteFinder.Place place = places.get(i);
+                int rowY = listPane[1] + LIST_TOP + i * LIST_STEP;
+                boolean selected = place.name().equals(pickedName);
+                boolean over = isOver(listPane[0], rowY - 1, listPane[2], LIST_STEP, mouseX,
+                        mouseY);
+                if (over || selected) {
+                    graphics.fill(listPane[0], rowY - 1, listPane[0] + listPane[2],
+                            rowY + LIST_STEP - 1, selected ? EDGE : FACE_LIGHT);
+                }
+                graphics.fill(listPane[0] + 4, rowY + 3, listPane[0] + 8, rowY + 7, STATION_OWN);
+                double distance = Math.hypot(place.x() - menu.trainX(), place.z() - menu.trainZ());
+                String away = String.valueOf(Math.round(distance));
+                int awayWidth = font.width(away);
+                String name = font.plainSubstrByWidth(place.name(),
+                        listPane[2] - 18 - awayWidth - 3);
+                graphics.drawString(font, name, listPane[0] + 10, rowY, selected ? TEXT : QUIET,
+                        false);
+                graphics.drawString(font, away, listPane[0] + listPane[2] - 4 - awayWidth, rowY,
+                        selected ? TEXT : 0xFF647A8C, false);
+            }
+        }
+        if (places.size() > rows) {
+            String more = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.more",
+                    places.size() - rows).getString();
+            graphics.drawString(font, more, listPane[0] + 4,
+                    listPane[1] + listPane[3] - 10, QUIET, false);
+        }
+
+        overview(graphics, mapPane);
+    }
+
+    /** The searchable pane on the left of the station page. */
+    private int[] listPane(int[] rect) {
+        int[] body = pageBody(rect);
+        int width = Math.max(180, (int) (body[2] * 0.42));
+        return new int[]{body[0], body[1], width, body[3]};
+    }
+
+    /** The plan's pane on the right of the station page, with a gutter between the two. */
+    private int[] mapPane(int[] rect) {
+        int[] body = pageBody(rect);
+        int[] list = listPane(rect);
+        int left = list[0] + list[2] + 14;
+        return new int[]{left, body[1], body[0] + body[2] - left, body[3]};
+    }
+
+    /**
+     * The plan, cut to fit a pane: the whole route from the train to the destination, at one scale.
+     *
+     * <p><b>A fit rather than a viewpoint.</b> "Overview" is the word that matters here - the reader
+     * is deciding whether this is the way to that station, and a window that showed the next forty
+     * blocks would answer nothing. So the bounds are the plan's own, the scale is whichever of the
+     * two axes runs out first, and the train and the destination are both inside the frame.
+     *
+     * <p>Nothing is drawn when there is no plan: an empty frame with a line of words in the middle is
+     * honest about there being nothing to look at, while an empty grid would look like a map of a
+     * place with no railway.
+     */
+    private void overview(GuiGraphics graphics, int[] pane) {
+        int x = pane[0];
+        int y = pane[1];
+        int width = pane[2];
+        int height = pane[3];
+        graphics.fill(x, y, x + width, y + height, MAP_BACK);
+        graphics.fill(x, y, x + width, y + 1, EDGE);
+        graphics.fill(x, y + height - 1, x + width, y + height, EDGE);
+
+        TrackRoute plan = menu.route();
+        if (plan == null || plan.empty()) {
+            String hint = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.noplan").getString();
+            for (String line : wrap(hint, width - 24)) {
+                graphics.drawString(font, line, x + (width - font.width(line)) / 2,
+                        y + height / 2 - 4, QUIET, false);
+                y += 10;
+            }
+            return;
+        }
+
+        List<TrackRoute.Point> line = plan.line();
+        double minX = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (TrackRoute.Point point : line) {
+            minX = Math.min(minX, point.x());
+            maxX = Math.max(maxX, point.x());
+            minZ = Math.min(minZ, point.z());
+            maxZ = Math.max(maxZ, point.z());
+        }
+        // Whichever axis runs out of room first sets the scale, and the other axis is centred, so the
+        // plan keeps its proportions - a squashed route is a route a reader misjudges the shape of.
+        double spanX = Math.max(1, maxX - minX);
+        double spanZ = Math.max(1, maxZ - minZ);
+        double pad = 26;
+        double scale = Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanZ);
+        double offX = x + width / 2.0 - (minX + maxX) / 2.0 * scale;
+        double offZ = y + height / 2.0 - (minZ + maxZ) / 2.0 * scale;
+
+        Matrix4f matrix = graphics.pose().last().pose();
+        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+        // Two passes, case then core: a line drawn once over a bright background loses its edges,
+        // and the map's own route is drawn the same way for the same reason.
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i + 1 < line.size(); i++) {
+                TrackRoute.Point from = line.get(i);
+                TrackRoute.Point to = line.get(i + 1);
+                strip(vertices, matrix,
+                        (float) (offX + from.x() * scale), (float) (offZ + from.z() * scale),
+                        (float) (offX + to.x() * scale), (float) (offZ + to.z() * scale),
+                        pass == 0 ? ROUTE_CASE : ROUTE, pass == 0 ? 4.0f : 1.6f);
+            }
+        }
+        graphics.flush();
+
+        for (TrackRoute.Stop stop : plan.stops()) {
+            int sx = (int) Math.round(offX + stop.x() * scale);
+            int sy = (int) Math.round(offZ + stop.z() * scale);
+            graphics.fill(sx - 3, sy - 3, sx + 3, sy + 3, ROUTE);
+            graphics.fill(sx - 2, sy - 2, sx + 2, sy + 2, MAP_BACK);
+        }
+        // The train, drawn as the map draws it: an arrow, because "where is it going" is the next
+        // question after "where is it".
+        int tx = (int) Math.round(offX + menu.trainX() * scale);
+        int tz = (int) Math.round(offZ + menu.trainZ() * scale);
+        graphics.fill(tx - 3, tz - 3, tx + 4, tz + 4, TRAIN);
+        graphics.fill(tx - 1, tz - 1, tx + 2, tz + 2, MAP_BACK);
+
+        String caption = Component.translatable(
+                "create_railway_engineering.atc.window.stations.plan",
+                Math.round(plan.length())).getString();
+        graphics.drawString(font, caption, x + 6, y + height - 14, QUIET, false);
+    }
+
+    /** One pressable row: a filled band, brighter under the pointer, and dim when it would do nothing. */
+    private void row(GuiGraphics graphics, int x, int y, int width, int height, boolean lit,
+                     boolean hover) {
+        graphics.fill(x, y, x + width, y + height - 1, lit ? (hover ? FACE_LIGHT : FACE) : FACE_DEEP);
+        graphics.fill(x, y, x + width, y + 1, lit && hover ? ACCENT : EDGE);
+    }
+
+    /** A line of text cut to a width, at the font's own break character. */
+    private List<String> wrap(String text, int width) {
+        List<String> out = new java.util.ArrayList<>();
+        String rest = text;
+        while (font.width(rest) > width) {
+            String cut = font.plainSubstrByWidth(rest, width);
+            int space = cut.lastIndexOf(' ');
+            if (space > 0) {
+                cut = cut.substring(0, space);
+            }
+            out.add(cut);
+            rest = rest.substring(cut.length()).trim();
+        }
+        if (!rest.isEmpty()) {
+            out.add(rest);
+        }
+        return out;
+    }
 
     /**
      * The ways to the goal, when the server offered more than one.
@@ -879,7 +1289,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private int[] waysRect(int count) {
         int height = 15 + count * LIST_STEP + 3;
         int lowest = imageHeight - BOTTOM_BAR - 30 - height;
-        int highest = TOP_BAR + 8 + COMMANDS.length * CMD_STEP + 2;
+        int highest = TOP_BAR + 8 + LEFT.length * CMD_STEP + 2;
         return new int[]{MARGIN, Math.max(highest, lowest), WAYS_WIDTH, height};
     }
 
@@ -1452,16 +1862,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         super.render(graphics, mouseX, mouseY, partialTick);
         // The bands were painted here until the name field arrived: super.render runs the widgets,
         // and a gradient over the top of a text box being typed into is a text box the player cannot
-        // see. They now go on in renderBackground, which runs first.
+        // see. They now go on in renderBackground, which runs first - and so do the three left menus.
         compass(graphics);
         title(graphics);
-        legend(graphics);
         waysPanel(graphics, mouseX, mouseY);
         buttons(graphics, mouseX, mouseY);
         foot(graphics, mouseX, mouseY);
-        if (listOpen) {
-            list(graphics, mouseX, mouseY);
-        }
         tooltip(graphics, mouseX, mouseY);
         // Last, and over everything: a panel that the map can draw across is a panel that cannot be
         // read. It also has to be able to close on a press anywhere else, which the click order
@@ -1469,6 +1875,19 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // Before the glass panel: the glass is a modal strip and has to be able to sit over it.
         carsPanel(graphics, mouseX, mouseY);
         glassPanel(graphics, mouseX, mouseY, partialTick);
+    }
+
+    /** The left menus, drawn between the picture and the widgets. */
+    private void menus(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (stationsOpen()) {
+            stationPage(graphics, mouseX, mouseY);
+        }
+        if (openMenu == MENU_AUTO) {
+            autoPage(graphics, mouseX, mouseY);
+        }
+        if (openMenu == MENU_HELP) {
+            helpPage(graphics, mouseX, mouseY);
+        }
     }
 
     /**
@@ -1500,6 +1919,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 closeGlass();
                 return true;
             }
+        }
+        // The search field takes Escape as "close this menu", because a reader who has typed into it
+        // and wants the map back presses the key that closes things. Enter is passed through: an
+        // EditBox would swallow it and the reader would be left wondering what it did.
+        if (stationsOpen() && getFocused() == stationField
+                && keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            stationField.setFocused(false);
+            setFocused(null);
+            openMenu = MENU_NONE;
+            return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
@@ -1619,12 +2048,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     /**
      * The buttons, drawn and hovered, floating on the picture's edges.
      *
-     * <p>Three groups, drawn three ways. A command is the size a command is - twenty pixels, with a
-     * blue border while it would do something and a dark one while it would not, so "there is nothing
-     * to take" is visible without hovering. A panel button is smaller, and stays lit while its panel
-     * is open, with a blue bar along its top: the one thing a row of identical squares cannot say is
-     * which of them is currently showing something. A view button is drawn quiet until the pointer
-     * reaches it, because framing the picture is never urgent.
+     * <p>Two columns, drawn two ways. A left button acts on the railway - it is larger, and it is
+     * drawn bright only when it would do something, with a blue border while it would. A right
+     * button changes what the window shows: smaller, quiet until the pointer reaches it, and lit with
+     * a blue bar along its top while the panel it opened is open. The one thing a column of identical
+     * squares cannot say is which of them is currently showing something, and that bar is how it says
+     * it.
      */
     private void buttons(GuiGraphics graphics, int mouseX, int mouseY) {
         for (int index = 0; index < ICON_KEYS.length; index++) {
@@ -1633,10 +2062,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             boolean hover = isOver(at[0], at[1], size, size, mouseX, mouseY);
             boolean lit = lit(index);
             boolean held = toggled(index);
-            boolean command = command(index);
+            boolean acting = leftColumn(index);
             int face;
             int outline;
-            if (command) {
+            if (acting) {
                 face = !lit ? 0xB00B141C : hover ? CHROME_HOVER : 0xE6142432;
                 outline = !lit ? 0xFF25333F : hover ? ACCENT : CMD_EDGE;
             } else {
@@ -1653,17 +2082,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             }
             icon(graphics, at[0] + size / 2, at[1] + size / 2, index, lit ? TEXT : QUIET);
         }
-        // The rule between the two groups on the right: a gap without a line is a gap the eye reads
-        // as uneven spacing rather than as a boundary.
-        int[] last = buttonPos(PANELS[PANELS.length - 1]);
-        int[] first = buttonPos(VIEWS[0]);
-        int rule = (last[1] + size(PANELS[PANELS.length - 1]) + first[1]) / 2;
-        graphics.fill(imageWidth - MARGIN - BTN + 2, rule, imageWidth - MARGIN - 2, rule + 1, EDGE);
     }
 
-    /** Whether this button moves the train rather than the window. */
-    private boolean command(int index) {
-        for (int candidate : COMMANDS) {
+    /** Whether this button acts on the railway rather than on the picture. */
+    private boolean leftColumn(int index) {
+        for (int candidate : LEFT) {
             if (candidate == index) {
                 return true;
             }
@@ -1671,30 +2094,31 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         return false;
     }
 
-    /** Whether a panel this button opens is open right now. */
+    /** Whether a menu this button opens is open right now. */
     private boolean toggled(int index) {
         return switch (index) {
-            case ICON_LIST -> listOpen;
+            case ICON_STATIONS -> openMenu == MENU_STATIONS;
+            case ICON_AUTO -> openMenu == MENU_AUTO;
+            case ICON_HELP -> openMenu == MENU_HELP;
             case ICON_CARS -> carsOpen;
             case ICON_GLASS -> glassOpen;
             default -> false;
         };
     }
 
-    /** How large a button is drawn: commands carry more weight than the rest. */
+    /** How large a button is drawn: the railway's own act carries more weight than the view. */
     private int size(int index) {
-        return command(index) ? BTN_CMD : BTN;
+        return leftColumn(index) ? BTN_CMD : BTN;
     }
 
     /** Whether a button does anything in the state the window is in. */
     private boolean lit(int index) {
         return switch (index) {
             case ICON_LEAD -> menu.status() == 0 && menu.role() != 1;
-            case ICON_LIST -> true;
-            case ICON_ROUTE -> !pickedName.isEmpty();
+            case ICON_STATIONS, ICON_HELP -> true;
             // A run in progress can always be stopped; a run not in progress needs a plan and the
             // authority at this end, which is the same pair of answers starting it would need.
-            case ICON_DRIVE -> menu.autoRunning() || (!menu.route().empty() && menu.role() == 1);
+            case ICON_AUTO -> menu.autoRunning() || (!menu.route().empty() && menu.role() == 1);
             case ICON_IN -> zoom < ZOOM_MAX - 0.001f;
             case ICON_OUT -> zoom > zoomMin() + 0.001f;
             default -> true;
@@ -1702,38 +2126,42 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     }
 
     /**
-     * Screen position of a button: commands down the left, window controls down the right.
+     * Screen position of a button: the railway down the left, the view down the right.
      *
-     * <p>Found by walking the three groups rather than by arithmetic on the index, because the index
-     * says which button it is and the groups say where buttons of that kind stand - keeping both in
-     * one sum is what previously put the panel buttons in the command column.
+     * <p>Found by walking the two columns rather than by arithmetic on the index, because the index
+     * says which button it is and the column says where buttons of that kind stand - keeping both in
+     * one sum is what previously put a panel button in the command column. A button that belongs to
+     * neither column - the plan, which lives inside the automatic menu - falls through to the first
+     * position and is never drawn there, because nothing iterates it.
      */
     private int[] buttonPos(int index) {
-        for (int i = 0; i < COMMANDS.length; i++) {
-            if (COMMANDS[i] == index) {
+        for (int i = 0; i < LEFT.length; i++) {
+            if (LEFT[i] == index) {
                 return new int[]{MARGIN, TOP_BAR + 8 + i * CMD_STEP};
             }
         }
-        for (int i = 0; i < PANELS.length; i++) {
-            if (PANELS[i] == index) {
+        for (int i = 0; i < RIGHT.length; i++) {
+            if (RIGHT[i] == index) {
                 return new int[]{imageWidth - MARGIN - BTN, TOP_BAR + 8 + i * BTN_STEP};
-            }
-        }
-        for (int i = 0; i < VIEWS.length; i++) {
-            if (VIEWS[i] == index) {
-                return new int[]{imageWidth - MARGIN - BTN,
-                        TOP_BAR + 8 + PANELS.length * BTN_STEP + GROUP_GAP + i * BTN_STEP};
             }
         }
         return new int[]{MARGIN, TOP_BAR + 8};
     }
 
-    /** The list's frame: against the right-hand buttons, and never wider than the display allows. */
-    private int[] listRect() {
-        int width = Math.min(150, Math.max(96, imageWidth / 4));
-        int height = Math.max(48, Math.min(320, imageHeight - TOP_BAR - BOTTOM_BAR - 14));
-        int x = Math.max(MARGIN, imageWidth - MARGIN - BTN - 8 - width);
-        return new int[]{x, TOP_BAR + 8, width, height};
+    /** The rows of the station list that match the search, in the order the server sent them. */
+    private List<RouteFinder.Place> visiblePlaces() {
+        List<RouteFinder.Place> all = menu.places();
+        String query = stationQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        if (query.isEmpty()) {
+            return all;
+        }
+        List<RouteFinder.Place> out = new java.util.ArrayList<>();
+        for (RouteFinder.Place place : all) {
+            if (place.name().toLowerCase(java.util.Locale.ROOT).contains(query)) {
+                out.add(place);
+            }
+        }
+        return out;
     }
 
     /** A glyph eight pixels across, drawn from fills so it needs no font support. */
@@ -1744,7 +2172,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                     graphics.fill(cx - 3 + i, cy - 4 + i, cx - 2 + i, cy + 5 - i, colour);
                 }
             }
-            case ICON_LIST -> {
+            case ICON_STATIONS -> {
                 for (int i = -1; i <= 1; i++) {
                     graphics.fill(cx - 4, cy + i * 3, cx + 5, cy + i * 3 + 1, colour);
                 }
@@ -1756,7 +2184,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(cx - 4, cy - 4, cx + 4, cy - 3, colour);
                 graphics.fill(cx + 3, cy - 4, cx + 4, cy - 1, colour);
             }
-            case ICON_DRIVE -> {
+            case ICON_AUTO -> {
                 // One square, two readings: a filled block while the machine is driving ("stop
                 // this"), a triangle while it is not ("set it going"). A transport bar's play and
                 // pause occupy the same key, and so does this.
@@ -1769,6 +2197,15 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                                 colour);
                     }
                 }
+            }
+            case ICON_HELP -> {
+                // A question mark, cut from fills: the hook, the stem and the dot. The glyph has to
+                // read at eight pixels, which rules out a book or a circled letter.
+                graphics.fill(cx - 3, cy - 5, cx + 3, cy - 4, colour);
+                graphics.fill(cx + 2, cy - 4, cx + 3, cy - 1, colour);
+                graphics.fill(cx - 1, cy - 2, cx + 2, cy, colour);
+                graphics.fill(cx - 1, cy, cx, cy + 3, colour);
+                graphics.fill(cx - 1, cy + 5, cx, cy + 6, colour);
             }
             case ICON_IN -> {
                 graphics.fill(cx - 4, cy, cx + 5, cy + 1, colour);
@@ -1808,20 +2245,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         for (int index = 0; index < ICON_KEYS.length; index++) {
             int[] at = buttonPos(index);
             if (isOver(at[0], at[1], size(index), size(index), mouseX, mouseY)) {
-                Component line = Component.translatable(ICON_KEYS[index]);
-                if (index == ICON_DRIVE) {
-                    // The ceiling lives on this button because that is where the automatic side is
-                    // turned on and off: a control for how fast it may run belongs one press away
-                    // from the switch that starts it, not in a panel of display settings.
-                    line = line.copy().append("\n")
-                            .append(Component.translatable(
-                                    "create_railway_engineering.atc.cruise", menu.cruiseKmh()))
-                            .append("\n")
-                            .append(Component.translatable(
-                                            "create_railway_engineering.atc.cruise.hint")
-                                    .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
-                }
-                graphics.renderTooltip(font, line, mouseX, mouseY);
+                // One word each, and nothing more. The speed ceiling used to be printed here as a
+                // second line because a right-click on this button was what set it; it has a scale
+                // of its own in the automatic menu now, so a tooltip repeating it would be a number
+                // in two places, one of which cannot be changed.
+                graphics.renderTooltip(font, Component.translatable(ICON_KEYS[index]), mouseX,
+                        mouseY);
                 return;
             }
         }
@@ -2039,57 +2468,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
     }
 
-    /**
-     * The station list: every named station on the level, nearest first.
-     *
-     * <p><b>The network, not the picture.</b> A list of what is inside the captured radius would
-     * only ever offer destinations the reader can already see, which is the one case a map does not
-     * need a list for. The distance on each row is measured from the train and not from the map's
-     * origin, because the question a row answers is "how far is that from me".
-     */
-    private void list(GuiGraphics graphics, int mouseX, int mouseY) {
-        int[] rect = listRect();
-        int x = rect[0];
-        int y = rect[1];
-        int width = rect[2];
-        int height = rect[3];
-        graphics.fill(x - 1, y - 1, x + width + 1, y + height + 1, OUTLINE);
-        graphics.fill(x, y, x + width, y + height, CHROME_HOVER);
-        graphics.fill(x, y, x + width, y + 13, FACE_LIGHT);
-
-        String heading = Component.translatable(
-                "create_railway_engineering.atc.window.stations").getString();
-        graphics.drawString(font, heading, x + 4, y + 3, TEXT, false);
-        int closeX = x + width - 10;
-        graphics.drawString(font, "x", closeX, y + 3, QUIET, false);
-
-        List<RouteFinder.Place> places = menu.places();
-        int rows = (height - 18) / LIST_STEP;
-        if (places.isEmpty()) {
-            graphics.drawString(font, Component.translatable(
-                            "create_railway_engineering.atc.window.noStations"),
-                    x + 4, y + 18, QUIET, false);
-            return;
-        }
-        for (int i = 0; i < places.size() && i < rows; i++) {
-            RouteFinder.Place place = places.get(i);
-            int rowY = y + 17 + i * LIST_STEP;
-            boolean selected = place.name().equals(pickedName);
-            boolean over = isOver(x, rowY - 1, width, LIST_STEP, mouseX, mouseY);
-            if (over || selected) {
-                graphics.fill(x, rowY - 1, x + width, rowY + LIST_STEP - 1,
-                        selected ? EDGE : FACE);
-            }
-            graphics.fill(x + 3, rowY + 3, x + 7, rowY + 7, STATION_OWN);
-            double distance = Math.hypot(place.x() - menu.trainX(), place.z() - menu.trainZ());
-            String away = String.valueOf(Math.round(distance));
-            int awayWidth = font.width(away);
-            String name = font.plainSubstrByWidth(place.name(), width - 16 - awayWidth - 3);
-            graphics.drawString(font, name, x + 9, rowY, selected ? TEXT : QUIET, false);
-            graphics.drawString(font, away, x + width - 4 - awayWidth, rowY,
-                    selected ? TEXT : 0xFF647A8C, false);
-        }
-    }
+    /** Where the rows of the station list start inside their pane. */
+    private static final int LIST_TOP = 2;
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -2100,20 +2480,13 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             openTrainField();
             return true;
         }
-        if (button == 1) {
-            // Right on the route button: forget the plan. Clearing and never having planned are one
-            // state, so this costs no extra control on the panel.
-            int[] at = buttonPos(ICON_ROUTE);
-            if (isOver(at[0], at[1], size(ICON_ROUTE), size(ICON_ROUTE), mouseX, mouseY)) {
-                AtcPlanPayload.sendToServer(menu.pos(), "");
-                return true;
-            }
-            // Right on the drive button: the ceiling the automatic side may run at. Same reasoning -
-            // one button, two depths - and the value is printed beside the run state, so the reader
-            // can see what the gesture did without opening anything.
-            int[] drive = buttonPos(ICON_DRIVE);
-            if (isOver(drive[0], drive[1], size(ICON_DRIVE), size(ICON_DRIVE), mouseX, mouseY)) {
-                AtcCommandPayload.sendToServer(menu.pos(), AtcCommandPayload.CYCLE_CRUISE);
+        // The scale takes its own presses before anything else looks at them, because dragging it is
+        // the one gesture in this window that must not also mean "the picture": a drag that started
+        // on the bar has to keep following the hand even when it leaves the bar.
+        if (button == 0 && openMenu == MENU_AUTO && cruiseSlider.visible) {
+            if (isOver(cruiseSlider.getX() - 2, cruiseSlider.getY() - 6,
+                    cruiseSlider.getWidth() + 4, cruiseSlider.getHeight() + 12, mouseX, mouseY)) {
+                cruiseSlider.beginDrag(mouseX);
                 return true;
             }
         }
@@ -2121,20 +2494,28 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             for (int index = 0; index < ICON_KEYS.length; index++) {
                 int[] at = buttonPos(index);
                 if (isOver(at[0], at[1], size(index), size(index), mouseX, mouseY)) {
-                    // An unlit button does nothing: a press on "plan" with nothing selected must not
-                    // be the same gesture as the clear that an empty name means.
+                    // An unlit button does nothing: a press on "automatic" with no plan and no
+                    // authority must not be the same gesture as the one that starts a run.
                     if (lit(index)) {
                         press(index);
                     }
                     return true;
                 }
             }
-            if (listOpen && listClick(mouseX, mouseY)) {
-                return true;
-            }
-            if (carsOpen && carsClick(mouseX, mouseY)) {
-                return true;
-            }
+        }
+        if (openMenu == MENU_STATIONS && stationClick(mouseX, mouseY)) {
+            return true;
+        }
+        if (openMenu == MENU_AUTO && autoClick(mouseX, mouseY, button)) {
+            return true;
+        }
+        if (openMenu == MENU_HELP && helpClick(mouseX, mouseY)) {
+            return true;
+        }
+        if (button == 0 && carsOpen && carsClick(mouseX, mouseY)) {
+            return true;
+        }
+        if (button == 0) {
             // Before the picture: the ways panel floats on the map, so a press on it must not also
             // start a drag that takes the camera somewhere the reader was not pointing.
             if (waysClick(mouseX, mouseY)) {
@@ -2157,6 +2538,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX,
                                 double dragY) {
+        if (cruiseSlider.isDragging()) {
+            cruiseSlider.dragTo(mouseX);
+            return true;
+        }
         if (dragging) {
             if (Math.abs(mouseX - dragStartX) + Math.abs(mouseY - dragStartY) > DRAG_SLOP) {
                 dragMoved = true;
@@ -2176,6 +2561,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (cruiseSlider.isDragging()) {
+            cruiseSlider.endDrag();
+            return true;
+        }
         if (dragging && button == 0) {
             dragging = false;
             if (!dragMoved) {
@@ -2190,11 +2579,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         switch (index) {
             case ICON_LEAD -> AtcCommandPayload.sendToServer(menu.pos(),
                     AtcCommandPayload.TAKE_LEAD);
-            case ICON_LIST -> listOpen = !listOpen;
-            case ICON_CARS -> carsOpen = !carsOpen;
-            case ICON_ROUTE -> AtcPlanPayload.sendToServer(menu.pos(), pickedName);
-            case ICON_DRIVE -> AtcCommandPayload.sendToServer(menu.pos(),
-                    AtcCommandPayload.TOGGLE_AUTO);
+            case ICON_STATIONS -> toggleMenu(MENU_STATIONS);
+            case ICON_AUTO -> toggleMenu(MENU_AUTO);
+            case ICON_HELP -> toggleMenu(MENU_HELP);
+            case ICON_CARS -> {
+                carsOpen = !carsOpen;
+                if (carsOpen) {
+                    openMenu = MENU_NONE;
+                    closeGlass();
+                }
+            }
             case ICON_IN -> zoomBy(1.25f, centreX(), centreY());
             case ICON_OUT -> zoomBy(1 / 1.25f, centreX(), centreY());
             case ICON_GLASS -> openGlass();
@@ -2211,29 +2605,149 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
     }
 
-    /** Whether a click landed on the list; picks a row, or closes it. */
-    private boolean listClick(double mouseX, double mouseY) {
-        int[] rect = listRect();
-        int x = rect[0];
-        int y = rect[1];
-        int width = rect[2];
-        int height = rect[3];
-        if (!isOver(x, y, width, height, mouseX, mouseY)) {
+    /**
+     * Open the asked menu, or close it if it is already the one showing.
+     *
+     * <p><b>One menu, and it owns the focus.</b> The three left menus are anchored to their buttons
+     * and would otherwise stack; and the two modal panels - the rake and the screen beyond the cab -
+     * are closed by opening one of these, because both of them cover the picture and a reader who
+     * asked for the station list wants the list. The glass panel is closed through its own routine so
+     * its field releases the keyboard.
+     */
+    private void toggleMenu(int which) {
+        int next = openMenu == which ? MENU_NONE : which;
+        openMenu = next;
+        carsOpen = false;
+        closeGlass();
+        if (next != MENU_STATIONS) {
+            stationField.setVisible(false);
+            stationField.setFocused(false);
+            if (getFocused() == stationField) {
+                setFocused(null);
+            }
+        }
+        if (next != MENU_AUTO) {
+            cruiseSlider.visible = false;
+        }
+    }
+
+    /**
+     * Place the widgets a page owns, before the widgets draw.
+     *
+     * <p>A page is sized from the display, so its two real widgets - the station search and the speed
+     * scale - have to be placed every frame rather than once; and they are placed from the same
+     * frames the page itself is drawn with, so a press and the row under it can never disagree.
+     *
+     * <p>The search sits in the page's title bar, at its right-hand end: it narrows what the page is
+     * showing, so it belongs to the page rather than inside one of its two panes - and in the bar it
+     * costs no list rows.
+     */
+    private void layoutMenus() {
+        boolean stations = stationsOpen();
+        stationField.setVisible(stations);
+        if (stations) {
+            int[] rect = pageRect();
+            int width = Math.min(200, Math.max(110, rect[2] / 4));
+            stationField.setX(closeX(rect) - 10 - width);
+            stationField.setY(rect[1] + 5);
+            stationField.setWidth(width);
+        }
+        boolean auto = openMenu == MENU_AUTO;
+        cruiseSlider.visible = auto;
+        if (auto) {
+            int[] card = autoCard(pageRect());
+            cruiseSlider.setX(card[0] + 4);
+            cruiseSlider.setY(card[1] + AUTO_SLIDER_Y + 10);
+            cruiseSlider.setWidth(card[2] - 8);
+            cruiseSlider.syncFromModel(menu.cruiseKmh());
+        }
+    }
+
+    /**
+     * Whether a press landed on the station page, and what it did.
+     *
+     * <p>Three answers: the close box, a row of the list, or the page itself. The last one is
+     * swallowed rather than passed on, because a page that let the picture pan underneath it is a
+     * page a reader loses by pressing the wrong part of - and the list's own pane has to be checked
+     * before "the page itself" is, or every row press would be swallowed as a miss.
+     */
+    private boolean stationClick(double mouseX, double mouseY) {
+        int[] rect = pageRect();
+        if (!isOver(rect[0], rect[1], rect[2], rect[3], mouseX, mouseY)) {
             return false;
         }
-        if (isOver(x + width - 12, y, 12, 13, mouseX, mouseY)) {
-            listOpen = false;
+        if (overClose(rect, mouseX, mouseY)) {
+            openMenu = MENU_NONE;
             return true;
         }
-        int rows = (height - 18) / LIST_STEP;
-        List<RouteFinder.Place> places = menu.places();
-        for (int i = 0; i < places.size() && i < rows; i++) {
-            int rowY = y + 17 + i * LIST_STEP;
-            if (isOver(x, rowY - 1, width, LIST_STEP, mouseX, mouseY)) {
-                String name = places.get(i).name();
-                pickedName = pickedName.equals(name) ? "" : name;
+        int[] pane = listPane(rect);
+        if (isOver(pane[0], pane[1], pane[2], pane[3], mouseX, mouseY)) {
+            int rows = Math.max(1, (pane[3] - LIST_TOP) / LIST_STEP);
+            List<RouteFinder.Place> places = visiblePlaces();
+            for (int i = 0; i < places.size() && i < rows; i++) {
+                int rowY = pane[1] + LIST_TOP + i * LIST_STEP;
+                if (isOver(pane[0], rowY - 1, pane[2], LIST_STEP, mouseX, mouseY)) {
+                    String name = places.get(i).name();
+                    pickedName = pickedName.equals(name) ? "" : name;
+                    return true;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a click landed on the automatic page, and what it did.
+     *
+     * <p>The two rows are the two halves that used to be two buttons: plan, then run. The scale is a
+     * widget and takes its own presses in the widget pass, before this - so a click that lands on the
+     * bar never reaches here, which is what keeps a drag from also being read as a row press.
+     *
+     * <p>A press anywhere else in the page is swallowed: a page that let the picture pan underneath
+     * it is a page a reader loses by pressing the wrong part of.
+     */
+    private boolean autoClick(double mouseX, double mouseY, int button) {
+        int[] rect = pageRect();
+        if (!isOver(rect[0], rect[1], rect[2], rect[3], mouseX, mouseY)) {
+            return false;
+        }
+        if (overClose(rect, mouseX, mouseY)) {
+            openMenu = MENU_NONE;
+            return true;
+        }
+        int[] card = autoCard(rect);
+        int x = card[0];
+        int width = card[2];
+        int y = card[1];
+        if (isOver(x, y, width, AUTO_ROW_H, mouseX, mouseY)) {
+            if (button == 1) {
+                // Right on the plan row: forget the plan. Clearing and never having planned are one
+                // state, so this costs no extra row on the page.
+                AtcPlanPayload.sendToServer(menu.pos(), "");
                 return true;
             }
+            if (!pickedName.isEmpty()) {
+                AtcPlanPayload.sendToServer(menu.pos(), pickedName);
+            }
+            return true;
+        }
+        if (isOver(x, y + AUTO_ROW_H + 4, width, AUTO_ROW_H, mouseX, mouseY)) {
+            if (button == 0 && lit(ICON_AUTO)) {
+                AtcCommandPayload.sendToServer(menu.pos(), AtcCommandPayload.TOGGLE_AUTO);
+            }
+            return true;
+        }
+        return true;
+    }
+
+    /** Whether a click landed on the help page; the close box closes it, anything else is swallowed. */
+    private boolean helpClick(double mouseX, double mouseY) {
+        int[] rect = pageRect();
+        if (!isOver(rect[0], rect[1], rect[2], rect[3], mouseX, mouseY)) {
+            return false;
+        }
+        if (overClose(rect, mouseX, mouseY)) {
+            openMenu = MENU_NONE;
         }
         return true;
     }
@@ -2255,9 +2769,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 return true;
             }
         }
-        if (listOpen) {
-            int[] rect = listRect();
-            if (isOver(rect[0], rect[1], rect[2], rect[3], mouseX, mouseY)) {
+        if (openMenu != MENU_NONE) {
+            int[] sheet = pageRect();
+            if (isOver(sheet[0], sheet[1], sheet[2], sheet[3], mouseX, mouseY)) {
                 return true;
             }
         }

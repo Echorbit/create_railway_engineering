@@ -478,6 +478,25 @@ public final class SimuRailBridge {
     }
 
     /**
+     * Whether this block entity is a switch, without a level lookup.
+     *
+     * <p>For a sweep that already has the block entities in hand: asking the chunk what it holds and
+     * filtering is one pass over a map, while probing positions one at a time is a lookup each - and
+     * a switch differs from the rail it sits beside by a few blocks, so a position grid only finds
+     * it by brute force.
+     */
+    public static boolean isSwitch(net.minecraft.world.level.block.entity.BlockEntity be) {
+        if (be == null) {
+            return false;
+        }
+        resolveSwitch();
+        if (switchBeClass != null) {
+            return switchBeClass.isInstance(be);
+        }
+        return SWITCH_BE_CLASS.equals(be.getClass().getName());
+    }
+
+    /**
      * Read the switch's actual position: 0 = straight, 1 = left, 2 = right, -1 = unreadable.
      * The switch "indication" should come from here rather than from our own memory.
      */
@@ -632,69 +651,27 @@ public final class SimuRailBridge {
     }
 
     /**
-     * The horizontal direction the switch's chosen road leaves in, as a unit vector {@code {x, z}},
-     * or null when the switch has no edge point yet.
-     *
-     * <p>This is the "indication" a driver reads: not which position the machine is in, but which
-     * way the rails in front of the train actually go. It is the only thing that can be compared
-     * with a planned line, and comparing the two is what tells an automatic train that a switch has
-     * been thrown under it.
-     *
-     * <p>The vector is measured from the switch's own block to the far end of the road it has
-     * selected - the same two ends Create joins - so on a curve it points along the chord rather
-     * than along the rail. Chord enough: the question is which of three roads, and they are far
-     * enough apart that a chord cannot be mistaken for the wrong one.
-     */
-    public static double[] switchExitDirection(net.minecraft.world.level.Level level,
-                                               net.minecraft.core.BlockPos pos) {
-        if (!present() || pos == null || level == null) {
-            return null;
-        }
-        resolveSwitch();
-        if (getTrackSwitch == null || getCurrentExit == null) {
-            return null;
-        }
-        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
-        if (be == null || !isSwitchAt(level, pos)) {
-            return null;
-        }
-        try {
-            Object edgePoint = getTrackSwitch.invoke(be);
-            if (edgePoint == null) {
-                return null;
-            }
-            Object exit = getCurrentExit.invoke(edgePoint);
-            if (!(exit instanceof net.minecraft.core.Vec3i at)) {
-                return null;
-            }
-            double dx = (double) at.getX() - pos.getX();
-            double dz = (double) at.getZ() - pos.getZ();
-            double span = Math.hypot(dx, dz);
-            return span < 1.0e-3 ? null : new double[]{dx / span, dz / span};
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /**
-     * Where each of a switch's three roads goes, as unit vectors {@code {x, z}}, indexed
+     * Where each of a switch's three roads ends, as world positions {@code {x, z}}, indexed
      * {@code 0} straight, {@code 1} left, {@code 2} right; a null entry means that road was never
      * laid.
      *
-     * <p><b>Why all three and not just the one in use.</b> A route has to be told which road to hold,
-     * and the only way to know which of the three its plan needs is to compare the plan's direction
-     * with the three roads' directions. The switch's current exit answers a different question - is
-     * the indication right - and cannot stand in for this one.
+     * <p><b>Positions, not directions.</b> This used to answer with unit vectors measured from the
+     * switch's block, and the answer was wrong for three compounding reasons. The block is furniture
+     * beside the sleepers (four blocks out, measured), so the vector started in the wrong place; the
+     * far end was read as a floored corner rather than as the node's exact position; and a real
+     * turnout's two roads differ by six to twelve degrees, which is smaller than the error those two
+     * offsets produce. Three roads, a forty-five degree cone, and fourteen degrees of noise: every
+     * road was inside the cone, so "which road does the plan take" was decided by the noise.
      *
-     * <p>Measured from the switch block to the far end of each road, the same chord the running
-     * check uses: on a curve it points along the chord rather than along the rail, which is plenty
-     * for telling three roads apart.
-     *
-     * @return the directions, or null when this position holds no switch or the roads cannot be
-     *         read at all
+     * <p><b>What is read instead.</b> {@code straightExit}, {@code leftExit} and {@code rightExit} are
+     * {@code TrackNodeLocation}s - the actual nodes each road reaches at its far end. The plan is
+     * built from those same nodes, so the road the plan takes is the one whose far end lies on the
+     * plan. That is a distance of about zero for the right road and a distance that grows with the
+     * branch for the other two, which needs no angle, no threshold and no assumption about how far
+     * away the far end is.
      */
-    public static double[][] exitDirections(net.minecraft.world.level.Level level,
-                                            net.minecraft.core.BlockPos pos) {
+    public static double[][] exitPoints(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
         if (!present() || pos == null || level == null) {
             return null;
         }
@@ -704,25 +681,18 @@ public final class SimuRailBridge {
             return null;
         }
         return new double[][]{
-                exitDirection(be, straightExitField, pos),
-                exitDirection(be, leftExitField, pos),
-                exitDirection(be, rightExitField, pos)};
+                exitPoint(be, straightExitField),
+                exitPoint(be, leftExitField),
+                exitPoint(be, rightExitField)};
     }
 
-    /** One road's direction, or null when that road has no far end to measure to. */
-    private static double[] exitDirection(Object be, Field field, net.minecraft.core.BlockPos pos) {
+    /** One road's far end, in world blocks, or null when that road has no far end recorded. */
+    private static double[] exitPoint(Object be, Field field) {
         if (field == null) {
             return null;
         }
         try {
-            Object at = field.get(be);
-            if (!(at instanceof net.minecraft.core.Vec3i exit)) {
-                return null;
-            }
-            double dx = (double) exit.getX() - pos.getX();
-            double dz = (double) exit.getZ() - pos.getZ();
-            double span = Math.hypot(dx, dz);
-            return span < 1.0e-3 ? null : new double[]{dx / span, dz / span};
+            return nodeXZ(field.get(be));
         } catch (Throwable t) {
             return null;
         }

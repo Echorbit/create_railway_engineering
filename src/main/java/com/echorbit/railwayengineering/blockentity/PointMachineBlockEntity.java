@@ -84,9 +84,6 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     /** The road asked for: -1 nothing, 0 straight, 1 left, 2 right. */
     public static final int TARGET_NONE = -1;
 
-    /** Cosine of forty-five degrees: a road more than this far off the route is not the route. */
-    private static final double SAME_ROAD = Math.cos(Math.toRadians(45));
-
     /** Where the switch this machine drives stands; null until one has been found. */
     private BlockPos switchPos;
 
@@ -208,34 +205,37 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     /**
-     * Whether the rails in front of a train heading this way actually go that way.
+     * Whether the points are standing in the road a route asked for.
      *
-     * <p><b>Asked of the switch, not of the machine.</b> The machine's own idea of where it is is the
-     * thing a player may have just invalidated; the switch's chosen exit is the thing the rails are
-     * doing. So the comparison is between the route's direction and the exit the switch is actually
-     * on - and a switch whose exit cannot be read counts as closed, because "cannot tell" is not a
-     * reason to let a train through.
+     * <p><b>Compared by position, not by direction.</b> This used to take the plan's tangent and ask
+     * whether the switch's chosen exit pointed within forty-five degrees of it. Two separate things
+     * were wrong with that. The roads of a real turnout are six to twelve degrees apart, so a
+     * forty-five degree cone contains all three and cannot tell them apart at all - the comparison
+     * was decided by which way the measurement noise happened to lean. And the angle it measured was
+     * from the switch's own block (four blocks off its own rails) to a node read as a floored
+     * corner, which produced more noise than the roads have signal.
      *
-     * <p>This is what {@code PointMachineIndex} polls for a train that is running itself. It says
-     * nothing about a switch nobody has put a machine beside, which is deliberate: this mod cannot
-     * know about points it was never told to watch, and pretending otherwise would be a check that
-     * always passes on the railway it is meant to protect.
+     * <p>Nothing here needs to know which way anything points: a road has an index, the switch
+     * reports the index it is standing in, and the answer is whether the two are the same number. It
+     * cannot flip within two blocks, and it cannot be right about the wrong turnout, because the
+     * caller decided which road belongs to the plan from the roads' own end positions.
+     *
+     * <p>A switch whose position cannot be read counts as closed: "cannot tell" is not a reason to
+     * let a train through. A machine that is not beside a switch it can speak for answers open - a
+     * switch across the map is not this train's problem.
      */
-    public boolean openFor(double dirX, double dirZ) {
+    public boolean holds(int road) {
         Level level = getLevel();
         if (level == null || level.isClientSide || switchPos == null || !near(switchPos)) {
-            // No switch this machine actually stands beside means no points it can speak for; a
-            // switch across the map is not this train's problem.
             return true;
         }
         if (!SimuRailBridge.isSwitchAt(level, switchPos)) {
             return true;
         }
-        double[] exit = SimuRailBridge.switchExitDirection(level, switchPos);
-        if (exit == null) {
+        if (road < 0) {
             return false;
         }
-        return dirX * exit[0] + dirZ * exit[1] >= SAME_ROAD;
+        return SimuRailBridge.readSwitchState(level, switchPos) == road;
     }
 
     // ------------------------------------------------------------------- the loop

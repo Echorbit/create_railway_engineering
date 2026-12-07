@@ -70,12 +70,19 @@ public final class PointMachineIndex {
     /** How far apart the chunk walk samples the plan. Half a chunk, so no chunk is missed. */
     private static final double CHUNK_STEP = 8.0;
 
-    /** How far apart the turnout walk samples the plan. Denser than the chunk walk: a turnout is one block. */
-    private static final double TURNOUT_STEP = 2.0;
+    /**
+     * How far a switch's rails may sit above or below the wheels and still be a turnout on this plan.
+     *
+     * <p>The sweep reads whole chunks, so a switch on a bridge overhead or in a tunnel underneath
+     * projects onto the plan at almost no horizontal distance. Without a height band those would be
+     * reported as turnouts on the plan that nobody drives, and the train would be held for a railway
+     * it is not on. Generous enough for a gradient over the horizon, tight enough to exclude the
+     * storey above.
+     */
+    private static final double TURNOUT_BAND = 8.0;
 
-    /** How far above and below the train's own level a turnout is looked for. */
-    private static final int TURNOUT_DOWN = 4;
-    private static final int TURNOUT_UP = 4;
+    /** How far a switch's rails may run from the plan and still be a turnout the plan passes. */
+    private static final double TURNOUT_REACH = 2.5;
 
     /**
      * One turnout the plan runs through, and whether any machine drives it.
@@ -88,7 +95,7 @@ public final class PointMachineIndex {
     }
 
     /**
-     * Every turnout the plan passes, found by asking the rails rather than the register.
+     * Every turnout the plan passes, found by asking the chunks rather than a grid of positions.
      *
      * <p><b>The question nobody was asking.</b> A plan that runs through a turnout with no machine
      * on it looks, from a moving train, exactly like a plan that runs through one with a machine
@@ -103,13 +110,36 @@ public final class PointMachineIndex {
      * in the world. The sweep then looked nine blocks above nothing and reported "0 turnouts on the
      * plan" for a plan that runs straight through one - a diagnostic that was wrong, not a railway
      * that was empty. The caller now passes where the wheels actually are.
+     *
+     * <p><b>And the block is beside the rails, not on them.</b> A SimuRail switch is placed beside
+     * the track the way Create's signal is, and its own block stood four blocks off the plan in the
+     * run that exposed this. The old sweep only ever looked down the plan's own column, so it could
+     * not have found a switch however the height was fixed. Reading each loaded chunk's block
+     * entities instead costs one pass over a map per chunk and cannot miss one: the question is then
+     * whether the switch's <i>rails</i> lie on the plan, which is the same test the machines pass.
      */
     public static List<Turnout> turnouts(Level level, AutoPilot pilot, double y, double from,
                                          double to) {
         if (level == null || pilot == null || !(to > from)) {
             return List.of();
         }
-        int base = (int) Math.floor(y);
+        java.util.Set<Long> chunks = new java.util.HashSet<>();
+        for (double at = from; at <= to; at += CHUNK_STEP) {
+            TrackRoute.Point point = pilot.pointAt(Math.min(at, to));
+            if (point == null) {
+                break;
+            }
+            int cx = net.minecraft.core.SectionPos.blockToSectionCoord((int) Math.floor(point.x()));
+            int cz = net.minecraft.core.SectionPos.blockToSectionCoord((int) Math.floor(point.z()));
+            // The switch block may sit in a chunk the plan only clips, or in the one next door. Half
+            // a chunk of step can land between two chunks that both matter, so the ring is included
+            // rather than relying on the step to be lucky.
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    chunks.add(net.minecraft.world.level.ChunkPos.asLong(cx + dx, cz + dz));
+                }
+            }
+        }
         java.util.Set<BlockPos> driven = new java.util.HashSet<>();
         Map<BlockPos, PointMachineBlockEntity> known = BY_LEVEL.get(level.dimension());
         if (known != null) {
@@ -125,32 +155,54 @@ public final class PointMachineIndex {
             }
         }
         List<Turnout> out = new ArrayList<>();
-        for (double at = from; at <= to; at += TURNOUT_STEP) {
-            TrackRoute.Point point = pilot.pointAt(Math.min(at, to));
-            if (point == null) {
-                break;
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        for (long key : chunks) {
+            int cx = net.minecraft.world.level.ChunkPos.getX(key);
+            int cz = net.minecraft.world.level.ChunkPos.getZ(key);
+            if (!level.hasChunk(cx, cz)) {
+                continue;
             }
-            int x = (int) Math.floor(point.x());
-            int z = (int) Math.floor(point.z());
-            for (int dy = -TURNOUT_DOWN; dy <= TURNOUT_UP; dy++) {
-                BlockPos pos = new BlockPos(x, base + dy, z);
+            for (BlockEntity block : level.getChunk(cx, cz).getBlockEntities().values()) {
+                if (!SimuRailBridge.isSwitch(block)) {
+                    continue;
+                }
+                BlockPos pos = block.getBlockPos().immutable();
+                if (!seen.add(pos) || !level.isLoaded(pos) || Math.abs(pos.getY() - y) > TURNOUT_BAND) {
+                    continue;
+                }
+                // The rails, not the box: the box is four blocks off its own track, and a plan is a
+                // line on the track.
+                double[] rails = SimuRailBridge.switchRails(level, pos);
+                double railX = rails == null ? pos.getX() + 0.5 : rails[0];
+                double railZ = rails == null ? pos.getZ() + 0.5 : rails[2];
+                if (rails != null) {
+                    AutoPilot.Fix first = pilot.locate(rails[0], rails[1]);
+                    AutoPilot.Fix second = pilot.locate(rails[2], rails[3]);
+                    if (second.off() < first.off()) {
+                        railX = rails[2];
+                        railZ = rails[3];
+                        first = second;
+                    }
+                    if (first.off() > TURNOUT_REACH) {
+                        continue;
+                    }
+                    if (first.along() < from || first.along() > to) {
+                        continue;
+                    }
+                    out.add(new Turnout(pos, first.along(), driven.contains(pos)));
+                    continue;
+                }
                 if (!level.isLoaded(pos) || !SimuRailBridge.isSwitchAt(level, pos)) {
                     continue;
                 }
-                // A turnout occupies more than one block and the walk crosses it several times.
-                // Two blocks is one turnout; the rails are one block apart at most.
-                boolean seen = false;
-                for (Turnout had : out) {
-                    if (had.point().distSqr(pos) <= 4) {
-                        seen = true;
-                        break;
-                    }
+                AutoPilot.Fix fix = pilot.locate(railX, railZ);
+                if (fix.off() > TURNOUT_REACH || fix.along() < from || fix.along() > to) {
+                    continue;
                 }
-                if (!seen) {
-                    out.add(new Turnout(pos.immutable(), at, driven.contains(pos)));
-                }
+                out.add(new Turnout(pos, fix.along(), driven.contains(pos)));
             }
         }
+        out.sort(java.util.Comparator.comparingDouble(Turnout::along));
         return List.copyOf(out);
     }
 
@@ -342,6 +394,68 @@ public final class PointMachineIndex {
     }
 
     /**
+     * How far a switch's road end may stand from the plan and still be the road the plan takes.
+     *
+     * <p><b>Tight on purpose, because the test is now a real one.</b> A road's far end is a
+     * {@code TrackNodeLocation} and the plan is composed from those same nodes, so the road the plan
+     * runs along projects at a distance of roughly zero - the only slack needed is the rounding in a
+     * node's stored position. A block and a half is several times that slack, and it is far short of
+     * the six to twelve degrees between a turnout's roads, which at twenty blocks is two to four
+     * blocks. So the right road passes and a wrong one cannot.
+     */
+    private static final double ROAD_REACH = 1.5;
+
+    /**
+     * Which of a switch's three roads the plan runs through where the train meets the switch, or -1
+     * when the plan runs through none of them.
+     *
+     * <p><b>Compared by position, not by angle.</b> The previous rule took the plan's tangent at the
+     * switch and picked the road whose direction was closest to it. Both ends of that comparison were
+     * wrong - the direction was measured from the switch's block, four blocks off its own rails, and
+     * to a node read as a floored corner - and the resulting error was larger than the angle between
+     * the roads themselves. Worse, it was unstable: the tangent turns a few degrees per ten blocks,
+     * so the same machine with the same points reported "against" at one mileage and "for" two blocks
+     * later. An answer that changes without anything moving cannot be a safety check.
+     *
+     * <p>Here each road is a position, the plan is a line built from those same positions, and the
+     * question is which road's far end the plan actually reaches. The right one is on the line; the
+     * other two diverge. Same input, same answer, every time.
+     *
+     * @param point the switch block
+     * @param at    mileage where the plan passes this switch; a loop meets a switch twice and the two
+     *              passages can take different roads, so the road is chosen for the passage asked
+     *              about rather than for whichever happens to be nearer
+     */
+    public static int roadOnPlan(Level level, BlockPos point, AutoPilot pilot, double at) {
+        if (level == null || point == null || pilot == null) {
+            return -1;
+        }
+        double[][] ends = SimuRailBridge.exitPoints(level, point);
+        if (ends == null) {
+            return -1;
+        }
+        int best = -1;
+        double bestGap = Double.MAX_VALUE;
+        for (int road = 0; road < ends.length; road++) {
+            double[] end = ends[road];
+            if (end == null) {
+                continue;
+            }
+            // A road end lies on the plan exactly where the train will run through it, so the
+            // passage to compare against is the one nearest this switch's own mileage - not merely
+            // the first one ahead, which on a loop would be the other passage.
+            for (AutoPilot.Fix fix : pilot.locateAll(end[0], end[1], ROAD_REACH)) {
+                double gap = Math.abs(fix.along() - at);
+                if (gap < bestGap) {
+                    bestGap = gap;
+                    best = road;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
      * Where on the ground a machine's turnout lies, as {@code {x, z}}: the point of its rails that
      * the plan runs closest to.
      *
@@ -421,7 +535,7 @@ public final class PointMachineIndex {
         if (level == null || pilot == null) {
             return Report.OPEN;
         }
-        return report(level, onPlan(level, pilot, pilot.along()), pilot.along());
+        return report(level, pilot, onPlan(level, pilot, pilot.along()), pilot.along());
     }
 
     /**
@@ -431,10 +545,19 @@ public final class PointMachineIndex {
      * switches it is about to pass - and gathering it twice would be the same walk of the same
      * machines for the same geometry, four times a second.
      *
+     * <p><b>The plan is passed in, because the verdict is positional now.</b> Whether a switch is set
+     * for the plan used to be decided from the plan's tangent handed along with the sample, and that
+     * tangent is exactly what made the answer unstable: it turns a few degrees per ten blocks, so a
+     * switch whose points had not moved could be "against" at one mileage and "for" two blocks
+     * later - the report from the field showed the road closing and reopening in the space of two
+     * blocks, which cannot hold a train. The road a plan takes is decided once, from where the
+     * switch's own roads go ({@link #roadOnPlan}), and the verdict is then "are the points in that
+     * road or not". Nothing about it can change without the points moving.
+     *
      * @param from the mileage the distances ahead are measured from, blocks
      */
-    public static Report report(Level level, List<Sample> samples, double from) {
-        if (level == null || samples == null) {
+    public static Report report(Level level, AutoPilot pilot, List<Sample> samples, double from) {
+        if (level == null || samples == null || pilot == null) {
             return Report.OPEN;
         }
         int total = 0;
@@ -457,15 +580,23 @@ public final class PointMachineIndex {
             if (!(block instanceof PointMachineBlockEntity machine) || machine.isRemoved()) {
                 continue;
             }
+            int road = roadOnPlan(level, machine.switchPos(), pilot, sample.along());
+            // No road of this switch lies on the plan, so the machine's points are somewhere else
+            // entirely - a box beside a parallel siding, or one whose rails the plan does not
+            // actually run through. It is not this train's switch and is not counted; the turnouts
+            // sweep is what names a turnout the plan does cross with nobody driving it.
+            if (road < 0) {
+                continue;
+            }
             total++;
-            if (machine.openFor(sample.dirX(), sample.dirZ())) {
+            if (machine.holds(road)) {
                 continue;
             }
             against++;
             if (first == null) {
                 first = sample.pos();
                 firstAhead = sample.along() - from;
-                firstTarget = machine.target();
+                firstTarget = road;
                 firstActual = SimuRailBridge.readSwitchState(level, machine.switchPos());
             }
         }
@@ -553,8 +684,11 @@ public final class PointMachineIndex {
             int actual = point == null ? -1 : SimuRailBridge.readSwitchState(level, point);
             // Whether the rails are set for the plan where this machine's own geometry projects
             // onto it. Not report(): that one only asks about switches a plan has already decided
-            // are its own, and the whole point of the audit is the ones it has not.
-            boolean open = point != null && machine.openFor(shown.dirX(), shown.dirZ());
+            // are its own, and the whole point of the audit is the ones it has not. The road wanted
+            // is the one the plan runs through, decided by position rather than by the tangent here,
+            // which is the same answer the running check gets.
+            int road = point == null ? -1 : roadOnPlan(level, point, pilot, shown.along());
+            boolean open = road >= 0 && machine.holds(road);
             out.add(new Audit(pos, point, shown.along() - pilot.along(), shown.off(),
                     machine.bound(), target, actual, open, declared.contains(pos)));
         }

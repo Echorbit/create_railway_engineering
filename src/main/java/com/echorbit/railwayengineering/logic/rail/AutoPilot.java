@@ -263,8 +263,16 @@ public final class AutoPilot {
      */
     private double cruise = CRUISE;
 
-    /** The highest ceiling a unit may be given, blocks per second: 180 km/h. */
-    public static final double MAX_CRUISE = 50.0;
+    /**
+     * The highest ceiling a unit may be given, blocks per second: 500 km/h.
+     *
+     * <p><b>The top of the dial, not a claim about the railway.</b> The ceiling is only ever an
+     * upper bound and the locomotive's own rating is applied under it, so a number larger than any
+     * engine can reach costs nothing - while a number smaller than what a fast line is built for
+     * would silently cap it. Five hundred is where the panel's scale ends, so the slider's far end
+     * and this constant are the same limit rather than two numbers that have to be kept in step.
+     */
+    public static final double MAX_CRUISE = 500.0 / 3.6;
 
     /** The lowest useful ceiling, blocks per second: 18 km/h. */
     public static final double MIN_CRUISE = 5.0;

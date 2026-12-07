@@ -415,9 +415,6 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private int cruiseKmh;
 
-    /** The steps the limit walks through on a right-click of the drive button, km/h; 0 is default. */
-    private static final int[] CRUISE_STEPS = {0, 40, 60, 80, 100, 120, 140};
-
     /** The ceiling in force, blocks per second. */
     public double cruiseMps() {
         return cruiseKmh > 0 ? cruiseKmh / 3.6 : AutoPilot.defaultCruise();
@@ -428,22 +425,24 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return cruiseKmh > 0 ? cruiseKmh : (int) Math.round(AutoPilot.defaultCruise() * 3.6);
     }
 
+    /** The highest setting the panel's scale offers, km/h. */
+    public static final int CRUISE_MAX = (int) Math.round(AutoPilot.MAX_CRUISE * 3.6);
+
     /**
-     * Walk the limit one step: default, 40, 60, 80, 100, 120, 140, and back.
+     * Set the ceiling this unit runs at, km/h; 0 puts the mod's own line speed back.
      *
-     * <p>Steps rather than a typed number for the same reason the glass scroll is stepped: this is a
-     * number a driver tunes while looking at a railway, not one they calculate. Default comes first
-     * so that the gesture which undoes a limit is the same gesture that set it, one press away.
+     * <p><b>A number rather than a step.</b> The ceiling used to walk a ladder of seven values on a
+     * right-click, which made "what the driver wants" a thing the server chose the nearest of. The
+     * panel now has a scale and a handle and sends the value the handle is on; this method is only
+     * the clamp. It stays here rather than in the menu because the unit is what the value belongs to
+     * - the saved number, the running controller and the panel's readout all come from it.
+     *
+     * <p>Clamped against {@link #CRUISE_MAX}, which is the controller's own limit rather than a
+     * second number: a scale that could be dragged past the ceiling would be a scale whose far end
+     * does nothing.
      */
-    public int cycleCruise() {
-        int index = 0;
-        for (int i = 0; i < CRUISE_STEPS.length; i++) {
-            if (CRUISE_STEPS[i] == cruiseKmh) {
-                index = (i + 1) % CRUISE_STEPS.length;
-                break;
-            }
-        }
-        cruiseKmh = CRUISE_STEPS[index];
+    public int setCruiseKmh(int kmh) {
+        cruiseKmh = Math.max(0, Math.min(CRUISE_MAX, kmh));
         setChanged();
         notifyUpdate();
         if (autoRunning) {
@@ -2011,7 +2010,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             // "closed" is what left a held train indistinguishable from a broken one for so long.
             List<PointMachineIndex.Sample> machines =
                     PointMachineIndex.onPlan(level, pilot, pilot.along());
-            switchReport = PointMachineIndex.report(level, machines, pilot.along());
+            switchReport = PointMachineIndex.report(level, pilot, machines, pilot.along());
             roadOpen = switchReport.open() && sweepTurnouts(level, pilot);
             noteSwitches(level, machines);
             // The other half of "may I go": the block sections the plan runs through, claimed as far
@@ -2355,13 +2354,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 continue;
             }
             int actual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+            int road = PointMachineIndex.roadOnPlan(level, machine.switchPos(), pilot,
+                    sample.along());
             runLog.note(level.getGameTime(), String.format(Locale.ROOT,
-                    "switch %s point %s ahead=%.1f target=%d actual=%d planDir=(%.2f,%.2f)"
-                            + " open=%s",
+                    "switch %s point %s ahead=%.1f target=%d road=%d actual=%d open=%s",
                     sample.pos().toShortString(), machine.switchPos().toShortString(),
-                    sample.along() - pilot.along(), machine.target(), actual,
-                    sample.dirX(), sample.dirZ(),
-                    machine.openFor(sample.dirX(), sample.dirZ()) ? "yes" : "no"));
+                    sample.along() - pilot.along(), machine.target(), road, actual,
+                    road >= 0 && machine.holds(road) ? "yes" : "no"));
         }
     }
 

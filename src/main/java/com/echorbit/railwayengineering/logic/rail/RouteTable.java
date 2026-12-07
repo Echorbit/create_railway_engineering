@@ -68,9 +68,6 @@ public final class RouteTable {
      */
     private static final int LEASE = 100;
 
-    /** Cosine of forty-five degrees: a road this far off the plan is not the road the plan takes. */
-    private static final double SAME_ROAD = Math.cos(Math.toRadians(45));
-
     /**
      * One switch the route needs held, named by the machine that holds it.
      *
@@ -273,12 +270,16 @@ public final class RouteTable {
      * the switches are resolved right to the destination: a train should never haul up at a switch
      * its own route could have prepared an hour ago.
      *
-     * <p><b>Found along the plan, decided by direction.</b> Each machine beside the route is asked
-     * which of its three roads points the way the train will go; a switch whose roads none of them
-     * match is not a switch this plan passes through - the sample's ten-block reach can catch a
-     * machine on a neighbouring line - and is left alone rather than refused. A route is refused for
-     * track, which is knowable; a switch this mod cannot read is a machine that reports itself, as
-     * it always has.
+     * <p><b>Decided by position, not by the plan's direction.</b> The road a switch has to hold is
+     * whichever of its three roads the plan actually runs through, and that is read from where each
+     * road ends ({@link PointMachineIndex#roadOnPlan}) - the plan is built from those same nodes, so
+     * the right road lies on it and the other two do not. The previous rule compared the plan's
+     * tangent with three directions measured from the switch block, with a forty-five degree cone
+     * over roads that are six to twelve degrees apart: it could not distinguish them, and it picked
+     * whichever the noise favoured. A machine told to hold that road drives the wrong points and
+     * reports itself clear, which is exactly the failure the field run showed. A switch whose roads
+     * none of them lie on the plan is not a switch this plan passes through, and is left alone
+     * rather than refused.
      */
     private static List<Setting> settings(Level level, AutoPilot pilot) {
         if (level == null || pilot == null) {
@@ -299,23 +300,7 @@ public final class RouteTable {
             if (point == null) {
                 continue;
             }
-            double[][] roads = SimuRailBridge.exitDirections(level, point);
-            if (roads == null) {
-                continue;
-            }
-            int target = -1;
-            double best = SAME_ROAD;
-            for (int i = 0; i < roads.length; i++) {
-                double[] road = roads[i];
-                if (road == null) {
-                    continue;
-                }
-                double dot = sample.dirX() * road[0] + sample.dirZ() * road[1];
-                if (dot >= best) {
-                    best = dot;
-                    target = i;
-                }
-            }
+            int target = PointMachineIndex.roadOnPlan(level, point, pilot, sample.along());
             if (target < 0) {
                 continue;
             }
