@@ -85,7 +85,7 @@ public final class ExhaustGovernor {
      * boiler but no exhaust beat, and making smoke on a downgrade is the one thing a steam driver never
      * does. See {@link #sample} for why the load cannot stand in for it.
      */
-    private static final double IDLE_PULL = 0.05;
+    private static final double IDLE_THROTTLE = 0.05;
 
     /** How fast the emitted smoke follows the demand per sample: opening is quicker than closing. */
     private static final double FOLLOW_UP = 0.35;
@@ -137,7 +137,7 @@ public final class ExhaustGovernor {
     private String note = "not on a car";
 
     /** Throttle at the last sample, 0..1; the probe prints it because it is what the smoke curve is given. */
-    private double pull;
+    private double sampledThrottle;
 
     /** Measured speed at the last sample, m/s. */
     private double sampledMps;
@@ -247,13 +247,13 @@ public final class ExhaustGovernor {
         lastMps = mps;
 
         double throttle = gearbox == null ? 0 : cab.power();
-        pull = throttle;
+        sampledThrottle = throttle;
         sampledMps = mps;
         sampledAccel = accel;
         sampledLoad = load;
 
         double smokeTarget = 0;
-        if (throttle >= IDLE_PULL) {
+        if (throttle >= IDLE_THROTTLE) {
             double fast = Math.min(Math.abs(mps) / CHUFF_MPS, 1.0);
             double hard = Math.min(Math.abs(accel) / HARD_ACCEL, 1.0);
             smokeTarget = clamp(0.25 + 0.35 * throttle + 0.25 * fast + 0.35 * hard * throttle);
@@ -350,7 +350,7 @@ public final class ExhaustGovernor {
         return String.format(Locale.ROOT,
                 "exhaust stacks=%d fans=%d smoke=%d/%d fanDuty=%d/%d throttle=%.2f load=%d%% "
                         + "v=%.1f a=%+.2f tail=%d %s",
-                ports.size() - fans, fans, smokeOn, WINDOW, fanOn, WINDOW, pull, sampledLoad,
+                ports.size() - fans, fans, smokeOn, WINDOW, fanOn, WINDOW, sampledThrottle, sampledLoad,
                 sampledMps, sampledAccel, tail, note.isEmpty() ? "" : "(" + note + ")");
     }
 
