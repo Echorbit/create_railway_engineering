@@ -270,6 +270,12 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             bind(level);
         }
         if (timer % SERVE_PERIOD == 0) {
+            // Say where we are again. A machine is registered from `onLoad`, and that hook can be
+            // called before the block entity has a level - the answer there is a silent return, and
+            // a machine that missed it stays invisible to every train for the rest of the session:
+            // the plan drives no points, the train takes whichever road they were left in, and the
+            // only evidence is a route that reports no machines at all.
+            PointMachineIndex.reassert(level, this);
             serve(level);
         }
     }

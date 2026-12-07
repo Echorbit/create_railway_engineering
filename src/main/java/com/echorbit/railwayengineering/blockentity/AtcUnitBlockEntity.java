@@ -2019,6 +2019,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** How many points of the plan a record may carry; enough to draw its shape, small enough to read. */
     private static final int PATH_POINTS = 160;
 
+    /** How many machines a record may describe; the nearest to the plan come first. */
+    private static final int MACHINE_LINES = 12;
+
     /**
      * Start the record for a run that has just been granted its line.
      *
@@ -2057,20 +2060,49 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // points happen to be lying in. Written once per run, because a machine that was not seen at
         // the start was not seen for the whole journey.
         try {
-            // How many machines the dimension has told us about at all. Without this number an empty
-            // list below has two readings - "no machine on this plan" and "no machine in the
-            // registry" - and they are the difference between a dispatcher's mistake and a mod that
-            // never heard a machine announce itself.
-            head.add("machines " + PointMachineIndex.size(level) + " in this dimension");
-            for (PointMachineIndex.Audit audit : PointMachineIndex.audit(level, pilot,
-                    PointMachineIndex.HORIZON)) {
+            // Three counts, because an empty list has three readings and they are three different
+            // faults: no machine in the world, machines in the world but not beside this plan, and
+            // machines beside the plan that never announced themselves to the register.
+            List<PointMachineIndex.Audit> beside = PointMachineIndex.audit(level, pilot,
+                    PointMachineIndex.HORIZON);
+            head.add("machines " + PointMachineIndex.size(level) + " in this dimension, "
+                    + beside.size() + " beside the plan");
+            int written = 0;
+            for (PointMachineIndex.Audit audit : beside) {
+                if (written++ >= MACHINE_LINES) {
+                    break;
+                }
                 head.add(String.format(Locale.ROOT,
-                        "machine %s point %s ahead=%.1f off=%.1f bound=%s target=%d actual=%d"
-                                + " agrees=%s",
+                        "machine %s point %s ahead=%.1f off=%.1f bound=%s listed=%s"
+                                + " target=%d actual=%d agrees=%s",
                         audit.machine().toShortString(),
                         audit.point() == null ? "none" : audit.point().toShortString(),
                         audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
-                        audit.target(), audit.actual(), audit.open() ? "yes" : "no"));
+                        audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
+                        audit.open() ? "yes" : "no"));
+            }
+            // And the turnouts themselves, asked of the rails. A plan through a turnout with no
+            // machine on it is the one failure that leaves no other trace: every count above is
+            // right, the road reads open, and the train takes whichever road the points were left
+            // in. Naming the turnouts turns "the train wandered off" into "nobody drives this one".
+            List<PointMachineIndex.Turnout> turnouts = PointMachineIndex.turnouts(level, pilot,
+                    worldPosition.getY(), 0, pilot.remaining());
+            int unclaimed = 0;
+            for (PointMachineIndex.Turnout turnout : turnouts) {
+                if (!turnout.driven()) {
+                    unclaimed++;
+                }
+            }
+            head.add("turnouts " + turnouts.size() + " on the plan, " + unclaimed
+                    + " with no machine");
+            written = 0;
+            for (PointMachineIndex.Turnout turnout : turnouts) {
+                if (written++ >= MACHINE_LINES) {
+                    break;
+                }
+                head.add(String.format(Locale.ROOT, "turnout %s along=%.1f machine=%s",
+                        turnout.point().toShortString(), turnout.along(),
+                        turnout.driven() ? "yes" : "NO"));
             }
         } catch (RuntimeException guarded) {
             head.add("machine (unreadable)");
@@ -2283,9 +2315,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Every machine within reach of the plan, for the audit.
+     * Every machine beside the plan, for the audit.
      *
-     * @param ahead how far ahead of the train to look, in blocks
+     * <p><b>The whole plan, not the braking horizon.</b> The horizon is the right reach for a
+     * running controller - it is how far ahead the train could still stop - and the wrong reach for
+     * a person asking where the machines are: a question asked after a train stopped at mile five
+     * hundred and seventy-one got "no machines near the plan" because the plan had been rewound to
+     * its start and the answer only covered the first three hundred and eighty-four blocks.
+     *
+     * @param ahead the smallest reach to use, in blocks; a longer plan is audited whole
      */
     public List<PointMachineIndex.Audit> auditPlan(double ahead) {
         Level level = getLevel();
@@ -2300,7 +2338,26 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             geometry = new AutoPilot();
             geometry.begin(route, trainX(), trainZ(), 0);
         }
-        return PointMachineIndex.audit(level, geometry, ahead);
+        return PointMachineIndex.audit(level, geometry, Math.max(ahead, geometry.remaining()));
+    }
+
+    /**
+     * Every turnout the plan runs through, and whether a machine drives it.
+     *
+     * <p>Asked of the rails, so the answer does not depend on any machine having announced itself.
+     */
+    public List<PointMachineIndex.Turnout> turnoutsOnPlan() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide || route == null || route.empty()) {
+            return List.of();
+        }
+        AutoPilot geometry = pilot;
+        if (!autoRunning) {
+            geometry = new AutoPilot();
+            geometry.begin(route, trainX(), trainZ(), 0);
+        }
+        return PointMachineIndex.turnouts(level, geometry, worldPosition.getY(), 0,
+                geometry.remaining());
     }
 
     /**

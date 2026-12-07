@@ -415,15 +415,44 @@ public final class ProbeCommand {
                 unit.getBlockPos().toShortString(), found.size()), false);
         if (found.isEmpty()) {
             src.sendSuccess(() -> Component.translatable(TRACE + "switch.near.none"), false);
-            return 0;
         }
+        int written = 0;
         for (PointMachineIndex.Audit audit : found) {
+            if (written++ >= SWITCH_LINES) {
+                src.sendSuccess(() -> Component.literal("  ..."), false);
+                break;
+            }
             String line = String.format(Locale.ROOT,
-                    "  %s -> point %s ahead=%6.1f off=%4.1f bound=%s target=%d actual=%d agrees=%s",
+                    "  %s -> point %s ahead=%6.1f off=%5.1f bound=%s listed=%s target=%d"
+                            + " actual=%d agrees=%s",
                     audit.machine().toShortString(),
                     audit.point() == null ? "none" : audit.point().toShortString(),
                     audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
-                    audit.target(), audit.actual(), audit.open() ? "yes" : "no");
+                    audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
+                    audit.open() ? "yes" : "no");
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        // And the turnouts, asked of the rails: a plan through a turnout with no machine on it
+        // reports open from every other angle, and the train takes the road the points were left
+        // in. This is the one line that names it.
+        List<PointMachineIndex.Turnout> turnouts = unit.turnoutsOnPlan();
+        int loose = 0;
+        for (PointMachineIndex.Turnout turnout : turnouts) {
+            if (!turnout.driven()) {
+                loose++;
+            }
+        }
+        final int unclaimed = loose;
+        src.sendSuccess(() -> Component.translatable(TRACE + "switch.turnouts", turnouts.size(),
+                unclaimed), false);
+        written = 0;
+        for (PointMachineIndex.Turnout turnout : turnouts) {
+            if (written++ >= SWITCH_LINES) {
+                break;
+            }
+            String line = String.format(Locale.ROOT, "  turnout %s along=%6.1f machine=%s",
+                    turnout.point().toShortString(), turnout.along(),
+                    turnout.driven() ? "yes" : "NO");
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
@@ -456,6 +485,9 @@ public final class ProbeCommand {
 
     /** Prefix of the trace command's language keys. */
     private static final String TRACE = "command.create_railway_engineering.trace.";
+
+    /** How many of a diagnostic's lines a chat box is asked to carry. */
+    private static final int SWITCH_LINES = 24;
 
     /** How far from the caller a unit counts as the subject of a command, in blocks. */
     private static final int UNIT_REACH = 320;

@@ -430,5 +430,6 @@
   "command.create_railway_engineering.trace.failed": "The run record could not be written; see the game log.",
   "command.create_railway_engineering.trace.unit.none": "No control unit within %s blocks.",
   "command.create_railway_engineering.trace.switch.header": "Unit %s: %s point machine(s) near the plan",
-  "command.create_railway_engineering.trace.switch.near.none": "No point machine near the plan."
+  "command.create_railway_engineering.trace.switch.near.none": "No point machine near the plan.",
+  "command.create_railway_engineering.trace.switch.turnouts": "Turnouts on the plan: %s, with no machine: %s"
 }

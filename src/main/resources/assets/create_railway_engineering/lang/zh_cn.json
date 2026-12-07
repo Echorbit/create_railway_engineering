@@ -430,5 +430,6 @@
   "command.create_railway_engineering.trace.failed": "运行记录写入失败，详见游戏日志。",
   "command.create_railway_engineering.trace.unit.none": "半径 %s 格内没有列车自动控制单元。",
   "command.create_railway_engineering.trace.switch.header": "单元 %s：计划附近有 %s 台自动转辙机",
-  "command.create_railway_engineering.trace.switch.near.none": "计划附近没有自动转辙机。"
+  "command.create_railway_engineering.trace.switch.near.none": "计划附近没有自动转辙机。",
+  "command.create_railway_engineering.trace.switch.turnouts": "计划上的道岔：%s 处，无人管理：%s 处"
 }

@@ -57,8 +57,86 @@ public final class PointMachineIndex {
      */
     public static final double HORIZON = 384.0;
 
-    /** How far from the plan a machine is still worth reporting about, for the audit. */
-    private static final double AUDIT_REACH = 12.0;
+    /** How far behind the train a machine is still described, so one just passed is not lost. */
+    private static final double BEHIND = 32.0;
+
+    /** How far apart the chunk walk samples the plan. Half a chunk, so no chunk is missed. */
+    private static final double CHUNK_STEP = 8.0;
+
+    /** How far apart the turnout walk samples the plan. Denser than the chunk walk: a turnout is one block. */
+    private static final double TURNOUT_STEP = 2.0;
+
+    /** How far above and below the train's own level a turnout is looked for. */
+    private static final int TURNOUT_DOWN = 4;
+    private static final int TURNOUT_UP = 4;
+
+    /**
+     * One turnout the plan runs through, and whether any machine drives it.
+     *
+     * @param point the switch block itself, on the rails
+     * @param along where the plan reaches it, in blocks from the start
+     * @param driven whether some machine has bound itself to this switch
+     */
+    public record Turnout(BlockPos point, double along, boolean driven) {
+    }
+
+    /**
+     * Every turnout the plan passes, found by asking the rails rather than the register.
+     *
+     * <p><b>The question nobody was asking.</b> A plan that runs through a turnout with no machine
+     * on it looks, from a moving train, exactly like a plan that runs through one with a machine
+     * that agrees: the road reports open, the controller drives nothing, and the train takes
+     * whichever road the points happen to be lying in. That is the failure this exists to name -
+     * not "no machines here" but "three turnouts here, none of them driven".
+     */
+    public static List<Turnout> turnouts(Level level, AutoPilot pilot, int y, double from,
+                                         double to) {
+        if (level == null || pilot == null || !(to > from)) {
+            return List.of();
+        }
+        java.util.Set<BlockPos> driven = new java.util.HashSet<>();
+        Map<BlockPos, PointMachineBlockEntity> known = BY_LEVEL.get(level.dimension());
+        if (known != null) {
+            for (PointMachineBlockEntity machine : known.values()) {
+                if (machine.switchPos() != null) {
+                    driven.add(machine.switchPos());
+                }
+            }
+        }
+        for (PointMachineBlockEntity machine : besidePlan(level, pilot, from, to)) {
+            if (machine.switchPos() != null) {
+                driven.add(machine.switchPos());
+            }
+        }
+        List<Turnout> out = new ArrayList<>();
+        for (double at = from; at <= to; at += TURNOUT_STEP) {
+            TrackRoute.Point point = pilot.pointAt(Math.min(at, to));
+            if (point == null) {
+                break;
+            }
+            int x = (int) Math.floor(point.x());
+            int z = (int) Math.floor(point.z());
+            for (int dy = -TURNOUT_DOWN; dy <= TURNOUT_UP; dy++) {
+                BlockPos pos = new BlockPos(x, y + dy, z);
+                if (!level.isLoaded(pos) || !SimuRailBridge.isSwitchAt(level, pos)) {
+                    continue;
+                }
+                // A turnout occupies more than one block and the walk crosses it several times.
+                // Two blocks is one turnout; the rails are one block apart at most.
+                boolean seen = false;
+                for (Turnout had : out) {
+                    if (had.point().distSqr(pos) <= 4) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    out.add(new Turnout(pos.immutable(), at, driven.contains(pos)));
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
 
     private static final Map<ResourceKey<Level>, Map<BlockPos, PointMachineBlockEntity>> BY_LEVEL =
             new ConcurrentHashMap<>();
@@ -96,6 +174,75 @@ public final class PointMachineIndex {
             return Map.of();
         }
         return Map.copyOf(machines);
+    }
+
+    /**
+     * Put this machine back in the register if it is not there.
+     *
+     * <p><b>Announcing once is not enough.</b> A machine registers from {@code onLoad}, and that
+     * hook is the one moment the block entity may still be told "no level yet" - the answer is a
+     * silent {@code return}, and a machine that missed it never appears in any answer for the rest
+     * of the session. The symptom is indistinguishable from having no machines at all: a plan that
+     * passes a turnout reports no machine beside it, drives nothing, and the train takes whichever
+     * road the points were left lying in. Re-asking from the machine's own loop costs one map
+     * lookup and makes the register self-healing.
+     */
+    public static void reassert(Level level, PointMachineBlockEntity machine) {
+        if (level == null || machine == null) {
+            return;
+        }
+        Map<BlockPos, PointMachineBlockEntity> machines =
+                BY_LEVEL.computeIfAbsent(level.dimension(), key -> new ConcurrentHashMap<>());
+        BlockPos pos = machine.getBlockPos();
+        if (machines.get(pos) != machine) {
+            machines.put(pos.immutable(), machine);
+        }
+    }
+
+    /**
+     * Every machine standing beside the plan, read out of the loaded chunks instead of the register.
+     *
+     * <p><b>A second opinion that cannot be wrong about what exists.</b> The register holds what
+     * machines said about themselves, and every failure of that announcement makes a machine
+     * invisible to a running train with no other trace. Walking the chunks the plan runs through and
+     * asking them what they hold is slower, and it is the only way to tell "there is no machine
+     * here" from "there is a machine here and it never reported". Used by diagnostics, not by the
+     * per-tick control loop.
+     */
+    public static List<PointMachineBlockEntity> besidePlan(Level level, AutoPilot pilot,
+                                                           double from, double to) {
+        if (level == null || pilot == null || !(to > from)) {
+            return List.of();
+        }
+        List<PointMachineBlockEntity> out = new ArrayList<>();
+        java.util.Set<Long> chunks = new java.util.HashSet<>();
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        // Eight blocks is half a chunk: stepping that far can skip the corner of a chunk the plan
+        // only clips, and stepping shorter would visit the same chunk several times.
+        for (double at = from; at <= to; at += CHUNK_STEP) {
+            TrackRoute.Point point = pilot.pointAt(Math.min(at, to));
+            if (point == null) {
+                break;
+            }
+            int cx = net.minecraft.core.SectionPos.blockToSectionCoord((int) Math.floor(point.x()));
+            int cz = net.minecraft.core.SectionPos.blockToSectionCoord((int) Math.floor(point.z()));
+            if (!chunks.add(net.minecraft.world.level.ChunkPos.asLong(cx, cz))) {
+                continue;
+            }
+            if (!level.hasChunk(cx, cz)) {
+                continue;
+            }
+            net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunk(cx, cz);
+            for (BlockEntity block : chunk.getBlockEntities().values()) {
+                if (!(block instanceof PointMachineBlockEntity machine) || machine.isRemoved()) {
+                    continue;
+                }
+                if (seen.add(machine.getBlockPos())) {
+                    out.add(machine);
+                }
+            }
+        }
+        return List.copyOf(out);
     }
 
     /**
@@ -287,27 +434,47 @@ public final class PointMachineIndex {
      * @param ahead distance ahead of the train along the plan, in blocks; negative behind it
      * @param off   how far the machine's box stands from the plan, in blocks
      * @param bound whether the machine has found points it can drive
+     * @param indexed whether the machine ever announced itself to the register; false means it was
+     *                found in the chunks and is invisible to the running controller
      */
     public record Audit(BlockPos machine, BlockPos point, double ahead, double off, boolean bound,
-                        int target, int actual, boolean open) {
+                        int target, int actual, boolean open, boolean indexed) {
     }
 
     /**
-     * Every machine within reach of the plan, in the order the train meets them.
+     * Every machine worth reporting about, nearest to the plan first, in the order the train meets it.
      *
      * <p><b>Deliberately wider than {@link #onPlan}.</b> That one lists the machines a plan drives,
      * by their points; this one lists the machines a person standing at the railway would see, by
      * their boxes, so that the two failures which look like "the point machine did nothing" can be
      * told apart: a machine whose box is beside the line but which never found its points, and a
      * machine whose points are on the line but which reports a different road than the plan wants.
+     *
+     * <p><b>No distance filter, and a second source.</b> A list cut at a radius answers "none here"
+     * for a railway whose machines are all eighty blocks off the line, and that answer was read as
+     * "the register is empty" for three rounds. The register is now joined with the machines the
+     * chunks themselves hold, every machine found gets its real distance, and {@link Audit#indexed}
+     * says whether it had announced itself at all. The caller trims the list for display.
      */
     public static List<Audit> audit(Level level, AutoPilot pilot, double ahead) {
         if (level == null || pilot == null) {
             return List.of();
         }
-        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
-        if (machines == null || machines.isEmpty()) {
-            return List.of();
+        Map<BlockPos, PointMachineBlockEntity> machines = new java.util.LinkedHashMap<>();
+        java.util.Set<BlockPos> declared = new java.util.HashSet<>();
+        Map<BlockPos, PointMachineBlockEntity> known = BY_LEVEL.get(level.dimension());
+        if (known != null) {
+            for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : known.entrySet()) {
+                if (!level.isLoaded(entry.getKey()) || entry.getValue().isRemoved()) {
+                    continue;
+                }
+                machines.put(entry.getKey(), entry.getValue());
+                declared.add(entry.getKey());
+            }
+        }
+        for (PointMachineBlockEntity machine : besidePlan(level, pilot,
+                Math.max(0, pilot.along() - BEHIND), pilot.along() + ahead)) {
+            machines.putIfAbsent(machine.getBlockPos(), machine);
         }
         List<Audit> out = new ArrayList<>();
         for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : machines.entrySet()) {
@@ -325,22 +492,19 @@ public final class PointMachineIndex {
             AutoPilot.Fix atPoint = point == null ? atBox
                     : pilot.locate(point.getX() + 0.5, point.getZ() + 0.5);
             AutoPilot.Fix shown = point == null ? atBox : atPoint;
-            if (Math.min(atBox.off(), atPoint.off()) > AUDIT_REACH) {
-                continue;
-            }
-            double at = shown.along() - pilot.along();
-            if (at < -8 || at > ahead) {
-                continue;
-            }
             int target = machine.target();
             int actual = point == null ? -1 : SimuRailBridge.readSwitchState(level, point);
             // Whether the rails are set for the plan where this machine's own geometry projects
             // onto it. Not report(): that one only asks about switches a plan has already decided
             // are its own, and the whole point of the audit is the ones it has not.
             boolean open = point != null && machine.openFor(shown.dirX(), shown.dirZ());
-            out.add(new Audit(pos, point, at, shown.off(), machine.bound(), target, actual, open));
+            out.add(new Audit(pos, point, shown.along() - pilot.along(), shown.off(),
+                    machine.bound(), target, actual, open, declared.contains(pos)));
         }
-        out.sort(java.util.Comparator.comparingDouble(Audit::ahead));
+        // Nearest to the plan first: a machine two blocks off it is the one being asked about, and
+        // a machine on the far side of the yard only matters when there is nothing nearer.
+        out.sort(java.util.Comparator.comparingDouble(Audit::off)
+                .thenComparingDouble(Audit::ahead));
         return List.copyOf(out);
     }
 }

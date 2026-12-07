@@ -107,6 +107,26 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A point-machine audit covers the whole plan, and the turnouts are named rather than inferred.**
+  `trace switches` answered "no point machine near the plan" for a train stopped at mile five
+  hundred and seventy-one, because the audit borrowed the running controller's reach - the first
+  three hundred and eighty-four blocks - and the plan had been rewound to its start when the
+  question was asked. The audit now reaches to the end of the plan, and it reads the machines out
+  of the loaded chunks as well as out of the register, so a machine that never announced itself is
+  still described (with `listed=no`). Both counts are printed: machines in the dimension, machines
+  beside the plan.
+
+  The bigger addition is `turnouts N on the plan, M with no machine`, followed by one line per
+  turnout with its mileage and whether any machine drives it - asked of the rails themselves, since
+  a plan through a turnout with no machine on it reports open from every other angle and ends with
+  the train taking whichever road the points were left lying in. That is the failure that looked
+  like "the point machine did nothing" for three rounds.
+
+- **A machine that missed its announcement re-registers from its own loop.** Registration happens
+  in `onLoad`, which can be reached before the block entity has a level; the answer there was a
+  silent return, and a machine that missed that one moment stayed invisible to every train for the
+  rest of the session. Saying where it is again once a serve period costs one map lookup.
+
 - **A record now carries the plan and the path, so a divergence can be located instead of guessed
   at.** The file said the train left its plan at mile five hundred and seventy-eight, which is an
   event with no location: the two lines that matter - where the plan went next and where the train
