@@ -107,6 +107,14 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A record header can no longer take the server down with it.** The `start` line printed the
+  block coordinate of the train with a floating-point specifier, and the accessor returns the
+  coordinate as an integer: the first run that resumed from a save and tried to write its own header
+  threw inside `String.format` and crashed the world on the tick it loaded. The coordinates are
+  printed as integers, and the header is built inside a guard - a record is a diagnostic, and a
+  diagnostic that crashes the server is worse than none. A header that fails is still written, in a
+  reduced form, because a header that is missing is retried every tick and would turn one bad field
+  into a crash per tick.
 - **A switch a loop passes twice is driven for the passage the train is approaching, not the last
   one on the map.** A machine is one device with one pair of points, but a route can meet it twice -
   a loop, a branch run round and back - and the two passages can want the points opposite ways. The

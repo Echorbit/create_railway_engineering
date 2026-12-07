@@ -2043,8 +2043,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                     route.reverseStart()));
         }
         head.add(String.format(Locale.ROOT,
-                "start x=%.1f y=%.1f z=%.1f  head=(%.2f,%.2f) %s  road=%s  switches=%d/%d",
-                trainX(), worldPosition.getY() + 0.5, trainZ(), headX, headZ,
+                "start x=%d y=%d z=%d  head=(%.2f,%.2f) %s  road=%s  switches=%d/%d",
+                trainX(), worldPosition.getY(), trainZ(), headX, headZ,
                 headingMeasured() ? "measured" : headingKnown() ? "axis" : "none",
                 roadOpen ? "open" : "closed", switchReport.total(), switchReport.against()));
         runLog.begin(head, level == null ? 0 : level.getGameTime());
@@ -2067,7 +2067,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             // say which train it is about, and the timestamps are relative to zero.
             DriverCabBlockEntity cab = cab();
             if (cab != null) {
-                beginRecord(level, cab);
+                try {
+                    beginRecord(level, cab);
+                } catch (RuntimeException failed) {
+                    // A record is a diagnostic, and a diagnostic that crashes the server is worse
+                    // than none at all. A header that cannot be built costs the header and nothing
+                    // else - and it is still written, because a header that is missing is retried
+                    // every tick, which would turn one bad field into a crash per tick.
+                    runLog.begin(List.of("unit  " + worldPosition.toShortString()
+                            + "  train (name unavailable)", "plan  (unavailable)"), tick);
+                }
             }
         }
         runLog.add(new RunLog.Sample(tick, pilot.along(), pilot.offset(), Math.abs(speed),
