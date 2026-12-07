@@ -183,7 +183,7 @@
   "create_railway_engineering.atc.legend.section.clear": "空闲",
   "create_railway_engineering.atc.window.stopped": "停稳",
   "create_railway_engineering.atc.window.picked": "%s · 直线 %s m",
-  "create_railway_engineering.atc.window.selected": "已选 %s · 点左侧箭头规划路线",
+  "create_railway_engineering.atc.window.selected": "已选 %s",
   "create_railway_engineering.atc.window.selected.short": "已选 %s",
   "create_railway_engineering.atc.window.route": "规划路线：从列车到所选车站（右键清除）",
   "create_railway_engineering.atc.window.route.none": "未规划路线",
@@ -457,5 +457,10 @@
   "create_railway_engineering.atc.window.stations.plan": "路线全览 · %s 格",
   "create_railway_engineering.atc.help.holds": "扣车的四种原因",
   "create_railway_engineering.atc.help.holds.body": "计划上的道岔位置不对；计划上的道岔没有转辙机；进路为其他列车所持；前方区间未清空。",
-  "create_railway_engineering.atc.help.columns.body": "左列作用于列车与线路：接管本务、选车站、自动驾驶、看这一页。右列只改变画面：整车编组、车外那块屏，以及三种取景。"
+  "create_railway_engineering.atc.help.columns.body": "左列作用于列车与线路：接管本务、选车站、自动驾驶、看这一页。右列只改变画面：整车编组、车外那块屏，以及三种取景。",
+  "create_railway_engineering.atc.window.back": "返回",
+  "create_railway_engineering.atc.window.plan": "规划路线",
+  "create_railway_engineering.atc.window.stations.search": "搜索车站",
+  "create_railway_engineering.atc.window.stations.focus": "地图 · 以 %s 为中心 · 距列车 %s 格",
+  "create_railway_engineering.atc.window.stations.empty": "左侧选一个车站，这里会显示那一带的地图"
 }

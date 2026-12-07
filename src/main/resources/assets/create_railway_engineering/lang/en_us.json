@@ -183,7 +183,7 @@
   "create_railway_engineering.atc.legend.section.clear": "clear",
   "create_railway_engineering.atc.window.stopped": "standing",
   "create_railway_engineering.atc.window.picked": "%s · %s m as the crow flies",
-  "create_railway_engineering.atc.window.selected": "Selected %s · press the arrow to plan",
+  "create_railway_engineering.atc.window.selected": "Selected %s",
   "create_railway_engineering.atc.window.selected.short": "selected %s",
   "create_railway_engineering.atc.window.route": "Plan a route from the train to the selected station (right-click to clear)",
   "create_railway_engineering.atc.window.route.none": "No route planned",
@@ -457,5 +457,10 @@
   "create_railway_engineering.atc.window.stations.plan": "Route overview · %s blocks",
   "create_railway_engineering.atc.help.holds": "Four reasons a train is held",
   "create_railway_engineering.atc.help.holds.body": "The points on the plan are set against it. A turnout on the plan has no point machine. The route belongs to another train. The section ahead has not been given up.",
-  "create_railway_engineering.atc.help.columns.body": "The left column acts on the train and the line: take the lead, choose a station, drive automatically, read this page. The right column only changes the picture: the whole rake, the screen beyond the cab, and three framings."
+  "create_railway_engineering.atc.help.columns.body": "The left column acts on the train and the line: take the lead, choose a station, drive automatically, read this page. The right column only changes the picture: the whole rake, the screen beyond the cab, and three framings.",
+  "create_railway_engineering.atc.window.back": "Back",
+  "create_railway_engineering.atc.window.plan": "Plan route",
+  "create_railway_engineering.atc.window.stations.search": "Search stations",
+  "create_railway_engineering.atc.window.stations.focus": "Map · centred on %s · %s blocks away",
+  "create_railway_engineering.atc.window.stations.empty": "Pick a station on the left to see the ground around it"
 }
