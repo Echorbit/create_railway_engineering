@@ -57,6 +57,10 @@ public final class SimuRailBridge {
     private static Field straightExitField;
     private static Field leftExitField;
     private static Field rightExitField;
+    /** The switch's own node pair, on {@code TrackEdgePoint} - inherited, so not a declared field. */
+    private static Field edgeLocationField;
+    /** {@code TrackNodeLocation.getLocation()}: the exact node position, not its floored corner. */
+    private static Method nodeLocation;
 
     /** SimuRail's RPM-to-speed factor, m/s per RPM; {@link Double#NaN} until read. */
     private static double axleFactor = Double.NaN;
@@ -400,6 +404,39 @@ public final class SimuRailBridge {
         } catch (Throwable ignored) {
             // No edge point class means no direction to report; reading the position still works.
         }
+        // The rails the switch actually joins. `TrackEdgePoint.edgeLocation` is the pair of nodes
+        // Create joined at the turnout, and it is declared on the superclass - so it has to be found
+        // by walking up, not by `getDeclaredField` on the switch block entity.
+        edgeLocationField = fieldAnywhere(be, "edgeLocation");
+        nodeLocation = null;
+        try {
+            nodeLocation = methodOrNull(
+                    Class.forName("com.simibubi.create.content.trains.graph.TrackNodeLocation"),
+                    "getLocation");
+        } catch (Throwable ignored) {
+            // Without it the node's floored corner is used, which is a block out at worst.
+        }
+    }
+
+    /**
+     * A field declared anywhere up the hierarchy, made readable, or null when it is not there.
+     *
+     * <p>{@link #fieldOrNull} only looks at one class, which is right for the exit fields SimuRail
+     * declares itself. The node pair is inherited from Create's edge point, and a declared-field
+     * lookup never sees it - so a switch would report "no rails" on a version where everything else
+     * reads perfectly.
+     */
+    private static Field fieldAnywhere(Class<?> owner, String name) {
+        for (Class<?> c = owner; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Field field = c.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (Throwable ignored) {
+                // keep walking up
+            }
+        }
+        return null;
     }
 
     private static Method methodOrNull(Class<?> owner, String name, Class<?>... args) {
@@ -689,6 +726,75 @@ public final class SimuRailBridge {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * The two rail nodes a switch stands between, in world blocks as {@code {x1, z1, x2, z2}}; null
+     * when the edge point is missing or this version of SimuRail does not expose it.
+     *
+     * <p><b>Why the rails and not the block.</b> A turnout's block is a box beside the sleepers - the
+     * thing a player sees and a machine is placed next to - while the turnout itself is the pair of
+     * nodes the two roads meet at. Every question this mod asks about a switch ("is it on my plan",
+     * "which way does the plan run here", "how far off is it") is a question about the rails, and
+     * measuring from the block answers all three with an offset that is furniture, not track. The
+     * measured size of that offset was four blocks: larger than any sane reach, so every machine on a
+     * working railway was invisible to the train it was supposed to protect.
+     *
+     * <p>The exact node position is read when it can be; the floored corner it also carries is a
+     * block out at worst, which is inside the reach anyway.
+     */
+    public static double[] switchRails(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        if (!present() || pos == null || level == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return null;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        try {
+            Object edgePoint = getTrackSwitch.invoke(be);
+            if (edgePoint == null) {
+                return null;
+            }
+            Object pair = edgeLocationField.get(edgePoint);
+            if (!(pair instanceof net.createmod.catnip.data.Couple<?> couple)) {
+                return null;
+            }
+            double[] first = nodeXZ(couple.getFirst());
+            double[] second = nodeXZ(couple.getSecond());
+            if (first == null || second == null) {
+                return null;
+            }
+            return new double[]{first[0], first[1], second[0], second[1]};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** One node's ground position, exactly when it can be read and from its corner when not. */
+    private static double[] nodeXZ(Object node) {
+        if (node == null) {
+            return null;
+        }
+        if (nodeLocation != null) {
+            try {
+                Object vec = nodeLocation.invoke(node);
+                if (vec instanceof net.minecraft.world.phys.Vec3 at) {
+                    return new double[]{at.x, at.z};
+                }
+            } catch (Throwable ignored) {
+                // fall through to the corner
+            }
+        }
+        if (node instanceof net.minecraft.core.Vec3i corner) {
+            return new double[]{corner.getX() + 0.5, corner.getZ() + 0.5};
+        }
+        return null;
     }
 
     private static Object enumByName(String name) {

@@ -1798,8 +1798,20 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         for (int index = 0; index < ICON_KEYS.length; index++) {
             int[] at = buttonPos(index);
             if (isOver(at[0], at[1], size(index), size(index), mouseX, mouseY)) {
-                graphics.renderTooltip(font, Component.translatable(ICON_KEYS[index]), mouseX,
-                        mouseY);
+                Component line = Component.translatable(ICON_KEYS[index]);
+                if (index == ICON_DRIVE) {
+                    // The ceiling lives on this button because that is where the automatic side is
+                    // turned on and off: a control for how fast it may run belongs one press away
+                    // from the switch that starts it, not in a panel of display settings.
+                    line = line.copy().append("\n")
+                            .append(Component.translatable(
+                                    "create_railway_engineering.atc.cruise", menu.cruiseKmh()))
+                            .append("\n")
+                            .append(Component.translatable(
+                                            "create_railway_engineering.atc.cruise.hint")
+                                    .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+                }
+                graphics.renderTooltip(font, line, mouseX, mouseY);
                 return;
             }
         }
@@ -2071,6 +2083,14 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             int[] at = buttonPos(ICON_ROUTE);
             if (isOver(at[0], at[1], size(ICON_ROUTE), size(ICON_ROUTE), mouseX, mouseY)) {
                 AtcPlanPayload.sendToServer(menu.pos(), "");
+                return true;
+            }
+            // Right on the drive button: the ceiling the automatic side may run at. Same reasoning -
+            // one button, two depths - and the value is printed beside the run state, so the reader
+            // can see what the gesture did without opening anything.
+            int[] drive = buttonPos(ICON_DRIVE);
+            if (isOver(drive[0], drive[1], size(ICON_DRIVE), size(ICON_DRIVE), mouseX, mouseY)) {
+                AtcCommandPayload.sendToServer(menu.pos(), AtcCommandPayload.CYCLE_CRUISE);
                 return true;
             }
         }

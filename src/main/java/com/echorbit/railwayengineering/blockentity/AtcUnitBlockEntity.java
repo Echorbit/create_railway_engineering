@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -121,6 +122,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private static final String TAG_ROUTE_STATE = "atcRouteState";
     private static final String TAG_ROUTE_BLOCK = "atcRouteBlock";
     private static final String TAG_ROUTE_SECTIONS = "atcRouteSections";
+
+    /** The automatic ceiling this unit holds, in km/h; 0 means it has none of its own. */
+    private static final String TAG_CRUISE = "atcCruise";
 
     /**
      * How far the car must have moved between two samples to count as travelling, in blocks.
@@ -379,6 +383,75 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private boolean roadOpen = true;
 
+    /**
+     * Turnouts the plan runs through that no point machine drives, as of the last sweep.
+     *
+     * <p>The count behind "the road is closed and no machine said so": the machines cannot report a
+     * turnout they were never placed beside, so the only way to name that failure is to ask the rails
+     * - and the answer has to be remembered between sweeps, because the verdict is taken every tick
+     * and the sweep is not.
+     */
+    private int unmannedTurnouts;
+
+    /** When the turnout sweep last ran, in game time; far enough back to run on the first tick. */
+    private long turnoutSweptAt = -TURNOUT_PERIOD;
+
+    /** How many ticks between turnout sweeps. */
+    private static final int TURNOUT_PERIOD = 10;
+
+    /**
+     * The fastest this unit's automatic runs may go, in km/h; 0 means "the mod's own line speed".
+     *
+     * <p><b>Why a unit setting and not a constant.</b> The controller's own ceiling is line speed for
+     * the stock this mod is built around, and it is deliberately below what a locomotive can do - but
+     * "what a railway is laid for" is a property of the railway, not of the mod. A yard shunt, a rake
+     * of empties, a line whose curves were built for a third of line speed: all of them want a lower
+     * number, and the person who knows it is standing at the desk. The unit remembers it per train,
+     * which is the right scope - two trains on one line can want two different numbers.
+     *
+     * <p>Zero is the default rather than a stored 72, so a unit that has never been told anything
+     * follows the mod when the mod's own line speed is revised, instead of being frozen at a number
+     * that was copied out of a constant once.
+     */
+    private int cruiseKmh;
+
+    /** The steps the limit walks through on a right-click of the drive button, km/h; 0 is default. */
+    private static final int[] CRUISE_STEPS = {0, 40, 60, 80, 100, 120, 140};
+
+    /** The ceiling in force, blocks per second. */
+    public double cruiseMps() {
+        return cruiseKmh > 0 ? cruiseKmh / 3.6 : AutoPilot.defaultCruise();
+    }
+
+    /** The ceiling as the panel states it, km/h. */
+    public int cruiseKmh() {
+        return cruiseKmh > 0 ? cruiseKmh : (int) Math.round(AutoPilot.defaultCruise() * 3.6);
+    }
+
+    /**
+     * Walk the limit one step: default, 40, 60, 80, 100, 120, 140, and back.
+     *
+     * <p>Steps rather than a typed number for the same reason the glass scroll is stepped: this is a
+     * number a driver tunes while looking at a railway, not one they calculate. Default comes first
+     * so that the gesture which undoes a limit is the same gesture that set it, one press away.
+     */
+    public int cycleCruise() {
+        int index = 0;
+        for (int i = 0; i < CRUISE_STEPS.length; i++) {
+            if (CRUISE_STEPS[i] == cruiseKmh) {
+                index = (i + 1) % CRUISE_STEPS.length;
+                break;
+            }
+        }
+        cruiseKmh = CRUISE_STEPS[index];
+        setChanged();
+        notifyUpdate();
+        if (autoRunning) {
+            pilot.setCruise(cruiseMps());
+        }
+        return cruiseKmh();
+    }
+
     /** Ticks since the railway ahead was last asked about. */
     private int roadTimer;
 
@@ -607,6 +680,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private double trainZ = Double.NaN;
 
     /**
+     * The car's height in the world, from the same sample as {@link #trainX}.
+     *
+     * <p><b>The block's own Y is not this number.</b> On a physicalised rake the unit stands in a
+     * Sable sub-level plot, and {@code worldPosition.getY()} is where that plot sits - measured, 129
+     * while the railway under the wheels is at -48. Anything that has to sweep the world at the
+     * train's height has to use the wheels', and the wheels are the bogeys.
+     */
+    private double trainY = Double.NaN;
+
+    /**
      * Which way the train is travelling, as a unit vector on the ground plane; (0, 0) until known.
      *
      * <p><b>There is no such field to read.</b> A car is a Sable sub-level with a pose, and the pose
@@ -814,6 +897,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The car's centre, south coordinate, in the world; 0 until the first sample. */
     public int trainZ() {
         return Double.isNaN(trainZ) ? worldPosition.getZ() : (int) Math.round(trainZ);
+    }
+
+    /**
+     * The car's centre, height, in the world; the block's own Y until a bogey has been seen.
+     *
+     * <p>Falling back to the block's Y is wrong on a car and right for a unit standing on the ground,
+     * which is the only way to be honest about a unit that has never moved: the caller is told
+     * something, and {@code NO_CAR} is already reporting that it has never moved.
+     */
+    public double trainY() {
+        return Double.isNaN(trainY) ? worldPosition.getY() : trainY;
     }
 
     /** Measured speed of the train this unit stands on, blocks per second; NaN when unreadable. */
@@ -1082,12 +1176,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         } else {
             double sumX = 0;
             double sumZ = 0;
+            double sumY = 0;
             for (SableBogeys.Bogey bogey : bogeys) {
                 sumX += bogey.x();
                 sumZ += bogey.z();
+                sumY += bogey.y();
             }
             trainX = sumX / bogeys.size();
             trainZ = sumZ / bogeys.size();
+            trainY = sumY / bogeys.size();
         }
         // Heading from the movement itself: the only direction on a railway that cannot be wrong.
         // The threshold is half a metre a second, so a car rocking on its springs at a stand does not
@@ -1904,7 +2001,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             List<PointMachineIndex.Sample> machines =
                     PointMachineIndex.onPlan(level, pilot, pilot.along());
             switchReport = PointMachineIndex.report(level, machines, pilot.along());
-            roadOpen = switchReport.open();
+            roadOpen = switchReport.open() && sweepTurnouts(level, pilot);
             noteSwitches(level, machines);
             // The other half of "may I go": the block sections the plan runs through, claimed as far
             // as this train could still stop. The release that used to happen here when the road was
@@ -1944,6 +2041,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // braking curve it produces a normal approach, and the flag is only what stops the train when
         // the curve was not enough.
         boolean open = roadOpen && routeState == ROUTE_HELD && blockAhead > stopping;
+        // The unit's own ceiling before the step, so a limit changed mid-run applies on the next
+        // tick rather than at the next station. Under the locomotive's rating, which the step takes
+        // as its own argument.
+        pilot.setCruise(cruiseMps());
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
                 cab.maxMps(), open, blockAhead);
         applyAuto(cab, command);
@@ -1993,6 +2094,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // first step, and a stale "closed" left behind would brake the next train out of the gate.
         roadOpen = true;
         roadTimer = 0;
+        unmannedTurnouts = 0;
+        turnoutSweptAt = -TURNOUT_PERIOD;
         blockAhead = Double.MAX_VALUE;
         DriverCabBlockEntity cab = cab();
         if (cab != null) {
@@ -2042,15 +2145,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         head.add("unit  " + worldPosition.toShortString() + "  train " + cab.displayName());
         if (route != null) {
             head.add(String.format(Locale.ROOT,
-                    "plan  %.1f blocks  edges=%d  turns=%d  stops=%s  reverseStart=%s",
+                    "plan  %.1f blocks  edges=%d  turns=%d  stops=%s  reverseStart=%s  limit=%d km/h",
                     route.length(), route.edges(), route.turns(),
                     route.stops().isEmpty() ? "none"
                             : route.stops().get(route.stops().size() - 1).name(),
-                    route.reverseStart()));
+                    route.reverseStart(), cruiseKmh()));
         }
         head.add(String.format(Locale.ROOT,
                 "start x=%d y=%d z=%d  head=(%.2f,%.2f) %s  road=%s  switches=%d/%d",
-                trainX(), worldPosition.getY(), trainZ(), headX, headZ,
+                trainX(), (int) Math.round(trainY()), trainZ(), headX, headZ,
                 headingMeasured() ? "measured" : headingKnown() ? "axis" : "none",
                 roadOpen ? "open" : "closed", switchReport.total(), switchReport.against()));
         // The machines the plan drives, and every machine near it that it does not. The two
@@ -2086,7 +2189,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             // right, the road reads open, and the train takes whichever road the points were left
             // in. Naming the turnouts turns "the train wandered off" into "nobody drives this one".
             List<PointMachineIndex.Turnout> turnouts = PointMachineIndex.turnouts(level, pilot,
-                    worldPosition.getY(), 0, pilot.remaining());
+                    trainY(), 0, pilot.remaining());
             int unclaimed = 0;
             for (PointMachineIndex.Turnout turnout : turnouts) {
                 if (!turnout.driven()) {
@@ -2236,7 +2339,43 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     }
 
     /** The nearest machine that disagrees with the plan, as one line. */
+    /**
+     * Whether the plan runs through no turnout that nobody drives.
+     *
+     * <p><b>Absence of a machine is not permission.</b> Everything the controller asks about the
+     * railway ahead is asked of the point machines, so a turnout with no machine on it is invisible
+     * - and invisible was being read as open. That is how a rake ran at line speed through a set of
+     * points nobody was holding: every answer said "no machines here", which is true, and the train
+     * treated it as "the road is clear", which is not. The rails are asked instead, and a turnout
+     * the plan goes through with no machine beside it stops the train at the approach.
+     *
+     * <p>The sweep is the expensive half - it walks the plan in two-block steps and looks at nine
+     * blocks of height for every step - so it runs on its own timer rather than with the machine
+     * report. Ten ticks is five times slower than a player can throw points and be somewhere else,
+     * and it is only paid while a train is running itself.
+     */
+    private boolean sweepTurnouts(Level level, AutoPilot pilot) {
+        long now = level.getGameTime();
+        if (now - turnoutSweptAt < TURNOUT_PERIOD) {
+            return unmannedTurnouts == 0;
+        }
+        turnoutSweptAt = now;
+        int unmanned = 0;
+        for (PointMachineIndex.Turnout turnout : PointMachineIndex.turnouts(level, pilot, trainY(),
+                pilot.along(), pilot.along() + PointMachineIndex.HORIZON)) {
+            if (!turnout.driven()) {
+                unmanned++;
+            }
+        }
+        unmannedTurnouts = unmanned;
+        return unmanned == 0;
+    }
+
     private String blame() {
+        if (unmannedTurnouts > 0) {
+            return "turnouts=" + unmannedTurnouts + " unmanned on the plan  switches="
+                    + switchReport.total();
+        }
         if (switchReport.first() == null) {
             return "switches=" + switchReport.total();
         }
@@ -2356,7 +2495,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             geometry = new AutoPilot();
             geometry.begin(route, trainX(), trainZ(), 0);
         }
-        return PointMachineIndex.turnouts(level, geometry, worldPosition.getY(), 0,
+        return PointMachineIndex.turnouts(level, geometry, trainY(), 0,
                 geometry.remaining());
     }
 
@@ -2993,6 +3132,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                     Component.translatable(PointMachineBlockEntity.roadKey(
                             switchReport.firstActual())))));
         }
+        // Or that no machine closed it, because there is no machine: a turnout the plan runs through
+        // with nobody driving it. Said separately from the line above, because the two failures are
+        // answered by two different walks - find the machine, or place one.
+        if (!roadOpen && switchReport.first() == null && unmannedTurnouts > 0) {
+            tooltip.add(GogglePanel.row(Component.translatable(
+                            "create_railway_engineering.goggles.atc.unmanned", unmannedTurnouts)
+                    .withStyle(ChatFormatting.DARK_GRAY)));
+        }
         // And what the unit is holding for the run, because a driver who walks away has no other way
         // to find out whether the train will still be there when he comes back.
         if (!keptChunks.isEmpty()) {
@@ -3061,6 +3208,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         tag.putInt(TAG_SCREEN_COLOR, screenColor);
         tag.putInt(TAG_CAR_INDEX, carIndex);
         tag.putInt(TAG_CAR_COUNT, carCount);
+        // The window prints the limit, so it rides the update tag as well as the save.
+        tag.putInt(TAG_CRUISE, cruiseKmh);
         tag.putByteArray(TAG_MAP, mapData);
         tag.put(TAG_STATIONS, RouteMap.writeStations(stations));
         // Where the picture was cut from, so a reloaded world draws it in the right place instead of
@@ -3100,6 +3249,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 : DEFAULT_SCREEN_COLOR;
         carIndex = tag.getInt(TAG_CAR_INDEX);
         carCount = Math.max(1, tag.getInt(TAG_CAR_COUNT));
+        cruiseKmh = tag.contains(TAG_CRUISE) ? Math.max(0, tag.getInt(TAG_CRUISE)) : 0;
         // <b>Only a packet that carries a picture may replace the one on the desk.</b> A tag written
         // before the first capture, or an update that omitted the bytes, used to blank the copy on
         // the client - which made the map disappear for a moment and come back on the next capture.

@@ -431,5 +431,9 @@
   "command.create_railway_engineering.trace.unit.none": "No control unit within %s blocks.",
   "command.create_railway_engineering.trace.switch.header": "Unit %s: %s point machine(s) near the plan",
   "command.create_railway_engineering.trace.switch.near.none": "No point machine near the plan.",
-  "command.create_railway_engineering.trace.switch.turnouts": "Turnouts on the plan: %s, with no machine: %s"
+  "command.create_railway_engineering.trace.switch.turnouts": "Turnouts on the plan: %s, with no machine: %s",
+  "create_railway_engineering.atc.cruise": "Automatic limit %s km/h",
+  "create_railway_engineering.atc.cruise.hint": "Right-click the drive button to change it",
+  "create_railway_engineering.atc.cruise.set": "Automatic limit: %s km/h",
+  "create_railway_engineering.goggles.atc.unmanned": "%s turnout(s) on the plan with no point machine"
 }

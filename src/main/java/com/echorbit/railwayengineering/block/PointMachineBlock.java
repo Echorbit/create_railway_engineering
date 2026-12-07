@@ -78,19 +78,35 @@ public class PointMachineBlock extends HorizontalDirectionalBlock implements IBE
     public static final int LAMP_FAULT = 2;
 
     /**
-     * The box and the rod that reaches towards the points, authored facing north.
+     * The machine's own boxes, authored facing north: a plinth, a long low housing with a bolted
+     * lid, the action rod reaching out of the facing side towards the points, and the indication
+     * lens on the lid.
      *
-     * <p>The rod leaves the block on the face the machine points at, which is the face a player is
-     * told to turn towards the switch when they place it - so the model answers "which way is this
-     * thing aiming" without a tooltip, and the collision follows the same shape.
+     * <p><b>A turnout motor, not a cabinet.</b> The first model was a box the size of a fridge with a
+     * lever stuck to it - readable as "a machine" and as nothing more specific. A real point machine
+     * is low, long and bolted to the sleepers: it sits under the eye rather than in it, and what
+     * identifies it from ten blocks away is the rod that goes to the points and the little dial that
+     * says which way they lie. Those two are the parts this shape is built around.
+     *
+     * <p>The rod leaves on the face the machine points at, which is the face a player is told to turn
+     * towards the switch when they place it - so the model answers "which way is this thing aiming"
+     * without a tooltip, and the collision follows the same shape.
      */
     private static final double[][] BOXES = {
-            {0.5, 0, 4.0, 15.5, 1.2, 16.0},   // base plate
-            {2.0, 1.2, 5.0, 14.0, 8.6, 15.0}, // cabinet
-            {1.4, 8.6, 4.4, 14.6, 9.8, 15.6}, // lid
-            {6.2, 3.0, 0.0, 9.8, 4.4, 5.0},   // driving rod, reaching out of the facing side
-            {5.6, 4.6, 5.4, 10.4, 6.2, 6.8},  // gear housing the rod leaves from
-            {11.4, 9.8, 5.0, 14.0, 10.6, 7.6}}; // indicator hood
+            {0.5, 0.0, 4.0, 15.5, 1.0, 15.2},     // concrete plinth
+            {2.0, 1.0, 5.6, 14.0, 1.9, 13.6},     // cast feet, clear of the ballast
+            {2.4, 1.9, 6.0, 13.6, 7.0, 13.2},     // housing
+            {2.1, 7.0, 5.7, 13.9, 7.9, 13.5},     // lid, overhanging
+            {3.6, 7.9, 7.2, 12.4, 8.4, 12.0},     // crown of the lid
+            {5.8, 2.2, 5.2, 10.2, 5.4, 6.1},      // rod gland
+            {7.0, 3.8, 0.0, 9.0, 4.8, 5.4},       // action rod
+            {6.4, 3.4, 0.0, 9.6, 5.2, 1.4},       // rod head, pinned to the points
+            {7.2, 2.4, 0.4, 8.8, 3.0, 5.4},       // indication rod
+            {7.0, 2.2, 0.4, 9.0, 3.2, 1.0},       // indication rod head
+            {10.6, 7.9, 9.8, 13.0, 9.3, 12.4},    // indication housing
+            {11.0, 9.3, 10.2, 12.6, 9.45, 11.8},  // indication lens
+            {2.4, 3.0, 13.2, 5.6, 5.4, 13.36},    // number plate
+            {13.6, 2.4, 8.4, 14.6, 5.0, 11.0}};   // cable box
 
     private static final VoxelShape[] SHAPES = {
             turnedShape(Direction.NORTH),

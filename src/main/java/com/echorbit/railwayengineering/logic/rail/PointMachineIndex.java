@@ -36,16 +36,23 @@ public final class PointMachineIndex {
     /**
      * How close a switch's own rails must run to the plan to be a switch the plan passes through.
      *
-     * <p><b>Measured from the switch, not from the box.</b> The earlier rule sampled the plan every
-     * sixteen blocks and took every machine within ten of a sample, which made where a machine
+     * <p><b>Measured from the switch's rails, not from its box.</b> The earlier rule sampled the plan
+     * every sixteen blocks and took every machine within ten of a sample, which made where a machine
      * stands part of the answer - a box eight blocks off the rails was inside one sample's reach and
      * outside the next one's, so the same switch was driven on some approaches and silently skipped
-     * on others. The plan runs on the rails and the switch's node is on those rails, so the distance
-     * between them is a property of the track. Three blocks is wide enough for the rounding in a
-     * node's position and narrow enough that the points of a parallel siding - two and a half to
-     * four blocks away in any yard - stay somebody else's.
+     * on others. Three blocks is wide enough for the rounding in a node's position and narrow enough
+     * that the points of a parallel siding - two and a half to four blocks away in any yard - stay
+     * somebody else's.
+     *
+     * <p><b>Six rather than three, because three was measuring the wrong thing.</b> The projection
+     * used the switch's block, and a turnout's block is a box beside the sleepers: on a working
+     * railway that put the switch four blocks off its own plan, outside the reach, so every machine
+     * reported as "nothing here" and the controller drove no points at all. The rails are what the
+     * plan runs on (see {@link #railPoint}), so the distance is now the track's own and three would
+     * do; six is kept as slack for a node whose exact position cannot be read and for a plan drawn
+     * from a coarser graph.
      */
-    private static final double SWITCH_REACH = 3.0;
+    private static final double SWITCH_REACH = 6.0;
 
     /**
      * How far ahead the plan is checked, in blocks.
@@ -88,12 +95,21 @@ public final class PointMachineIndex {
      * that agrees: the road reports open, the controller drives nothing, and the train takes
      * whichever road the points happen to be lying in. That is the failure this exists to name -
      * not "no machines here" but "three turnouts here, none of them driven".
+     *
+     * <p><b>The height is the train's, in the world.</b> A plan is a line on the ground and carries
+     * no height at all, so the band to sweep has to come from somewhere else - and the caller used
+     * to hand in the unit's own block position. On a physicalised rake that is a Sable sub-level
+     * plot coordinate: the unit sits at y=129 in a plot while the railway it stands on is at y=-48
+     * in the world. The sweep then looked nine blocks above nothing and reported "0 turnouts on the
+     * plan" for a plan that runs straight through one - a diagnostic that was wrong, not a railway
+     * that was empty. The caller now passes where the wheels actually are.
      */
-    public static List<Turnout> turnouts(Level level, AutoPilot pilot, int y, double from,
+    public static List<Turnout> turnouts(Level level, AutoPilot pilot, double y, double from,
                                          double to) {
         if (level == null || pilot == null || !(to > from)) {
             return List.of();
         }
+        int base = (int) Math.floor(y);
         java.util.Set<BlockPos> driven = new java.util.HashSet<>();
         Map<BlockPos, PointMachineBlockEntity> known = BY_LEVEL.get(level.dimension());
         if (known != null) {
@@ -117,7 +133,7 @@ public final class PointMachineIndex {
             int x = (int) Math.floor(point.x());
             int z = (int) Math.floor(point.z());
             for (int dy = -TURNOUT_DOWN; dy <= TURNOUT_UP; dy++) {
-                BlockPos pos = new BlockPos(x, y + dy, z);
+                BlockPos pos = new BlockPos(x, base + dy, z);
                 if (!level.isLoaded(pos) || !SimuRailBridge.isSwitchAt(level, pos)) {
                     continue;
                 }
@@ -301,11 +317,13 @@ public final class PointMachineIndex {
             if (point == null) {
                 continue;
             }
+            double[] rail = railPoint(level, pilot, point);
+            double railX = rail[0];
+            double railZ = rail[1];
             // Every passage, not the nearest one: on a loop a machine stands beside the line twice,
             // and the two passages can want the points opposite ways. Asking only for the nearest
             // fix answered for whichever passage happened to be closer to the train at that moment.
-            for (AutoPilot.Fix fix : pilot.locateAll(point.getX() + 0.5, point.getZ() + 0.5,
-                    SWITCH_REACH)) {
+            for (AutoPilot.Fix fix : pilot.locateAll(railX, railZ, SWITCH_REACH)) {
                 if (fix.along() < from || fix.along() > to) {
                     continue;
                 }
@@ -321,6 +339,46 @@ public final class PointMachineIndex {
     /** Every machine within the braking horizon of a running train. */
     public static List<Sample> onPlan(Level level, AutoPilot pilot, double from) {
         return onPlan(level, pilot, from, from + HORIZON);
+    }
+
+    /**
+     * Where on the ground a machine's turnout lies, as {@code {x, z}}: the point of its rails that
+     * the plan runs closest to.
+     *
+     * <p><b>The rails, not the box, and not the block.</b> A turnout is the pair of nodes its two
+     * roads meet at, and that pair is what a plan can be measured against. The switch's block is
+     * furniture beside the sleepers - measured, four blocks off its own track - and a projection from
+     * it puts a switch that is squarely on the line outside any sensible reach. Both nodes are
+     * offered, and the block last, so a SimuRail that cannot report its node pair still answers
+     * something rather than nothing.
+     *
+     * <p>The three candidates are settled by one nearest-point projection each, which is the same
+     * walk the caller is about to do anyway; asking which is closest first is what keeps the answer
+     * to "which passage does this machine stand beside" a single fix rather than three.
+     */
+    private static double[] railPoint(Level level, AutoPilot pilot, BlockPos point) {
+        double[] block = {point.getX() + 0.5, point.getZ() + 0.5};
+        double[] rails = SimuRailBridge.switchRails(level, point);
+        if (rails == null) {
+            return block;
+        }
+        double[][] candidates = {{rails[0], rails[1]}, {rails[2], rails[3]}, block};
+        double[] best = null;
+        double bestOff = Double.MAX_VALUE;
+        for (double[] candidate : candidates) {
+            double off = pilot.locate(candidate[0], candidate[1]).off();
+            if (off < bestOff) {
+                bestOff = off;
+                best = candidate;
+            }
+        }
+        return best == null ? block : best;
+    }
+
+    /** The fix at a machine's rails, for the audit's question "does the plan agree here". */
+    private static AutoPilot.Fix locateRail(Level level, AutoPilot pilot, BlockPos point) {
+        double[] rail = railPoint(level, pilot, point);
+        return pilot.locate(rail[0], rail[1]);
     }
 
     /**
@@ -489,8 +547,7 @@ public final class PointMachineIndex {
             // from the points, and the question "is this machine beside my line" is about the box.
             // Taking either alone loses one of the two failures this audit exists to show.
             AutoPilot.Fix atBox = pilot.locate(pos.getX() + 0.5, pos.getZ() + 0.5);
-            AutoPilot.Fix atPoint = point == null ? atBox
-                    : pilot.locate(point.getX() + 0.5, point.getZ() + 0.5);
+            AutoPilot.Fix atPoint = point == null ? atBox : locateRail(level, pilot, point);
             AutoPilot.Fix shown = point == null ? atBox : atPoint;
             int target = machine.target();
             int actual = point == null ? -1 : SimuRailBridge.readSwitchState(level, point);

@@ -9,6 +9,7 @@ import com.echorbit.railwayengineering.block.TrainGearboxBlock;
 import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.blockentity.ControlledRetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
+import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity;
@@ -30,6 +31,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -85,7 +87,9 @@ public final class ProbeCommand {
                         .then(Commands.literal("trace")
                                 .executes(ctx -> trace(ctx.getSource()))
                                 .then(Commands.literal("switches")
-                                        .executes(ctx -> switches(ctx.getSource())))));
+                                        .executes(ctx -> switches(ctx.getSource())))
+                                .then(Commands.literal("machines")
+                                        .executes(ctx -> machines(ctx.getSource())))));
     }
 
     private static int probe(CommandSourceStack src) {
@@ -459,8 +463,54 @@ public final class ProbeCommand {
     }
 
     /**
-     * The nearest unit to a position, optionally one that is actually driving.
+     * {@code /create_railway_engineering trace machines}: the raw register, with nothing filtered out.
      *
+     * <p><b>Every other view of this has a filter that can hide the answer.</b> The audit hides a
+     * machine whose chunk reads as unloaded; the plan walk hides one whose points are not within
+     * three blocks of the line; the report hides one whose points never bound. A machine that is
+     * present, bound, and still invisible to every train leaves no evidence at all through those
+     * three, and the only way to find it is to print what the register holds, exactly as it holds
+     * it, beside the level the question was asked in. A car is a sub-level with its own coordinate
+     * space: the box says twenty million east while the train is at minus four hundred, and a plan
+     * drawn in world coordinates passes none of it.
+     */
+    private static int machines(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        AtcUnitBlockEntity unit = nearestUnit(level, src.getPosition(), false);
+        src.sendSuccess(() -> Component.literal("asked in " + level.dimension().location()), false);
+        if (unit != null) {
+            Level home = unit.getLevel();
+            src.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                    "unit %s home %s same-level=%s", unit.getBlockPos().toShortString(),
+                    home == null ? "none" : home.dimension().location(),
+                    home == level ? "yes" : "NO")), false);
+            src.sendSuccess(() -> Component.literal("unit pos " + unit.getBlockPos().toShortString()
+                    + "  train " + unit.trainX() + " " + unit.trainZ()), false);
+        }
+        Map<BlockPos, PointMachineBlockEntity> index = PointMachineIndex.all(level);
+        src.sendSuccess(() -> Component.literal("register holds " + index.size()
+                + " in " + level.dimension().location()), false);
+        for (Map.Entry<BlockPos, PointMachineBlockEntity> entry : index.entrySet()) {
+            PointMachineBlockEntity machine = entry.getValue();
+            BlockPos pos = entry.getKey();
+            String line = String.format(Locale.ROOT,
+                    "  %s -> switch %s loaded=%s removed=%s target=%d",
+                    pos.toShortString(),
+                    machine.switchPos() == null ? "none" : machine.switchPos().toShortString(),
+                    level.isLoaded(pos) ? "yes" : "NO",
+                    machine.isRemoved() ? "yes" : "no", machine.target());
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        // And what the chunks under the plan hold, so a machine that never registered is visible
+        // beside the ones that did.
+        if (unit != null) {
+            List<PointMachineIndex.Turnout> turnouts = unit.turnoutsOnPlan();
+            src.sendSuccess(() -> Component.literal("turnouts on the plan " + turnouts.size()), false);
+        }
+        return 1;
+    }
+
+    /**
      * <p>Nearest rather than the one being looked at: a command run from a chat box has no crosshair,
      * and the operator is standing beside the train he is asking about - at the platform it failed to
      * reach, usually.

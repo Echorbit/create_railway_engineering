@@ -75,7 +75,10 @@ public class AtcMenu extends AbstractContainerMenu {
     public static final int DATA_ROUTE_SECTIONS = 14;
     public static final int DATA_KEEP = 15;
     public static final int DATA_OFFSET = 16;
-    public static final int DATA_COUNT = 17;
+
+    /** The automatic ceiling this unit holds, km/h; the panel shows it and the driver sets it. */
+    public static final int DATA_CRUISE = 17;
+    public static final int DATA_COUNT = 18;
 
     /** Scale of the heading slots: a unit vector, to three places. */
     private static final int HEADING_FIXED = 1000;
@@ -227,6 +230,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
             data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
             data.set(DATA_KEEP, unit.keptChunkCount());
+            data.set(DATA_CRUISE, unit.cruiseKmh());
             data.set(DATA_OFFSET, unit.offsetTenths());
         }
     }
@@ -458,6 +462,11 @@ public class AtcMenu extends AbstractContainerMenu {
         return data.get(DATA_OFFSET);
     }
 
+    /** The automatic speed ceiling this unit holds, in km/h. */
+    public int cruiseKmh() {
+        return data.get(DATA_CRUISE);
+    }
+
     /**
      * Take a newly cut picture.
      *
@@ -494,6 +503,12 @@ public class AtcMenu extends AbstractContainerMenu {
         String refusal = switch (action) {
             case AtcCommandPayload.TAKE_LEAD -> unit.requestLead(player);
             case AtcCommandPayload.TOGGLE_AUTO -> unit.toggleAuto();
+            case AtcCommandPayload.CYCLE_CRUISE -> {
+                int kmh = unit.cycleCruise();
+                player.displayClientMessage(Component.translatable(
+                        "create_railway_engineering.atc.cruise.set", kmh), true);
+                yield null;
+            }
             default -> null;
         };
         if (refusal != null && !refusal.isEmpty()) {
@@ -711,6 +726,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_ROUTE_BLOCK, unit.routeBlockSection());
             data.set(DATA_ROUTE_SECTIONS, unit.routeSectionCount());
             data.set(DATA_KEEP, unit.keptChunkCount());
+            data.set(DATA_CRUISE, unit.cruiseKmh());
             if (unit.mapEpoch() != mapEpoch && owner instanceof ServerPlayer server) {
                 // A new capture: the railway has moved under the window, or new track was laid near
                 // it. Sent only to this player, and only while their window is open, because the

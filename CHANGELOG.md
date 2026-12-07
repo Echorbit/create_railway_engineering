@@ -17,6 +17,27 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A unit holds its own speed limit for the automatic side.** The controller's ceiling used to be a
+  constant - seventy-two kilometres an hour, which is line speed for the stock this mod is built
+  around - under the locomotive's own rating. "What this railway is laid for" is a property of the
+  railway, though, not of the mod: a yard shunt, a rake of empties, a line whose curves were built
+  for a third of line speed all want a lower number, and the person who knows it is standing at the
+  desk. Right-clicking the drive button on the unit's window walks the ceiling through 40, 60, 80,
+  100, 120 and 140 km/h and back to the default; the value is printed in the button's tooltip, in
+  the action bar when it changes, and at the top of a run's record. The two ceilings never fight:
+  the handle cannot give more than the locomotive, and the locomotive is not asked for more than the
+  unit allows.
+
+- **The point machine is drawn as a point machine.** The old model was a box the size of a fridge
+  with a lever stuck to one side - readable as "a machine" and as nothing more specific, and the
+  loudest thing about a working turnout. It is now a trackside turnout motor: a concrete plinth, a
+  long low cast housing with a bolted lid that overhangs it, the action rod and the thinner
+  indication rod reaching out of the facing side towards the points with their pinned heads, a
+  number plate on the side a person walks up to, a cable box at the far end, and the indication lens
+  sunk into a housing on the lid where a driver standing over the machine reads it. The collision
+  shape follows the new geometry, and the rod still leaves on the face the machine points at, so the
+  model answers "which way is this aiming" without a tooltip.
+
 - **A run keeps its own record, and a train that leaves its line writes it out by itself.** A train
   that deviates has already stopped by the time anybody can walk to it, and the switch that took it
   off the plan is behind it: what happened twenty ticks earlier is nowhere in the world, so the unit
@@ -106,6 +127,28 @@ that can say which end it is, a place for the decision to live, and stations a t
   reason. The panel names the state and the goggles explain a zero output.
 
 ### Fixed
+
+- **The point machines are measured from their rails, at the height of the wheels.** Three numbers
+  were answering the same question in three different ways, and two of them were wrong. A machine
+  was "on the plan" when its *block* was within three blocks of the line - and a turnout's block is
+  a box beside the sleepers, measured at four blocks from its own track, so every machine on a
+  working railway was invisible to the train it was there to protect: the run recorded `switches=0/0`
+  for six hundred ticks and drove no points at all. It is now measured from the switch's own node
+  pair (`TrackEdgePoint.edgeLocation`), which is on the rails, with a six-block reach as slack for a
+  graph whose nodes are coarser than the world. The turnout sweep was worse: the plan carries no
+  height, so the caller handed it the unit's own block position - on a physicalised rake that is a
+  Sable sub-level plot coordinate, 129, while the railway under the wheels is at -48. Nine blocks
+  around 129 is nine blocks of nothing, and the record said `turnouts 0 on the plan` for a plan that
+  runs straight through one. The sweep now uses the bogeys' height, which is the only position in
+  this mod that is both on the train and in the world.
+
+- **A turnout no machine drives is a closed road, not an open one.** Every question the automatic
+  side asks about the railway ahead is asked of the point machines, so a turnout with nobody beside
+  it is invisible - and invisible was being read as clear. That is how a rake ran at line speed
+  through a set of points nobody was holding: every answer said "no machines here", which was true,
+  and the controller took it as permission. The rails are now swept every ten ticks while a run is
+  on, and a turnout the plan runs through with no machine on it stops the train at the approach. The
+  count appears in the record, in the goggles, and in the reason the window gives for a hold.
 
 - **A point-machine audit covers the whole plan, and the turnouts are named rather than inferred.**
   `trace switches` answered "no point machine near the plan" for a train stopped at mile five

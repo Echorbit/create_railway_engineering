@@ -39,6 +39,15 @@ public record AtcCommandPayload(BlockPos pos, int action) implements CustomPacke
      */
     public static final int TOGGLE_AUTO = 1;
 
+    /**
+     * Walk this unit's automatic speed ceiling one step.
+     *
+     * <p>An action rather than a number, so the server owns the ladder of steps: a window that sent
+     * "set 87 km/h" would need its own copy of the steps, and the two copies would drift the day the
+     * ladder changed. What the window sends is the gesture; what it is worth is the unit's business.
+     */
+    public static final int CYCLE_CRUISE = 2;
+
     public static final Type<AtcCommandPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "atc_command"));
 

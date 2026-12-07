@@ -210,6 +210,46 @@ public final class AutoPilot {
     /** Speed the controller is asking for, blocks per second; slewed, never stepped. */
     private double speedCmd;
 
+    /**
+     * The fastest this plan may be run, blocks per second.
+     *
+     * <p><b>A ceiling of the run, not of the machine.</b> {@link #CRUISE} is what the mod thinks a
+     * railway of this kind is laid for; a dispatcher who knows better - a freight rake on a curve, a
+     * unit asked to keep time - sets this per unit, and it is applied as a ceiling under the
+     * locomotive's own rating. Both are ceilings and neither can raise the other: the handle cannot
+     * give more than the machine, and the machine is not asked for more than the timetable allows.
+     */
+    private double cruise = CRUISE;
+
+    /** The highest ceiling a unit may be given, blocks per second: 180 km/h. */
+    public static final double MAX_CRUISE = 50.0;
+
+    /** The lowest useful ceiling, blocks per second: 18 km/h. */
+    public static final double MIN_CRUISE = 5.0;
+
+    /**
+     * Set the ceiling this plan may be run at.
+     *
+     * <p>A value of zero, or anything not finite, means "no setting of its own" and puts the mod's
+     * own line speed back - which is what a unit that has never been told a limit should do, and the
+     * only sane answer for a saved number that was read back from a file.
+     */
+    public void setCruise(double mps) {
+        cruise = Double.isFinite(mps) && mps > 0
+                ? Math.max(MIN_CRUISE, Math.min(MAX_CRUISE, mps))
+                : CRUISE;
+    }
+
+    /** The ceiling in force, blocks per second. */
+    public double cruise() {
+        return cruise;
+    }
+
+    /** The mod's own line speed, for a caller that offers "back to the default". */
+    public static double defaultCruise() {
+        return CRUISE;
+    }
+
     /** Which reverser position makes the train move forwards along the plan; 0 while unknown. */
     private int driveSign;
 
@@ -624,7 +664,7 @@ public final class AutoPilot {
      * a train already slower than the curve is not asked to speed up to meet it.
      */
     private double speedPolicy(double speedMps, double maxMps) {
-        double cruise = Math.min(CRUISE, maxMps);
+        double cruise = Math.min(this.cruise, maxMps);
         double remain = Math.max(0, length - along - STOP_MARGIN);
         // Whichever stop comes first: the end of the plan, or a block the train is not allowed into.
         // The margin is taken off both, so "stopped" means the same thing at either.
