@@ -156,9 +156,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int ICON_IN = 6;
     private static final int ICON_OUT = 7;
     private static final int ICON_FIT = 8;
+    private static final int ICON_LOCO = 9;
 
     /** Planned, but only ever drawn inside the automatic menu - it has no column of its own. */
-    private static final int ICON_ROUTE = 9;
+    private static final int ICON_ROUTE = 10;
 
     /**
      * The two columns, in the order they are drawn: what the railway does on the left, what the
@@ -172,7 +173,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * has to hunt, and a button that moves a train can no longer be mistaken at a glance for one that
      * moves the picture.
      *
-     * <p><b>Four on the left and five on the right, not three and six.</b> The plan and the run used
+     * <p><b>Four on the left and six on the right.</b> The plan and the run used
      * to be separate buttons, which put two of them in a column to be pressed in a fixed order with
      * no indication that one depended on the other. They are one button now - the automatic side -
      * and it opens a menu with the three things that belong to it: where to go, whether to go, and
@@ -180,7 +181,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * ceiling lives.
      */
     private static final int[] LEFT = {ICON_LEAD, ICON_STATIONS, ICON_AUTO, ICON_HELP};
-    private static final int[] RIGHT = {ICON_CARS, ICON_GLASS, ICON_IN, ICON_OUT, ICON_FIT};
+    private static final int[] RIGHT = {ICON_CARS, ICON_LOCO, ICON_GLASS, ICON_IN, ICON_OUT,
+            ICON_FIT};
 
     /** A left button is drawn at this size, against {@link #BTN} for the right-hand column. */
     private static final int BTN_CMD = 18;
@@ -205,7 +207,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             "create_railway_engineering.atc.window.glass",
             "create_railway_engineering.atc.window.zoom.in",
             "create_railway_engineering.atc.window.zoom.out",
-            "create_railway_engineering.atc.window.recentre"};
+            "create_railway_engineering.atc.window.recentre",
+            "create_railway_engineering.atc.window.loco"};
 
     /**
      * The pass times the glass panel cycles through, in milliseconds; 0 holds the text still.
@@ -335,6 +338,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int MENU_STATIONS = 1;
     private static final int MENU_AUTO = 2;
     private static final int MENU_HELP = 3;
+    private static final int MENU_LOCO = 4;
 
     private int openMenu = MENU_NONE;
 
@@ -373,13 +377,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * The train's name as the title row shows it, and the field that edits it.
      *
      * <p>Kept here rather than read back from the menu: the menu's copy is the value the window
-     * opened with, and a rename has to show up immediately rather than at the next open. What the
-     * server stored is the same string - the panel applies the same rule the server does - so the
-     * two agree unless the write was refused, and a refusal is announced in chat.
+     * opened with, and a rename has to show up immediately rather than at the next open. The number
+     * panel writes it, applies the same rule the server does, and so the two agree unless the write
+     * was refused - and a refusal is announced in chat.
      */
     private String trainShown = "";
-    private EditBox trainField;
-    private boolean editingTrain;
 
     /** The glass panel: open or not, its field, and the two settings the field does not carry. */
     private boolean glassOpen;
@@ -417,17 +419,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
 
         trainShown = menu.trainName();
-        trainField = new EditBox(font, MARGIN, 11, 200, 12, Component.empty());
-        trainField.setMaxLength(48);
-        trainField.setValue(trainShown);
-        trainField.setVisible(false);
-        addRenderableWidget(trainField);
 
         glassScroll = menu.screenScroll();
         glassColor = menu.screenColor();
         glassField = new EditBox(font, MARGIN + 44, 0, GLASS_W - 52, 12, Component.empty());
         glassField.setMaxLength(120);
-        glassField.setValue(menu.screenText());
+        // The number the train already has, unless somebody once typed over it: the panel exists to
+        // set the call sign, so it opens on the call sign rather than on a blank line.
+        glassField.setValue(menu.screenText().isEmpty() ? menu.trainName() : menu.screenText());
+        glassField.setHint(Component.translatable(
+                "create_railway_engineering.atc.window.glass.default"));
         glassField.setVisible(false);
         addRenderableWidget(glassField);
 
@@ -1073,6 +1074,190 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.auto.speed").getString(), x, labelY, QUIET, false);
         graphics.drawString(font, readout, x + width - font.width(readout), labelY, TEXT, false);
+    }
+
+    /** Height of a locomotive's row, and the width of the two switches at its right end. */
+    private static final int LOCO_STEP = 16;
+    private static final int LOCO_BTN = 52;
+
+    /**
+     * The locomotive page: every engine in the rake, in order, with its two switches.
+     *
+     * <p><b>Why a page of its own.</b> The rake panel lists everything - wagons included - because
+     * its job is the shape of the train. What an engine can be asked to do is a different question:
+     * whether it pulls, and whether the train pipe reaches it, and those two switches only ever
+     * apply to the handful of rows that have a cab. A driver looking for "which engine is cut out"
+     * should not be reading past eleven wagons to find out.
+     *
+     * <p><b>Output is read, not set.</b> What an engine is delivering is the gearbox's answer, not a
+     * setting; the switches here decide whether it takes any part at all. So the load column is a
+     * reading in the same place on every row, which is what makes four engines comparable at a
+     * glance, and the buttons are only ever the two cuts.
+     */
+    private void locoPage(GuiGraphics graphics, int mouseX, int mouseY) {
+        int[] rect = pageRect();
+        page(graphics, rect, "create_railway_engineering.atc.window.loco", mouseX, mouseY);
+        int[] col = locoColumn(rect);
+        int x = col[0];
+        int width = col[2];
+
+        int stateX = x + width * 34 / 100;
+        int loadRight = x + width * 60 / 100;
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.consist.state").getString(), stateX, col[1] + 2,
+                QUIET, false);
+        String load = Component.translatable(
+                "create_railway_engineering.atc.consist.load").getString();
+        graphics.drawString(font, load, loadRight - font.width(load), col[1] + 2, QUIET, false);
+        String traction = Component.translatable(
+                "create_railway_engineering.atc.consist.traction").getString();
+        graphics.drawString(font, traction, col[0] + col[2] - 4 - LOCO_BTN - 6 - LOCO_BTN
+                + (LOCO_BTN - font.width(traction)) / 2, col[1] + 2, QUIET, false);
+        String brake = Component.translatable(
+                "create_railway_engineering.atc.consist.brake").getString();
+        graphics.drawString(font, brake, col[0] + col[2] - 4 - LOCO_BTN
+                + (LOCO_BTN - font.width(brake)) / 2, col[1] + 2, QUIET, false);
+
+        AtcConsistCache.State state = menu.consist();
+        if (state == null) {
+            return;
+        }
+        int n = 0;
+        for (int i = 0; i < state.size(); i++) {
+            if (!state.isEngine(i)) {
+                continue;
+            }
+            int rowY = locoRowY(col, n);
+            n++;
+            graphics.fill(x, rowY - 1, x + width, rowY + LOCO_STEP - 2,
+                    isOver(x, rowY - 1, width, LOCO_STEP - 1, mouseX, mouseY) ? FACE : FACE_DEEP);
+
+            int kind = state.kind(i);
+            int colour = switch (kind) {
+                case AtcConsistCache.LEAD -> ACCENT;
+                case AtcConsistCache.HELPER_CUT -> ISOLATED;
+                case AtcConsistCache.HELPER_DEAD -> QUIET;
+                default -> TEXT;
+            };
+            graphics.fill(x + 6, rowY + 4, x + 11, rowY + 9, colour);
+            String name = font.plainSubstrByWidth(state.name(i), stateX - x - 24);
+            graphics.drawString(font, name, x + 16, rowY + 1, colour, false);
+
+            String where = switch (kind) {
+                case AtcConsistCache.LEAD -> "create_railway_engineering.atc.consist.lead";
+                case AtcConsistCache.HELPER -> "create_railway_engineering.atc.consist.state.in";
+                case AtcConsistCache.HELPER_CUT -> "create_railway_engineering.atc.consist.state.out";
+                default -> "create_railway_engineering.atc.consist.nodrive";
+            };
+            graphics.drawString(font, Component.translatable(where).getString(), stateX, rowY + 1,
+                    colour, false);
+
+            String percent = Component.translatable(
+                    "create_railway_engineering.atc.consist.percent", state.load(i)).getString();
+            graphics.drawString(font, percent, loadRight - font.width(percent), rowY + 1,
+                    state.load(i) <= 0 ? QUIET : state.load(i) >= 90 ? ISOLATED : ACCENT, false);
+
+            // The two switches, on the rows that have them. The lead cannot be cut out in its own
+            // window - the server refuses it - so its traction cell is left as a dash rather than as
+            // a button that would only ever be refused.
+            int[] tractionAt = locoTraction(col, rowY);
+            if (kind == AtcConsistCache.HELPER || kind == AtcConsistCache.HELPER_CUT) {
+                boolean in = kind == AtcConsistCache.HELPER;
+                pageButton(graphics, tractionAt,
+                        Component.translatable(in
+                                ? "create_railway_engineering.atc.consist.cut.out"
+                                : "create_railway_engineering.atc.consist.cut.in").getString(),
+                        true, isOver(tractionAt[0], tractionAt[1], tractionAt[2], tractionAt[3],
+                                mouseX, mouseY));
+            } else {
+                String dash = "—";
+                graphics.drawString(font, dash, tractionAt[0] + (tractionAt[2] - font.width(dash)) / 2,
+                        rowY + 2, QUIET, false);
+            }
+            int[] brakeAt = locoBrake(col, rowY);
+            if (state.hasCab(i)) {
+                boolean cut = state.brakeCut(i);
+                pageButton(graphics, brakeAt,
+                        Component.translatable(cut
+                                ? "create_railway_engineering.atc.consist.brake.in"
+                                : "create_railway_engineering.atc.consist.brake.out").getString(),
+                        true, isOver(brakeAt[0], brakeAt[1], brakeAt[2], brakeAt[3], mouseX,
+                                mouseY));
+            }
+        }
+
+        if (n == 0) {
+            graphics.drawString(font, Component.translatable(
+                    "create_railway_engineering.atc.window.loco.none").getString(), x, col[1] + 20,
+                    QUIET, false);
+            return;
+        }
+        int rowY = locoRowY(col, n) + 8;
+        for (String line : wrap(Component.translatable(
+                "create_railway_engineering.atc.window.loco.note").getString(), width - 8)) {
+            graphics.drawString(font, line, x, rowY, QUIET, false);
+            rowY += 10;
+        }
+    }
+
+    /** The column the locomotive rows occupy: a readable width, centred in the page. */
+    private int[] locoColumn(int[] rect) {
+        int[] body = pageBody(rect);
+        int width = Math.min(880, body[2]);
+        return new int[]{body[0] + (body[2] - width) / 2, body[1] + 2, width, body[3] - 2};
+    }
+
+    private int locoRowY(int[] col, int index) {
+        return col[1] + 20 + index * LOCO_STEP;
+    }
+
+    private int[] locoTraction(int[] col, int rowY) {
+        return new int[]{col[0] + col[2] - 4 - LOCO_BTN - 6 - LOCO_BTN, rowY,
+                LOCO_BTN, LOCO_STEP - 4};
+    }
+
+    private int[] locoBrake(int[] col, int rowY) {
+        return new int[]{col[0] + col[2] - 4 - LOCO_BTN, rowY, LOCO_BTN, LOCO_STEP - 4};
+    }
+
+    /**
+     * What a press on the locomotive page did: one of the two switches, on the row it was drawn on.
+     *
+     * <p>The packet carries the row's index in the consist, not its row on this page, and the server
+     * resolves that index against a list it rebuilds - so a stale page switches nothing rather than
+     * switching the engine that has since taken that place.
+     */
+    private void locoClick(double mouseX, double mouseY) {
+        AtcConsistCache.State state = menu.consist();
+        if (state == null) {
+            return;
+        }
+        int[] col = locoColumn(pageRect());
+        int n = 0;
+        for (int i = 0; i < state.size(); i++) {
+            if (!state.isEngine(i)) {
+                continue;
+            }
+            int rowY = locoRowY(col, n);
+            n++;
+            int[] brake = locoBrake(col, rowY);
+            if (isOver(brake[0], brake[1], brake[2], brake[3], mouseX, mouseY)) {
+                if (state.hasCab(i)) {
+                    AtcConsistCommandPayload.sendBrake(menu.pos(), i, !state.brakeCut(i));
+                }
+                return;
+            }
+            int[] traction = locoTraction(col, rowY);
+            if (!isOver(traction[0], traction[1], traction[2], traction[3], mouseX, mouseY)) {
+                continue;
+            }
+            int kind = state.kind(i);
+            if (kind == AtcConsistCache.HELPER || kind == AtcConsistCache.HELPER_CUT) {
+                AtcConsistCommandPayload.sendToServer(menu.pos(), i,
+                        kind == AtcConsistCache.HELPER);
+            }
+            return;
+        }
     }
 
     /**
@@ -2178,6 +2363,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     private void openGlass() {
         glassOpen = true;
+        // Re-read every time it opens: the number may have been changed from the title row, or by
+        // the other end of the rake, since this window was built.
+        glassField.setValue(menu.screenText().isEmpty() ? trainShown : menu.screenText());
         int y = imageHeight - BOTTOM_BAR - GLASS_H - 8;
         glassField.setX(MARGIN + 44);
         glassField.setY(y + 23);
@@ -2193,8 +2381,23 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         setFocused(null);
     }
 
+    /**
+     * Apply the number screen's settings, and the number itself.
+     *
+     * <p><b>The field is the train's call sign.</b> It used to be free text laid over the screen,
+     * which meant a rake could be called one thing on its number screen and another everywhere
+     * else. "Set the number" is the one thing a driver actually wants from this panel, so what is
+     * typed here is stored as the train's name - the same write the title row makes - and the
+     * screen's own text is cleared so the screen shows that name rather than a second opinion of
+     * it. The colour and the scroll are still the screen's.
+     */
     private void applyGlass() {
-        AtcScreenPayload.sendToServer(menu.pos(), glassField.getValue(), glassScroll, glassColor);
+        String asked = com.echorbit.railwayengineering.logic.NameRules.clean(glassField.getValue());
+        if (!asked.isEmpty()) {
+            trainShown = asked;
+            AtcTrainNamePayload.sendToServer(menu.pos(), asked);
+        }
+        AtcScreenPayload.sendToServer(menu.pos(), "", glassScroll, glassColor);
         closeGlass();
     }
 
@@ -2293,6 +2496,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         if (openMenu == MENU_HELP) {
             helpPage(graphics, mouseX, mouseY);
         }
+        if (openMenu == MENU_LOCO) {
+            locoPage(graphics, mouseX, mouseY);
+        }
     }
 
     /**
@@ -2305,16 +2511,6 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (editingTrain) {
-            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-                commitTrain();
-                return true;
-            }
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-                closeTrainField();
-                return true;
-            }
-        }
         if (glassOpen) {
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 applyGlass();
@@ -2344,14 +2540,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         int width = font.width(role);
         graphics.drawString(font, role, imageWidth - MARGIN - 22 - width, 4, ACCENT, true);
 
-        // The second row is the train's own name, and it is also the control that changes it. The
-        // strip of car numbers moved out of here when the name arrived: the strip is on the machine's
-        // own glass two feet away, and a window that repeated it would be two places to read the same
-        // thing - while the name had no place at all until it moved here from the console.
-        if (editingTrain) {
-            // The field draws itself over this row; anything painted here would sit under its text.
-            return;
-        }
+        // The second row is the train's own name, and it is a reading rather than a control: the
+        // number is set in the number panel, which is the one place that owns it. This row used to
+        // open a field of its own, which meant two ways to rename a train and two chances for the
+        // window and the screen to disagree.
         String name = titleText();
         int room = imageWidth - 2 * MARGIN - 40;
         if (font.width(name) > room) {
@@ -2407,40 +2599,6 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                         .getString()
                 : Component.translatable("create_railway_engineering.atc.window.train.none.with",
                         number).getString();
-    }
-
-    /** The box the title row's name occupies, for the click test. */
-    private boolean titleClick(double mouseX, double mouseY) {
-        if (editingTrain) {
-            return false;
-        }
-        String name = titleText();
-        int right = MARGIN + font.width(name) + 4;
-        return mouseX >= MARGIN - 2 && mouseX <= right && mouseY >= 11 && mouseY <= 23;
-    }
-
-    private void openTrainField() {
-        editingTrain = true;
-        trainField.setX(MARGIN);
-        trainField.setY(11);
-        trainField.setValue(trainShown);
-        trainField.setVisible(true);
-        setFocused(trainField);
-        trainField.setFocused(true);
-    }
-
-    private void commitTrain() {
-        String kept = com.echorbit.railwayengineering.logic.NameRules.clean(trainField.getValue());
-        trainShown = kept;
-        AtcTrainNamePayload.sendToServer(menu.pos(), kept);
-        closeTrainField();
-    }
-
-    private void closeTrainField() {
-        editingTrain = false;
-        trainField.setVisible(false);
-        trainField.setFocused(false);
-        setFocused(null);
     }
 
     /** North, under the title: the picture never turns, so one mark says which way is up. */
@@ -2510,6 +2668,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             case ICON_HELP -> openMenu == MENU_HELP;
             case ICON_CARS -> carsOpen;
             case ICON_GLASS -> glassOpen;
+            case ICON_LOCO -> openMenu == MENU_LOCO;
             default -> false;
         };
     }
@@ -2643,6 +2802,15 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(cx - 5, cy - 3, cx - 2, cy + 1, colour);
                 graphics.fill(cx - 1, cy - 1, cx + 2, cy + 1, colour);
                 graphics.fill(cx + 3, cy - 3, cx + 6, cy + 1, colour);
+            }
+            case ICON_LOCO -> {
+                // One block with a rake above it and two wheels under it: a locomotive seen from
+                // the side, which is the one silhouette that cannot be mistaken for the rake glyph
+                // two buttons above it.
+                graphics.fill(cx - 5, cy - 1, cx + 6, cy + 3, colour);
+                graphics.fill(cx - 4, cy - 4, cx + 1, cy - 1, colour);
+                graphics.fill(cx - 4, cy + 3, cx - 2, cy + 6, colour);
+                graphics.fill(cx + 2, cy + 3, cx + 4, cy + 6, colour);
             }
             default -> {
             }
@@ -2921,10 +3089,6 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         if (button == 0 && glassClick(mouseX, mouseY)) {
             return true;
         }
-        if (button == 0 && titleClick(mouseX, mouseY)) {
-            openTrainField();
-            return true;
-        }
         if (button == 0) {
             for (int index = 0; index < ICON_KEYS.length; index++) {
                 int[] at = buttonPos(index);
@@ -3017,6 +3181,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             case ICON_LEAD -> AtcCommandPayload.sendToServer(menu.pos(),
                     AtcCommandPayload.TAKE_LEAD);
             case ICON_STATIONS -> toggleMenu(MENU_STATIONS);
+            case ICON_LOCO -> toggleMenu(MENU_LOCO);
             case ICON_AUTO -> toggleMenu(MENU_AUTO);
             case ICON_HELP -> toggleMenu(MENU_HELP);
             case ICON_CARS -> {
@@ -3055,6 +3220,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         if (openMenu == which) {
             closeMenu();
             return;
+        }
+        // A train that was already planned somewhere opens its station page on that destination's
+        // route rather than on a list of the whole network: the plan is the reason the reader is
+        // looking, and the destination's name is already in the unit.
+        if (which == MENU_STATIONS && pickedName.isEmpty() && !menu.goal().isEmpty()) {
+            pickedName = menu.goal();
         }
         openMenu = which;
         carsOpen = false;
@@ -3168,6 +3339,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             stationClick(mouseX, mouseY, button);
         } else if (openMenu == MENU_AUTO) {
             autoClick(mouseX, mouseY, button);
+        } else if (openMenu == MENU_LOCO) {
+            locoClick(mouseX, mouseY);
         }
     }
 
