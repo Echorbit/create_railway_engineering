@@ -238,7 +238,7 @@
   "create_railway_engineering.atc.window.scale": "视野 %s 格",
   "create_railway_engineering.atc.window.glass": "车次设置",
   "create_railway_engineering.atc.window.glass.title": "车次设置",
-  "create_railway_engineering.atc.window.glass.text": "车次",
+  "create_railway_engineering.atc.window.glass.text": "内容",
   "create_railway_engineering.atc.window.glass.scroll": "滚动",
   "create_railway_engineering.atc.window.glass.colour": "颜色",
   "create_railway_engineering.atc.window.glass.hold": "静止",
@@ -469,5 +469,7 @@
   "create_railway_engineering.atc.window.stations.fit": "全览",
   "create_railway_engineering.atc.window.loco": "机车设置",
   "create_railway_engineering.atc.window.loco.none": "本编组没有可操作的机车",
-  "create_railway_engineering.atc.window.loco.note": "切除牵引的机车不再出力，但仍随本务制动；制动隔离后连制动也不参与，只在调车或回送时使用。本务机车只能从另一端切除。"
+  "create_railway_engineering.atc.window.loco.note": "切除牵引的机车不再出力，但仍随本务制动；制动隔离后连制动也不参与，只在调车或回送时使用。本务机车只能从另一端切除。",
+  "create_railway_engineering.atc.window.glass.number": "车次",
+  "create_railway_engineering.atc.window.glass.text.hint": "留空则显示车次"
 }

@@ -238,7 +238,7 @@
   "create_railway_engineering.atc.window.scale": "%s blocks across",
   "create_railway_engineering.atc.window.glass": "Train number",
   "create_railway_engineering.atc.window.glass.title": "Train number",
-  "create_railway_engineering.atc.window.glass.text": "Number",
+  "create_railway_engineering.atc.window.glass.text": "Text",
   "create_railway_engineering.atc.window.glass.scroll": "Scroll",
   "create_railway_engineering.atc.window.glass.colour": "Colour",
   "create_railway_engineering.atc.window.glass.hold": "still",
@@ -469,5 +469,7 @@
   "create_railway_engineering.atc.window.stations.fit": "Fit",
   "create_railway_engineering.atc.window.loco": "Locomotives",
   "create_railway_engineering.atc.window.loco.none": "This consist has no locomotive to switch",
-  "create_railway_engineering.atc.window.loco.note": "A locomotive cut out of traction delivers nothing but still brakes with the train. Isolating its brake takes it out of the train pipe as well - for shunting and dead haulage. The lead can only be cut out from the other end."
+  "create_railway_engineering.atc.window.loco.note": "A locomotive cut out of traction delivers nothing but still brakes with the train. Isolating its brake takes it out of the train pipe as well - for shunting and dead haulage. The lead can only be cut out from the other end.",
+  "create_railway_engineering.atc.window.glass.number": "Number",
+  "create_railway_engineering.atc.window.glass.text.hint": "Blank shows the number"
 }

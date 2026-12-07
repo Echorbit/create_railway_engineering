@@ -225,7 +225,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     /** The glass settings panel: its size, and how tall one row of it is. */
     private static final int GLASS_W = 232;
-    private static final int GLASS_H = 116;
+    private static final int GLASS_H = 140;
 
     /** One row of the car list, in pixels: tight enough for a long train, tall enough to click. */
     private static final int CARS_STEP = 11;
@@ -383,12 +383,13 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     private String trainShown = "";
 
-    /** The glass panel: open or not, its field, and the two settings the field does not carry. */
+    /** The glass panel: open or not, its two fields, and the two settings they do not carry. */
     private boolean glassOpen;
 
     /** Whether the train's car list is open over the picture. */
     private boolean carsOpen;
     private EditBox glassField;
+    private EditBox numberField;
     private int glassScroll;
     private int glassColor;
 
@@ -422,13 +423,20 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
         glassScroll = menu.screenScroll();
         glassColor = menu.screenColor();
+        // The panel's two fields: the train's own number, and what the screen says instead of it.
+        numberField = new EditBox(font, MARGIN + 44, 0, GLASS_W - 52, 12, Component.empty());
+        numberField.setMaxLength(48);
+        numberField.setValue(menu.trainName());
+        numberField.setHint(Component.translatable(
+                "create_railway_engineering.atc.window.glass.default"));
+        numberField.setVisible(false);
+        addRenderableWidget(numberField);
+
         glassField = new EditBox(font, MARGIN + 44, 0, GLASS_W - 52, 12, Component.empty());
         glassField.setMaxLength(120);
-        // The number the train already has, unless somebody once typed over it: the panel exists to
-        // set the call sign, so it opens on the call sign rather than on a blank line.
-        glassField.setValue(menu.screenText().isEmpty() ? menu.trainName() : menu.screenText());
+        glassField.setValue(menu.screenText());
         glassField.setHint(Component.translatable(
-                "create_railway_engineering.atc.window.glass.default"));
+                "create_railway_engineering.atc.window.glass.text.hint"));
         glassField.setVisible(false);
         addRenderableWidget(glassField);
 
@@ -2293,14 +2301,19 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.window.glass.title"), x + 8, y + 5, TEXT, false);
 
-        // Row: what it says. The field is a widget and draws itself over this strip, so only the
-        // label and the floor of the row are painted here.
+        // Row: the train's own number. The field is a widget and draws itself over this strip, so
+        // only the label and the floor of the row are painted here.
         graphics.drawString(font, Component.translatable(
-                "create_railway_engineering.atc.window.glass.text"), x + 8, y + 23, QUIET, false);
+                "create_railway_engineering.atc.window.glass.number"), x + 8, y + 23, QUIET, false);
+
+        // Row: what the screen says instead. Blank means "the number itself", which is the default
+        // and the reason the two rows are next to each other: one is the fact, one is the sign.
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.glass.text"), x + 8, y + 41, QUIET, false);
 
         // Row: how fast it moves. One control that walks the four steps plus "hold still", which is
         // fewer things to explain than a slider and cannot land between two speeds.
-        int row = y + 41;
+        int row = y + 59;
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.window.glass.scroll"), x + 8, row + 2, QUIET, false);
         int stepX = x + 44;
@@ -2317,7 +2330,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
         // Row: what colour. Five swatches, the chosen one ringed - a colour picker with eight
         // million options is a worse control here than five that can be told apart at this size.
-        int colourRow = y + 59;
+        int colourRow = y + 77;
         graphics.drawString(font, Component.translatable(
                 "create_railway_engineering.atc.window.glass.colour"), x + 8, colourRow + 2,
                 QUIET, false);
@@ -2337,7 +2350,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
         // The note, and the button that sends it.
         graphics.drawString(font, Component.translatable(
-                "create_railway_engineering.atc.window.glass.default"), x + 8, y + 82, 0xFF647A8C,
+                "create_railway_engineering.atc.window.glass.default"), x + 8, y + 98, 0xFF647A8C,
                 false);
         int applyX = x + GLASS_W - 8 - 56;
         int applyY = y + GLASS_H - 8 - 15;
@@ -2350,8 +2363,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.drawString(font, apply, applyX + (56 - font.width(apply)) / 2, applyY + 4,
                 applyHover ? TEXT : QUIET, false);
 
-        // The field again, after the panel's own fill: the widget pass ran before this panel was
-        // painted, so without this the box would be underneath it.
+        // The fields again, after the panel's own fill: the widget pass ran before this panel was
+        // painted, so without this the boxes would be underneath it.
+        if (numberField.visible) {
+            numberField.render(graphics, mouseX, mouseY, partialTick);
+        }
         if (glassField.visible) {
             glassField.render(graphics, mouseX, mouseY, partialTick);
         }
@@ -2363,19 +2379,36 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
     private void openGlass() {
         glassOpen = true;
-        // Re-read every time it opens: the number may have been changed from the title row, or by
-        // the other end of the rake, since this window was built.
-        glassField.setValue(menu.screenText().isEmpty() ? trainShown : menu.screenText());
         int y = imageHeight - BOTTOM_BAR - GLASS_H - 8;
+        numberField.setValue(trainShown);
+        numberField.setX(MARGIN + 44);
+        numberField.setY(y + 21);
+        numberField.setVisible(true);
+        // Re-read every time it opens: the screen's text may have been changed from the other end of
+        // the rake since this window was built.
+        glassField.setValue(menu.screenText());
         glassField.setX(MARGIN + 44);
-        glassField.setY(y + 23);
+        glassField.setY(y + 39);
         glassField.setVisible(true);
-        setFocused(glassField);
-        glassField.setFocused(true);
+        // The number is the one thing a driver opens this panel to change, so it takes the keyboard.
+        setFocused(numberField);
+        numberField.setFocused(true);
+        glassField.setFocused(false);
+    }
+
+    /** Give one of the panel's two fields the keyboard, and put the cursor where the press landed. */
+    private void focusGlass(EditBox field, double mouseX, double mouseY) {
+        setFocused(field);
+        numberField.setFocused(false);
+        glassField.setFocused(false);
+        field.setFocused(true);
+        field.mouseClicked(mouseX, mouseY, 0);
     }
 
     private void closeGlass() {
         glassOpen = false;
+        numberField.setVisible(false);
+        numberField.setFocused(false);
         glassField.setVisible(false);
         glassField.setFocused(false);
         setFocused(null);
@@ -2392,12 +2425,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * it. The colour and the scroll are still the screen's.
      */
     private void applyGlass() {
-        String asked = com.echorbit.railwayengineering.logic.NameRules.clean(glassField.getValue());
-        if (!asked.isEmpty()) {
-            trainShown = asked;
-            AtcTrainNamePayload.sendToServer(menu.pos(), asked);
+        // Two writes, two fields: the number is the train's own name - the same write the console
+        // makes - and the screen's text is the panel's other half. An empty number leaves the name
+        // alone; an empty text leaves the screen showing the number, which is what it does by
+        // default.
+        String number = com.echorbit.railwayengineering.logic.NameRules.clean(numberField.getValue());
+        if (!number.isEmpty()) {
+            trainShown = number;
+            AtcTrainNamePayload.sendToServer(menu.pos(), number);
         }
-        AtcScreenPayload.sendToServer(menu.pos(), "", glassScroll, glassColor);
+        AtcScreenPayload.sendToServer(menu.pos(), glassField.getValue(), glassScroll, glassColor);
         closeGlass();
     }
 
@@ -2414,12 +2451,22 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             closeGlass();
             return true;
         }
+        int fieldX = x + 44;
+        int fieldW = GLASS_W - 52;
+        if (over(mouseX, mouseY, fieldX, y + 21, fieldW, 13)) {
+            focusGlass(numberField, mouseX, mouseY);
+            return true;
+        }
+        if (over(mouseX, mouseY, fieldX, y + 39, fieldW, 13)) {
+            focusGlass(glassField, mouseX, mouseY);
+            return true;
+        }
         int stepX = x + 44;
-        if (over(mouseX, mouseY, stepX, y + 41, 84, 13)) {
+        if (over(mouseX, mouseY, stepX, y + 59, 84, 13)) {
             glassScroll = nextScroll(glassScroll);
             return true;
         }
-        int colourRow = y + 59;
+        int colourRow = y + 77;
         for (int i = 0; i < GLASS_COLORS.length; i++) {
             int sx = x + 44 + i * (SWATCH + 4);
             if (over(mouseX, mouseY, sx, colourRow, SWATCH, SWATCH)) {
