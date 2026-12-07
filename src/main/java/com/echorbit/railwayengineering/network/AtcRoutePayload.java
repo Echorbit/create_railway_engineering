@@ -28,8 +28,13 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * captured picture; what it cannot do is be measured from somewhere the client does not know. The
  * origin rides with the route, and the client turns every point back into world coordinates the
  * moment it arrives, so a later picture re-cut cannot displace a line that is already drawn.
+ *
+ * <p><b>The chosen index travels too.</b> It is one number and it is not deducible: the server sends
+ * the same list back after a reader switches ways, so a window that reset its highlight to the first
+ * entry would put itself on a line the train is not following - which is what it did, and why a press
+ * on the second way looked ignored while the plan behind the window had already changed.
  */
-public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goal,
+public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goal, int chosen,
                               List<byte[]> routes) implements CustomPacketPayload {
 
     public static final Type<AtcRoutePayload> TYPE = new Type<>(
@@ -51,6 +56,7 @@ public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goa
                 buffer.writeVarInt(payload.originX());
                 buffer.writeVarInt(payload.originZ());
                 buffer.writeUtf(payload.goal(), 160);
+                buffer.writeVarInt(payload.chosen());
                 buffer.writeVarInt(payload.routes().size());
                 for (byte[] route : payload.routes()) {
                     buffer.writeByteArray(route);
@@ -60,15 +66,17 @@ public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goa
                 int originX = buffer.readVarInt();
                 int originZ = buffer.readVarInt();
                 String goal = buffer.readUtf(160);
+                int chosen = buffer.readVarInt();
                 int count = buffer.readVarInt();
                 if (count < 0 || count > MAX_ROUTES) {
-                    return new AtcRoutePayload(pos, originX, originZ, goal, List.of());
+                    return new AtcRoutePayload(pos, originX, originZ, goal, chosen, List.of());
                 }
                 List<byte[]> routes = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
                     routes.add(buffer.readByteArray());
                 }
-                return new AtcRoutePayload(pos, originX, originZ, goal, List.copyOf(routes));
+                return new AtcRoutePayload(pos, originX, originZ, goal, chosen,
+                        List.copyOf(routes));
             });
 
     @Override
@@ -76,13 +84,13 @@ public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goa
         return TYPE;
     }
 
-    public static AtcRoutePayload of(BlockPos pos, int originX, int originZ, String goal,
+    public static AtcRoutePayload of(BlockPos pos, int originX, int originZ, String goal, int chosen,
                                      List<TrackRoute> routes) {
         List<byte[]> packed = new ArrayList<>(routes.size());
         for (TrackRoute route : routes) {
             packed.add(route.encode(originX, originZ));
         }
-        return new AtcRoutePayload(pos, originX, originZ, goal, List.copyOf(packed));
+        return new AtcRoutePayload(pos, originX, originZ, goal, chosen, List.copyOf(packed));
     }
 
     public static void handle(AtcRoutePayload payload, IPayloadContext context) {
@@ -93,7 +101,7 @@ public record AtcRoutePayload(BlockPos pos, int originX, int originZ, String goa
                 for (byte[] packed : payload.routes()) {
                     routes.add(TrackRoute.decode(packed, payload.originX(), payload.originZ()));
                 }
-                menu.acceptRoutes(List.copyOf(routes), payload.goal());
+                menu.acceptRoutes(List.copyOf(routes), payload.goal(), payload.chosen());
             }
         });
     }

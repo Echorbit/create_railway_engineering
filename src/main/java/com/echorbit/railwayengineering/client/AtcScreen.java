@@ -92,6 +92,15 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final int ROUTE = 0xFFFFB347;
     private static final int ROUTE_CASE = 0x99101820;
     private static final int MAP_BACK = 0xFF0B1620;
+    /**
+     * The ground of the station page's map.
+     *
+     * <p>Darker than the page and darker than the world behind it. It used to be the same colour as
+     * both, and the result was a reader looking at the map half of the page and reading it as the
+     * big map showing through - the two are drawn from the same rails in the same colours, so the
+     * only thing that can say which one he is looking at is the surface it is painted on.
+     */
+    private static final int PANE_BACK = 0xFF050C14;
 
     /**
      * The apparatus layer: what the points and the blocks are doing.
@@ -1407,6 +1416,17 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
 
         TrackRoute plan = menu.route();
         if (plan == null || plan.empty()) {
+            // A destination with no way to it leaves the column holding nothing but its own name:
+            // the reader asked a question and the pane that asked it should answer, even if the
+            // answer is that there is no line. The reason itself is on the map's own banner, which
+            // is where the plan would have been drawn.
+            String note = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.noroute").getString();
+            int line = pane[1] + 22;
+            for (String piece : wrap(note, width - 10)) {
+                graphics.drawString(font, piece, x + 4, line, QUIET, false);
+                line += 11;
+            }
             return;
         }
         int lineX = x + 9;
@@ -1584,6 +1604,15 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private double paneCamX;
     private double paneCamZ;
     private double paneScale;
+    /**
+     * How far the station map reaches either way when no plan frames it, in blocks.
+     *
+     * <p>Ninety rather than a hundred and thirty: the point of this half of the page is the ground
+     * around one station - its throat, the lines leaving it, the yard beside it - and a wider reach
+     * spends pixels on rails the reader can get from the big map behind. A plan, when one arrives,
+     * frames itself by its own two ends and this figure is not used.
+     */
+    private static final double PANE_REACH = 90.0;
     private boolean panePlaced;
     private String paneFocus = "\u0000";
     private TrackRoute paneRoute = TrackRoute.NONE;
@@ -1598,9 +1627,17 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         int y = pane[1];
         int width = pane[2];
         int height = pane[3];
-        graphics.fill(x, y, x + width, y + height, MAP_BACK);
+        // <b>A panel, not a window onto the world.</b> The map's ground was the colour of the page
+        // and of the picture behind it, and its only frame was two horizontal rules - so the half of
+        // the page holding the map read as the world continuing past the page's edge, and a reader
+        // could not tell this small map from the big one. The plate and four edges make it a
+        // surface: the same plate the station list stands on, at the other side of the page.
+        graphics.fill(x - 4, y - 4, x + width + 4, y + height + 4, FACE);
+        graphics.fill(x, y, x + width, y + height, PANE_BACK);
         graphics.fill(x, y, x + width, y + 1, EDGE);
         graphics.fill(x, y + height - 1, x + width, y + height, EDGE);
+        graphics.fill(x, y, x + 1, y + height, EDGE);
+        graphics.fill(x + width - 1, y, x + width, y + height, EDGE);
 
         TrackRoute plan = menu.route() == null ? TrackRoute.NONE : menu.route();
         if (!panePlaced || !pickedName.equals(paneFocus) || plan != paneRoute) {
@@ -1667,9 +1704,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 }
             }
         }
-        graphics.flush();
-        graphics.disableScissor();
-
+        // The marks are drawn inside the cut. A station two hundred blocks to one side is still a
+        // station, and a marker laid down outside the pane is a square floating on the station list -
+        // which is exactly what the train used to be, at a destination it had not reached yet.
         for (RouteMap.Station station : menu.stations()) {
             int sx = (int) Math.round(midX + (originX + station.dx() - paneCamX) * paneScale);
             int sy = (int) Math.round(midZ + (originZ + station.dz() - paneCamZ) * paneScale);
@@ -1681,13 +1718,30 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(sx - 3, sy - 3, sx + 4, sy + 4, colour);
             } else {
                 graphics.fill(sx - 3, sy - 3, sx + 4, sy + 4, colour);
-                graphics.fill(sx - 2, sy - 2, sx + 3, sy + 3, MAP_BACK);
+                graphics.fill(sx - 2, sy - 2, sx + 3, sy + 3, PANE_BACK);
             }
         }
         int tx = (int) Math.round(midX + (menu.trainX() - paneCamX) * paneScale);
         int ty = (int) Math.round(midZ + (menu.trainZ() - paneCamZ) * paneScale);
-        graphics.fill(tx - 3, ty - 3, tx + 4, ty + 4, TRAIN);
-        graphics.fill(tx - 1, ty - 1, tx + 2, ty + 2, MAP_BACK);
+        // The train is usually outside this view - the map is centred on a station the train is not
+        // at - so it is pinned to the edge it lies beyond rather than dropped: "which way is my
+        // train" is half of what a destination map is asked, and the caption only says how far.
+        boolean beyond = tx < x + 4 || tx > x + width - 4
+                || ty < y + 4 || ty > y + height - 4;
+        tx = Math.max(x + 4, Math.min(x + width - 4, tx));
+        ty = Math.max(y + 4, Math.min(y + height - 4, ty));
+        if (beyond) {
+            // A hollow mark, so an edge of the pane is not mistaken for a place inside it.
+            graphics.fill(tx - 3, ty - 3, tx + 3, ty - 2, TRAIN);
+            graphics.fill(tx - 3, ty + 2, tx + 3, ty + 3, TRAIN);
+            graphics.fill(tx - 3, ty - 2, tx - 2, ty + 2, TRAIN);
+            graphics.fill(tx + 2, ty - 2, tx + 3, ty + 2, TRAIN);
+        } else {
+            graphics.fill(tx - 3, ty - 3, tx + 4, ty + 4, TRAIN);
+            graphics.fill(tx - 1, ty - 1, tx + 2, ty + 2, PANE_BACK);
+        }
+        graphics.flush();
+        graphics.disableScissor();
 
         // A plan that was asked for and refused is not the same as one never asked for: the reason
         // is the answer to the question the reader just put, so it goes on the map rather than into
@@ -1764,7 +1818,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         RouteFinder.Place target = pickedPlace();
         paneCamX = target == null ? menu.trainX() : target.x();
         paneCamZ = target == null ? menu.trainZ() : target.z();
-        paneScale = Math.min(pane[2], pane[3]) / 260.0;
+        paneScale = Math.min(pane[2], pane[3]) / (2 * PANE_REACH);
     }
 
     /** The station being looked at, if it is still in the list. */

@@ -683,7 +683,10 @@ public class AtcMenu extends AbstractContainerMenu {
      * with the line redrawn, which is the only way a reader can tell the click was taken.
      */
     public void pick(Player player, int index) {
-        if (unit == null || index <= 0 || index >= ways.size()) {
+        // Zero is a choice, not a null: the first way is the plan in force when the list arrives, and
+        // a driver who looked at the second and went back to the first has still chosen. Refusing it
+        // here left that press unanswered while the window showed the second way's line.
+        if (unit == null || index < 0 || index >= ways.size()) {
             return;
         }
         TrackRoute picked = unit.chooseRoute(index);
@@ -702,7 +705,7 @@ public class AtcMenu extends AbstractContainerMenu {
         }
         BlockPos origin = unit.mapOrigin();
         PacketDistributor.sendToPlayer(server,
-                AtcRoutePayload.of(pos, origin.getX(), origin.getZ(), goal, routes));
+                AtcRoutePayload.of(pos, origin.getX(), origin.getZ(), goal, chosen, routes));
     }
 
     /**
@@ -712,10 +715,14 @@ public class AtcMenu extends AbstractContainerMenu {
      * answer if it can say what X was, and the window has no other way to know which row the refusal
      * belongs to.
      */
-    public void acceptRoutes(List<TrackRoute> offered, String asked) {
+    public void acceptRoutes(List<TrackRoute> offered, String asked, int chosenAt) {
         ways = offered == null ? List.of() : offered;
-        chosen = 0;
-        route = ways.isEmpty() ? TrackRoute.NONE : ways.get(0);
+        // <b>The chosen index travels with the list.</b> It used to be inferred by resetting to
+        // zero, which was right for a fresh plan and wrong for every switch between ways: the server
+        // moved the plan and answered with the same list, and the window put itself back on the
+        // first way - so a reader's press looked ignored while the train followed the other line.
+        chosen = chosenAt < 0 || chosenAt >= ways.size() ? 0 : chosenAt;
+        route = ways.isEmpty() ? TrackRoute.NONE : ways.get(chosen);
         goal = asked == null ? "" : asked;
     }
 
