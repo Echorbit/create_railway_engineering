@@ -107,6 +107,17 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **The direction probe no longer starves a train that is standing still.** The throttle it opened
+  was written as the current speed plus two points, capped at twelve: at a stand - where every probe
+  begins - that is two points for ever. Two points is enough to keep a rolling train rolling and
+  nowhere near enough to start a heavy one, so the probe spent its whole window asking a stationary
+  train to move very politely, gave up, and reported the train as having left its plan when nothing
+  had moved at all and its offset had not changed by a centimetre. The throttle now starts at two
+  points and grows to twelve over the window, and a probe that runs out of window without any travel
+  ends as a stalled train - "traction applied but nothing moved" - rather than as a train off its
+  route. The record's mode-change note also writes what the console's handles are actually holding
+  beside what the controller asked for, because until those two are side by side a console that
+  refused an order and a controller that gave a useless one look identical.
 - **A record header can no longer take the server down with it.** The `start` line printed the
   block coordinate of the train with a floating-point specifier, and the accessor returns the
   coordinate as an integer: the first run that resumed from a save and tried to write its own header

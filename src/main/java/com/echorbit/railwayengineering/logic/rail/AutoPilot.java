@@ -145,8 +145,25 @@ public final class AutoPilot {
      */
     private static final double BRAKE_RAMP_DOWN = 0.09;
 
-    /** Throttle opened while probing for the direction. */
+    /** Throttle opened while probing for the direction, at the end of the ramp. */
     private static final double PROBE_POWER = 0.12;
+
+    /**
+     * Throttle opened at the start of a probe, and how fast it is allowed to grow.
+     *
+     * <p><b>A probe that cannot open the throttle is not a probe.</b> The opening was written as
+     * the current speed plus two points, capped by {@link #PROBE_POWER}: at a stand, where every
+     * probe begins, that is two points for ever. Two points of throttle is enough to keep a rolling
+     * train rolling and nowhere near enough to start a heavy one, so the probe spent its whole
+     * window asking a stationary train to move very politely, gave up, and reported the train as
+     * having left its plan - when nothing had moved at all.
+     *
+     * <p>Starting small and growing keeps the cheap answer cheap: a light train is proved right
+     * before the throttle is worth noticing, and a heavy one is given the rest of the window to
+     * show what it can do.
+     */
+    private static final double PROBE_CREEP = 0.02;
+    private static final double PROBE_RAMP = 0.0008;
 
     /** How far the train must travel before the probe is an answer, blocks. */
     private static final double PROBE_TRAVEL = 0.8;
@@ -165,7 +182,7 @@ public final class AutoPilot {
     private static final double OFF_ROUTE = 6.0;
 
     /** Ticks of asking to move with nothing happening before the controller gives up. */
-    private static final int STALL_TICKS = 200;
+    private static final int STALL_TICKS = 300;
 
     /** Half a tick, in seconds: one control step at twenty ticks a second. */
     private static final double DT = 0.05;
@@ -553,9 +570,12 @@ public final class AutoPilot {
             if (++verifyTicks > STALL_TICKS) {
                 stuck = true;
                 speedCmd = 0;
-                return new Command(0, brakeTo(1), 0, 0, along, Mode.OFF_ROUTE);
+                // Nothing moved, so nothing is off anything: saying "off route" here sends the
+                // reader looking for a wrong turn that never happened, when the question is why a
+                // train with the throttle open did not roll.
+                return new Command(0, brakeTo(1), 0, 0, along, Mode.STALLED);
             }
-            double power = Math.min(PROBE_POWER, speedMps / Math.max(1.0, maxMps) + 0.02);
+            double power = Math.min(PROBE_POWER, PROBE_CREEP + verifyTicks * PROBE_RAMP);
             return new Command(power, 0, probeSign, 0, along, Mode.ALIGNING);
         }
         verifyTicks = 0;

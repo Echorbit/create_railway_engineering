@@ -2087,7 +2087,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
                     + " speed=" + fmt(speed) + "  rev=" + command.reverser()
-                    + " drive=" + signText(pilot.driveSign(), pilot.verified()));
+                    + " drive=" + signText(pilot.driveSign(), pilot.verified()) + cabText());
             lastMode = command.mode();
         }
         if (pilot.driveSign() != lastSign || pilot.verified() != lastVerified) {
@@ -2174,6 +2174,23 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** A reverser sign with the evidence behind it, as one word for the record. */
     private static String signText(int sign, boolean verified) {
         return (sign == 0 ? "none" : sign > 0 ? "+1" : "-1") + (verified ? "" : "?");
+    }
+
+    /**
+     * What the console's handles are actually holding, as one phrase for the record.
+     *
+     * <p><b>Commanded is not applied.</b> The samples say what the controller asked for; a console
+     * that refused the order looks exactly like a controller that gave a useless one until these
+     * three numbers are written beside them. One note per mode change is enough, because a handle
+     * that was taken stays taken.
+     */
+    private String cabText() {
+        DriverCabBlockEntity desk = cab();
+        if (desk == null) {
+            return "  cab ?";
+        }
+        return "  cab rev=" + desk.reverser() + " power=" + fmt(desk.power())
+                + " brake=" + fmt(desk.brake());
     }
 
     /**
