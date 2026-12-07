@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.logic.rail;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -788,6 +789,72 @@ public final class AutoPilot {
     private double project(double x, double z, double around) {
         return scan(x, z, around).along();
     }
+
+    /**
+     * Every place on the plan that comes within a distance of a point in the world.
+     *
+     * <p><b>Why one fix is not enough.</b> {@link #locate} answers with the nearest point, which is
+     * the right question for a train - a train is in one place. It is the wrong question for a
+     * switch beside a loop: the same machine stands beside the line twice, and on a loop those two
+     * passages want the points thrown opposite ways. A nearest-point projection collapses them into
+     * one, always picking whichever passage happens to be closer, so the plan could prepare the
+     * points for the second passage while the train was heading for the first.
+     *
+     * <p>Passages closer together than {@link #SAME_VISIT} are one passage: a switch is a metre or
+     * two of track, and its own curve can put two segments of the polyline equally near the same
+     * bolt without there being two ways past it.
+     *
+     * @param reach how far off the plan still counts as "beside it", blocks
+     * @return passages in the order the train meets them; empty when the point is nowhere near
+     */
+    public List<Fix> locateAll(double x, double z, double reach) {
+        List<Fix> hits = new ArrayList<>();
+        for (int i = 1; i < line.size(); i++) {
+            TrackRoute.Point a = line.get(i - 1);
+            TrackRoute.Point b = line.get(i);
+            double dx = b.x() - a.x();
+            double dz = b.z() - a.z();
+            double span = dx * dx + dz * dz;
+            double t = span < 1.0e-6 ? 0 : ((x - a.x()) * dx + (z - a.z()) * dz) / span;
+            t = Math.max(0, Math.min(1, t));
+            double px = a.x() + dx * t;
+            double pz = a.z() + dz * t;
+            double distance = Math.hypot(x - px, z - pz);
+            if (distance > reach) {
+                continue;
+            }
+            double run = Math.sqrt(span);
+            hits.add(new Fix(at[i - 1] + (at[i] - at[i - 1]) * t, distance,
+                    run < 1.0e-6 ? 0 : dx / run, run < 1.0e-6 ? 0 : dz / run));
+        }
+        if (hits.isEmpty()) {
+            return List.of();
+        }
+        hits.sort(java.util.Comparator.comparingDouble(Fix::along));
+        // One passage, one answer: keep the nearest fix of each run of segments that are too close
+        // together to be two different ways past the same machine.
+        List<Fix> out = new ArrayList<>();
+        Fix best = hits.get(0);
+        for (int i = 1; i < hits.size(); i++) {
+            Fix fix = hits.get(i);
+            if (fix.along() - best.along() > SAME_VISIT) {
+                out.add(best);
+                best = fix;
+            } else if (fix.off() < best.off()) {
+                best = fix;
+            }
+        }
+        out.add(best);
+        return List.copyOf(out);
+    }
+
+    /**
+     * How far apart two projections must be to count as two passages of the same track.
+     *
+     * <p>Two blocks: a switch's own length, and comfortably more than the spacing between the
+     * polyline points of a curve.
+     */
+    private static final double SAME_VISIT = 2.0;
 
     /**
      * The plan's own position at a mileage, in world blocks.

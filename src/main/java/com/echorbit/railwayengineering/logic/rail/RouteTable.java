@@ -71,12 +71,24 @@ public final class RouteTable {
     /** Cosine of forty-five degrees: a road this far off the plan is not the road the plan takes. */
     private static final double SAME_ROAD = Math.cos(Math.toRadians(45));
 
-    /** One switch the route needs held, named by the machine that holds it. */
-    public record Setting(BlockPos machine, int target) {
+    /**
+     * One switch the route needs held, named by the machine that holds it.
+     *
+     * @param machine the machine beside the points
+     * @param target  the road it has to hold, as its own index
+     * @param at      mileage along the plan where the train meets it, blocks; a loop meets the same
+     *                machine at two mileages and can want two different roads
+     */
+    public record Setting(BlockPos machine, int target, double at) {
     }
 
-    /** One granted route: the track it runs over, the points it needs, and when it lapses. */
-    private record Held(List<Long> path, List<Setting> settings, long until) {
+    /**
+     * One granted route: the track it runs over, the points it needs, and when it lapses.
+     *
+     * @param along where the train has got to on its own plan, kept so that the points of a machine
+     *              the route passes twice can be judged for the passage still ahead
+     */
+    private record Held(List<Long> path, List<Setting> settings, long until, double along) {
     }
 
     /**
@@ -128,14 +140,14 @@ public final class RouteTable {
             return new Answer(BLOCKED, blocked, 0);
         }
         List<Setting> settings = settings(level, pilot);
-        if (conflict(holds, seat, settings)) {
+        if (conflict(holds, seat, settings, pilot.along())) {
             return new Answer(POINTS, BlockNetwork.NONE, 0);
         }
         // Written first, then the machines: a switch driven for a route that then failed to take its
         // blocks would be a switch held for a train that is not coming.
         BlockNetwork.hold(level, mine, sections, LEASE);
-        apply(level, settings);
-        holds.put(seat.immutable(), new Held(path, settings, now + LEASE));
+        apply(level, settings, pilot.along());
+        holds.put(seat.immutable(), new Held(path, settings, now + LEASE, pilot.along()));
         return new Answer(null, BlockNetwork.NONE, sections.size());
     }
 
@@ -152,9 +164,14 @@ public final class RouteTable {
      * so this costs one block lookup per switch per renewal and writes nothing when there is nothing
      * to write.
      *
+     * @param level the level the train is in
+     * @param seat  the unit renewing
+     * @param mine  every car of the train
+     * @param along where the train is on the plan, so a machine passed twice is driven for the
+     *              passage still ahead rather than for the one behind
      * @return whether the hold still exists; false once it has lapsed
      */
-    public static boolean renew(Level level, BlockPos seat, Set<UUID> mine) {
+    public static boolean renew(Level level, BlockPos seat, Set<UUID> mine, double along) {
         if (level == null || seat == null) {
             return false;
         }
@@ -169,8 +186,8 @@ public final class RouteTable {
             return false;
         }
         BlockNetwork.hold(level, mine, BlockNetwork.sectionsOf(level, held.path()), LEASE);
-        apply(level, held.settings());
-        holds.put(seat, new Held(held.path(), held.settings(), now + LEASE));
+        apply(level, held.settings(), along);
+        holds.put(seat, new Held(held.path(), held.settings(), now + LEASE, along));
         return true;
     }
 
@@ -200,26 +217,53 @@ public final class RouteTable {
      * far as {@link BlockNetwork#blocked} is concerned, and asking twice would be a second way for
      * the same line to say no.
      */
-    private static boolean conflict(Map<BlockPos, Held> holds, BlockPos seat, List<Setting> settings) {
+    private static boolean conflict(Map<BlockPos, Held> holds, BlockPos seat, List<Setting> settings,
+                                    double along) {
         if (settings.isEmpty()) {
             return false;
         }
+        Map<BlockPos, Setting> wanted = next(settings, along);
         for (Map.Entry<BlockPos, Held> entry : holds.entrySet()) {
             if (entry.getKey().equals(seat)) {
                 continue;
             }
-            for (Setting wanted : settings) {
-                for (Setting taken : entry.getValue().settings()) {
-                    if (!taken.machine().equals(wanted.machine())) {
-                        continue;
-                    }
-                    if (taken.target() != wanted.target()) {
-                        return true;
-                    }
+            // Judged for the passage that other train is approaching, not for every passage its
+            // whole route will ever make: a loop's second passage wants the points the other way,
+            // and comparing against it would refuse a road that is free right now.
+            for (Setting taken : next(entry.getValue().settings(), entry.getValue().along())
+                    .values()) {
+                Setting mine = wanted.get(taken.machine());
+                if (mine != null && mine.target() != taken.target()) {
+                    return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * The one road each machine should be holding right now, out of every passage of it.
+     *
+     * <p>A machine on a loop is passed twice and can be asked for two different roads; a machine is
+     * one device with one pair of points. The passage that counts is the nearest one the train has
+     * not passed - the one it is about to arrive at. A machine whose every passage is behind the
+     * train is absent from the answer, so nothing is written to it and its points stay where they
+     * were last thrown.
+     *
+     * @param along where the train is on the plan, blocks
+     */
+    private static Map<BlockPos, Setting> next(List<Setting> settings, double along) {
+        Map<BlockPos, Setting> live = new HashMap<>();
+        for (Setting setting : settings) {
+            if (setting.at() + PASSED < along) {
+                continue;
+            }
+            Setting held = live.get(setting.machine());
+            if (held == null || setting.at() < held.at()) {
+                live.put(setting.machine(), setting);
+            }
+        }
+        return live;
     }
 
     /**
@@ -275,14 +319,26 @@ public final class RouteTable {
             if (target < 0) {
                 continue;
             }
-            out.add(new Setting(sample.pos(), target));
+            out.add(new Setting(sample.pos(), target, sample.along()));
         }
         return List.copyOf(out);
     }
 
-    /** Tell every machine on the route which road to hold. A machine out of the world is skipped. */
-    private static void apply(Level level, List<Setting> settings) {
-        for (Setting setting : settings) {
+    /**
+     * Tell every machine on the route which road to hold, as of where the train has got to.
+     *
+     * <p><b>One machine, one road, at a time.</b> A loop passes the same machine twice and can want
+     * the points opposite ways each time; the settings list therefore holds both, and only the
+     * passage the train has not reached yet may be applied. Applying the whole list in order - which
+     * is what this used to do - left every repeated machine set for the last passage, so the train
+     * arrived at the first one with the points thrown against it. The nearest unpassed passage is
+     * the one that counts; a machine whose every passage is behind the train is left where it is,
+     * because real points stay where they were last thrown.
+     *
+     * @param along where the train is on the plan, blocks
+     */
+    private static void apply(Level level, List<Setting> settings, double along) {
+        for (Setting setting : next(settings, along).values()) {
             if (!level.isLoaded(setting.machine())) {
                 continue;
             }
@@ -292,6 +348,15 @@ public final class RouteTable {
             }
         }
     }
+
+    /**
+     * How far past a passage the machine may still be driven for it, blocks.
+     *
+     * <p>The train is a rake, not a point: its centre reaching the passage is not the same as the
+     * last car clearing it, and a machine switched under the wheels is a derailment in the model.
+     * One block behind the centre is a car length's worth of margin on the shortest stock.
+     */
+    private static final double PASSED = 1.0;
 
     /** One line about the route table, for the probe command. */
     public static String summary(Level level) {

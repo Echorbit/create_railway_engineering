@@ -154,11 +154,16 @@ public final class PointMachineIndex {
             if (point == null) {
                 continue;
             }
-            AutoPilot.Fix fix = pilot.locate(point.getX() + 0.5, point.getZ() + 0.5);
-            if (fix.off() > SWITCH_REACH || fix.along() < from || fix.along() > to) {
-                continue;
+            // Every passage, not the nearest one: on a loop a machine stands beside the line twice,
+            // and the two passages can want the points opposite ways. Asking only for the nearest
+            // fix answered for whichever passage happened to be closer to the train at that moment.
+            for (AutoPilot.Fix fix : pilot.locateAll(point.getX() + 0.5, point.getZ() + 0.5,
+                    SWITCH_REACH)) {
+                if (fix.along() < from || fix.along() > to) {
+                    continue;
+                }
+                found.add(new Sample(pos, fix.dirX(), fix.dirZ(), fix.along()));
             }
-            found.add(new Sample(pos, fix.dirX(), fix.dirZ(), fix.along()));
         }
         // Ordered by mileage so that "the first machine that disagrees" is the next one the train
         // meets, not whichever the map happened to iterate first.
@@ -233,7 +238,16 @@ public final class PointMachineIndex {
         double firstAhead = 0;
         int firstTarget = -1;
         int firstActual = -1;
+        // One machine is one machine, however many times the plan passes it. A machine the loop
+        // meets twice appears twice in the list, and asking about both would mean asking it to hold
+        // two roads at once: whichever passage was listed second would be counted against the plan
+        // for ever, and the train would be held at a switch that is set for it. The list is ordered
+        // by mileage, so the first appearance is the passage being approached now.
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
         for (Sample sample : samples) {
+            if (!seen.add(sample.pos())) {
+                continue;
+            }
             BlockEntity block = level.getBlockEntity(sample.pos());
             if (!(block instanceof PointMachineBlockEntity machine) || machine.isRemoved()) {
                 continue;

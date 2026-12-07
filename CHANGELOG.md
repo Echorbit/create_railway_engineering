@@ -107,6 +107,18 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A switch a loop passes twice is driven for the passage the train is approaching, not the last
+  one on the map.** A machine is one device with one pair of points, but a route can meet it twice -
+  a loop, a branch run round and back - and the two passages can want the points opposite ways. The
+  route recorded one target per machine, and the last passage written won: the train arrived at the
+  first passage with the points thrown against it. Worse, both passages were counted in the road
+  report, so whichever came second was against the plan for ever and the train was held at a switch
+  that was in fact set for it - a train stopped by a closed road with nothing in the block ahead.
+  Machines are now projected onto the plan at every passage rather than at the nearest one, each
+  passage carries its own mileage and its own direction, the target applied is the nearest passage
+  the train has not passed, and the road report asks about that passage only. A second train
+  offering a route over the same machine is judged against the passage that train is approaching,
+  so a loop's later reversal no longer refuses a road that is free now.
 - **A train can no longer run its plan backwards for the whole journey.** The direction probe
   answered every disagreement by writing `-1` into the reverser, so a first guess of `-1` could
   never be corrected: the train set off along the plan the wrong way, lost mileage until its

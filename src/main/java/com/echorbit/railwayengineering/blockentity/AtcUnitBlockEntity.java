@@ -419,8 +419,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** Tick of the last note about drifting off the plan, so a drift is one note every five seconds. */
     private long lastOffNote;
 
-    /** Switches already written into the record this run, so one switch is one note. */
-    private final Set<BlockPos> loggedSwitches = new HashSet<>();
+    /**
+     * Switches already written into the record this run, so one switch is one note.
+     *
+     * <p>Keyed by passage rather than by machine: a loop meets the same machine twice, and the
+     * second passage is a different thing to write down - a different road was asked for there, and
+     * that is exactly the case a record has to be able to show.
+     */
+    private final Set<String> loggedSwitches = new HashSet<>();
 
     /** Consecutive ticks the road ahead has been closed, for noticing a switch that will not move. */
     private int closedTicks;
@@ -1913,7 +1919,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             }
             // Renewed behind the block claims, so the whole route keeps the long lease rather than
             // only the stretch within braking distance. A lapsed route is taken again below.
-            if (routeState == ROUTE_HELD && !RouteTable.renew(level, worldPosition, mine)) {
+            if (routeState == ROUTE_HELD
+                    && !RouteTable.renew(level, worldPosition, mine, pilot.along())) {
                 routeState = ROUTE_BLOCKED;
                 routeBlock = 0;
                 routeSections = 0;
@@ -2121,7 +2128,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             if (ahead > 12) {
                 break;
             }
-            if (!loggedSwitches.add(sample.pos())) {
+            if (!loggedSwitches.add(sample.pos().asLong() + "@" + Math.round(sample.along()))) {
                 continue;
             }
             BlockEntity block = level.getBlockEntity(sample.pos());
