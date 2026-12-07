@@ -462,5 +462,9 @@
   "create_railway_engineering.atc.window.plan": "规划路线",
   "create_railway_engineering.atc.window.stations.search": "搜索车站",
   "create_railway_engineering.atc.window.stations.focus": "地图 · 以 %s 为中心 · 距列车 %s 格",
-  "create_railway_engineering.atc.window.stations.empty": "左侧选一个车站，这里会显示那一带的地图"
+  "create_railway_engineering.atc.window.stations.empty": "左侧选一个车站，这里会显示那一带的地图",
+  "create_railway_engineering.atc.window.settings": "设置",
+  "create_railway_engineering.atc.window.stations.all": "全部车站",
+  "create_railway_engineering.atc.window.stations.way": "路线 %s · %s 格",
+  "create_railway_engineering.atc.window.stations.fit": "全览"
 }

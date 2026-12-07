@@ -462,5 +462,9 @@
   "create_railway_engineering.atc.window.plan": "Plan route",
   "create_railway_engineering.atc.window.stations.search": "Search stations",
   "create_railway_engineering.atc.window.stations.focus": "Map · centred on %s · %s blocks away",
-  "create_railway_engineering.atc.window.stations.empty": "Pick a station on the left to see the ground around it"
+  "create_railway_engineering.atc.window.stations.empty": "Pick a station on the left to see the ground around it",
+  "create_railway_engineering.atc.window.settings": "Settings",
+  "create_railway_engineering.atc.window.stations.all": "All stations",
+  "create_railway_engineering.atc.window.stations.way": "Way %s · %s blocks",
+  "create_railway_engineering.atc.window.stations.fit": "Fit"
 }

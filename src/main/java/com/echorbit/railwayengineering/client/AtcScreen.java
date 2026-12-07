@@ -1104,65 +1104,160 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.fill(listPane[0] - 4, listPane[1] - 4, listPane[0] + listPane[2] + 4,
                 listPane[1] + listPane[3] + 4, FACE);
 
-        List<RouteFinder.Place> places = visiblePlaces();
-        int rows = Math.max(1, (listPane[3] - LIST_TOP) / LIST_STEP);
+        // One column, two jobs: the whole network to choose from, or - once a destination is chosen -
+        // what the route to it calls at. The choice is what turns the first into the second, so the
+        // pane that made the decision is the one that reports it.
+        if (pickedName.isEmpty()) {
+            placeList(graphics, listPane, mouseX, mouseY);
+        } else {
+            routeColumn(graphics, listPane, mouseX, mouseY);
+        }
+        stationMap(graphics, mapPane, mouseX, mouseY);
+        stationFoot(graphics, rect, mouseX, mouseY);
+    }
+
+    /** Every station, in name order, with how far away it is. */
+    private void placeList(GuiGraphics graphics, int[] pane, int mouseX, int mouseY) {
+        List<RouteFinder.Place> places = sortedPlaces();
+        int rows = Math.max(1, (pane[3] - LIST_TOP) / LIST_STEP);
         if (places.isEmpty()) {
             String none = stationQuery.isBlank()
                     ? Component.translatable(
                             "create_railway_engineering.atc.window.noStations").getString()
                     : Component.translatable(
                             "create_railway_engineering.atc.window.stations.none").getString();
-            graphics.drawString(font, none, listPane[0] + 4, listPane[1] + LIST_TOP, QUIET, false);
+            graphics.drawString(font, none, pane[0] + 4, pane[1] + LIST_TOP, QUIET, false);
         } else {
             for (int i = 0; i < places.size() && i < rows; i++) {
                 RouteFinder.Place place = places.get(i);
-                int rowY = listPane[1] + LIST_TOP + i * LIST_STEP;
-                boolean selected = place.name().equals(pickedName);
-                boolean over = isOver(listPane[0], rowY - 1, listPane[2], LIST_STEP, mouseX,
-                        mouseY);
-                if (over || selected) {
-                    graphics.fill(listPane[0], rowY - 1, listPane[0] + listPane[2],
-                            rowY + LIST_STEP - 1, selected ? EDGE : FACE_LIGHT);
+                int rowY = pane[1] + LIST_TOP + i * LIST_STEP;
+                boolean over = isOver(pane[0], rowY - 1, pane[2], LIST_STEP, mouseX, mouseY);
+                if (over) {
+                    graphics.fill(pane[0], rowY - 1, pane[0] + pane[2], rowY + LIST_STEP - 1,
+                            FACE_LIGHT);
                 }
-                graphics.fill(listPane[0] + 4, rowY + 3, listPane[0] + 8, rowY + 7, STATION_OWN);
+                graphics.fill(pane[0] + 4, rowY + 3, pane[0] + 8, rowY + 7, STATION_OWN);
                 double distance = Math.hypot(place.x() - menu.trainX(), place.z() - menu.trainZ());
                 String away = String.valueOf(Math.round(distance));
                 int awayWidth = font.width(away);
                 String name = font.plainSubstrByWidth(place.name(),
-                        listPane[2] - 18 - awayWidth - 3);
-                graphics.drawString(font, name, listPane[0] + 10, rowY, selected ? TEXT : QUIET,
-                        false);
-                graphics.drawString(font, away, listPane[0] + listPane[2] - 4 - awayWidth, rowY,
-                        selected ? TEXT : 0xFF647A8C, false);
+                        pane[2] - 18 - awayWidth - 3);
+                graphics.drawString(font, name, pane[0] + 10, rowY, over ? TEXT : QUIET, false);
+                graphics.drawString(font, away, pane[0] + pane[2] - 4 - awayWidth, rowY,
+                        over ? TEXT : 0xFF647A8C, false);
             }
         }
         if (places.size() > rows) {
             String more = Component.translatable(
                     "create_railway_engineering.atc.window.stations.more",
                     places.size() - rows).getString();
-            graphics.drawString(font, more, listPane[0] + 4,
-                    listPane[1] + listPane[3] - 10, QUIET, false);
+            graphics.drawString(font, more, pane[0] + 4, pane[1] + pane[3] - 10, QUIET, false);
+        }
+    }
+
+    /** The destination, the ways to it, and the stops of the way in force. */
+    private static final int STOP_STEP = 15;
+
+    /** The stations the search allows, in name order. */
+    private List<RouteFinder.Place> sortedPlaces() {
+        List<RouteFinder.Place> places = new java.util.ArrayList<>(visiblePlaces());
+        // By name, because a list of places is looked up rather than ranked: the server has its own
+        // order and it is the order of a scan, which means two windows opened a minute apart can
+        // show the same stations in different places.
+        places.sort(java.util.Comparator.comparing(RouteFinder.Place::name,
+                String.CASE_INSENSITIVE_ORDER));
+        return places;
+    }
+
+    /**
+     * The chosen destination's column: what it is called, the ways offered, and where each way calls.
+     *
+     * <p><b>Hidden, not dimmed.</b> Once a destination is chosen the other stations leave the
+     * column entirely. What a reader is asking at that point is "what does this route do", and a list
+     * of fifty stations he is not going to is fifty rows of noise around the eight that answer it.
+     * The way back to the list is a single word in the corner, which is cheaper than the list was.
+     *
+     * <p><b>A line diagram, because a route is a sequence.</b> The stops are drawn the way a metro
+     * map draws them - one line, a dot per call, the mileage beside it - because that is what a route
+     * is: not a set of places but the order they come in, and the order is the thing a driver cannot
+     * read from a map that shows the line's shape instead.
+     */
+    private void routeColumn(GuiGraphics graphics, int[] pane, int mouseX, int mouseY) {
+        int x = pane[0];
+        int width = pane[2];
+        graphics.drawString(font, font.plainSubstrByWidth(pickedName, width - 70), x + 4,
+                pane[1] + 2, TEXT, false);
+
+        int[] all = allLink(pane);
+        boolean allHot = isOver(all[0], all[1], all[2], all[3], mouseX, mouseY);
+        graphics.drawString(font, Component.translatable(
+                "create_railway_engineering.atc.window.stations.all").getString(), all[0], all[1],
+                allHot ? TEXT : ACCENT, false);
+
+        int row = pane[1] + 16;
+        List<TrackRoute> ways = menu.ways();
+        if (ways.size() > 1) {
+            for (int i = 0; i < ways.size(); i++) {
+                int rowY = wayRowY(pane, i);
+                boolean chosen = i == menu.chosen();
+                boolean hot = isOver(x, rowY - 1, width, 12, mouseX, mouseY);
+                if (chosen || hot) {
+                    graphics.fill(x, rowY - 1, x + width, rowY + 11, chosen ? EDGE : FACE_LIGHT);
+                }
+                String label = Component.translatable(
+                        "create_railway_engineering.atc.window.stations.way", i + 1,
+                        Math.round(ways.get(i).length())).getString();
+                graphics.drawString(font, label, x + 4, rowY, chosen ? TEXT : QUIET, false);
+            }
+            row = stopsTop(pane);
         }
 
-        if (menu.route() != null && !menu.route().empty()) {
-            overview(graphics, mapPane);
-        } else {
-            paneMap(graphics, mapPane);
-            // A plan that was asked for and refused is not the same as one never asked for, and the
-            // reason is the answer to the question the reader just put: it goes on the map rather
-            // than in the chat log, where a reader looking at the page would not see it.
-            TrackRoute refused = menu.route();
-            if (refused != null && refused.refused() && refused.failure() != null) {
-                String why = Component.translatable(refused.failure(), pickedName).getString();
-                if (font.width(why) > mapPane[2] - 24) {
-                    why = font.plainSubstrByWidth(why, mapPane[2] - 24 - font.width("...")) + "...";
-                }
-                graphics.fill(mapPane[0], mapPane[1], mapPane[0] + mapPane[2], mapPane[1] + 16,
-                        0xAA2A1216);
-                graphics.drawString(font, why, mapPane[0] + 6, mapPane[1] + 4, 0xFFFF8A8A, false);
-            }
+        TrackRoute plan = menu.route();
+        if (plan == null || plan.empty()) {
+            return;
         }
-        stationFoot(graphics, rect, mouseX, mouseY);
+        int lineX = x + 9;
+        int bottom = pane[1] + pane[3] - 4;
+        List<TrackRoute.Stop> stops = plan.stops();
+        int fits = Math.max(1, (bottom - row) / STOP_STEP);
+        int last = Math.min(stops.size(), fits);
+        if (last > 1) {
+            graphics.fill(lineX, row + 4, lineX + 1, row + (last - 1) * STOP_STEP + 4,
+                    0x993B5F78);
+        }
+        for (int i = 0; i < last; i++) {
+            TrackRoute.Stop stop = stops.get(i);
+            int rowY = row + i * STOP_STEP;
+            boolean end = i == last - 1 && last == stops.size();
+            graphics.fill(lineX - 2, rowY + 1, lineX + 3, rowY + 6, end ? ROUTE : TRACK_OWN);
+            graphics.fill(lineX - 1, rowY + 2, lineX + 2, rowY + 5, MAP_BACK);
+            String name = font.plainSubstrByWidth(stop.name(), width - 52);
+            graphics.drawString(font, name, x + 16, rowY, i == 0 ? TEXT : QUIET, false);
+            String at = String.valueOf(Math.round(stop.at()));
+            graphics.drawString(font, at, x + width - 4 - font.width(at), rowY, QUIET, false);
+        }
+        if (last < stops.size()) {
+            graphics.drawString(font, "+" + (stops.size() - last), x + 16, row + last * STOP_STEP,
+                    QUIET, false);
+        }
+    }
+
+    /** Where a way's row sits in the route column. */
+    private int wayRowY(int[] pane, int index) {
+        return pane[1] + 16 + index * 12;
+    }
+
+    /** Where the stops start: below the way rows, when there are ways to choose between. */
+    private int stopsTop(int[] pane) {
+        return pane[1] + 16 + menu.ways().size() * 12 + 6;
+    }
+
+    /** The "all stations" link at the top right of the route column. */
+    private int[] allLink(int[] pane) {
+        String word = Component.translatable(
+                "create_railway_engineering.atc.window.stations.all").getString();
+        return new int[]{pane[0] + pane[2] - 4 - font.width(word), pane[1] + 1,
+                font.width(word), 11};
     }
 
     /** How much of the page's height the station page's action bar takes, with a gap above it. */
@@ -1189,40 +1284,56 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         return new int[]{body[0], body[1] + body[3] - 24, body[2], 24};
     }
 
-    /** Plan, on the action bar: to the left of the run button, sized from its own label. */
-    private int[] planButton(int[] rect) {
+    /**
+     * The action bar's buttons: one primary, and the settings for it once there is something to set.
+     *
+     * <p><b>The bar says one thing at a time.</b> Before a route exists the only thing to press is
+     * "plan it"; once it exists the button becomes "autopilot" - the same place, the same size, the
+     * next step - and a settings button appears to its right. That is also how a reader knows a plan
+     * arrived: the bar changes under his hand rather than a line of text somewhere else.
+     */
+    private int[] settingsButton(int[] rect) {
         int[] foot = footRect(rect);
-        int width = font.width(planLabel()) + 20;
-        return new int[]{foot[0] + foot[2] - font.width(runLabel()) - 20 - 8 - width, foot[1],
-                width, foot[3]};
-    }
-
-    /** Run, on the action bar: the last thing in the page, because it is the last thing done. */
-    private int[] runButton(int[] rect) {
-        int[] foot = footRect(rect);
-        int width = font.width(runLabel()) + 20;
+        int width = font.width(settingsLabel()) + 20;
         return new int[]{foot[0] + foot[2] - width, foot[1], width, foot[3]};
     }
 
-    private String planLabel() {
+    private int[] primaryButton(int[] rect) {
+        int[] foot = footRect(rect);
+        int width = font.width(primaryLabel()) + 20;
+        int right = planned() ? settingsButton(rect)[0] - 8 : foot[0] + foot[2];
+        return new int[]{right - width, foot[1], width, foot[3]};
+    }
+
+    /** Whether a route exists, which is what turns the bar from "plan" into "drive". */
+    private boolean planned() {
+        TrackRoute plan = menu.route();
+        return plan != null && !plan.empty();
+    }
+
+    private String primaryLabel() {
+        if (planned()) {
+            return Component.translatable(menu.autoRunning()
+                    ? "create_railway_engineering.atc.auto.stop"
+                    : "create_railway_engineering.atc.window.auto").getString();
+        }
         return Component.translatable(pickedName.isEmpty()
                 ? "create_railway_engineering.atc.auto.plan.none"
                 : "create_railway_engineering.atc.window.plan").getString();
     }
 
-    private String runLabel() {
-        return Component.translatable(menu.autoRunning()
-                ? "create_railway_engineering.atc.auto.stop"
-                : "create_railway_engineering.atc.auto.start").getString();
+    private String settingsLabel() {
+        return Component.translatable(
+                "create_railway_engineering.atc.window.settings").getString();
     }
 
     /**
-     * The action bar: what is picked, and the two things that can be done with it.
+     * The action bar: what is picked, and the one thing that can be done with it.
      *
      * <p><b>One row, because the list is the picker.</b> The bar only confirms: the station name on
-     * the left says what a press would act on, and the two buttons are the errand - plan it, then
-     * drive it. The run button is dark until a plan exists, so the order cannot be got wrong by
-     * pressing the right-hand button first.
+     * the left says what a press would act on, the primary button is the next step - plan, then
+     * drive - and the settings button beside it opens the page that holds the speed, which is the
+     * only part of driving that is not part of choosing a place.
      */
     private void stationFoot(GuiGraphics graphics, int[] rect, int mouseX, int mouseY) {
         int[] foot = footRect(rect);
@@ -1232,19 +1343,22 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 : Component.translatable(
                         "create_railway_engineering.atc.window.selected.short", pickedName)
                         .getString();
-        int room = planButton(rect)[0] - foot[0] - 12;
+        int room = primaryButton(rect)[0] - foot[0] - 12;
         if (font.width(picked) > room) {
             picked = font.plainSubstrByWidth(picked, room - font.width("...")) + "...";
         }
         graphics.drawString(font, picked, foot[0], foot[1] + (foot[3] - 8) / 2,
                 pickedName.isEmpty() ? QUIET : TEXT, false);
 
-        int[] plan = planButton(rect);
-        pageButton(graphics, plan, planLabel(), !pickedName.isEmpty(),
-                isOver(plan[0], plan[1], plan[2], plan[3], mouseX, mouseY));
-        int[] run = runButton(rect);
-        pageButton(graphics, run, runLabel(), lit(ICON_AUTO),
-                isOver(run[0], run[1], run[2], run[3], mouseX, mouseY));
+        int[] primary = primaryButton(rect);
+        pageButton(graphics, primary, primaryLabel(),
+                planned() ? lit(ICON_AUTO) : !pickedName.isEmpty(),
+                isOver(primary[0], primary[1], primary[2], primary[3], mouseX, mouseY));
+        if (planned()) {
+            int[] settings = settingsButton(rect);
+            pageButton(graphics, settings, settingsLabel(), true,
+                    isOver(settings[0], settings[1], settings[2], settings[3], mouseX, mouseY));
+        }
     }
 
     /** A button on a page: a band, a lit edge, and a centred label. */
@@ -1259,18 +1373,34 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     }
 
     /**
-     * The plan, cut to fit a pane: the whole route from the train to the destination, at one scale.
+     * The station page's map: a view of the ground, and one the reader may move.
      *
-     * <p><b>A fit rather than a viewpoint.</b> "Overview" is the word that matters here - the reader
-     * is deciding whether this is the way to that station, and a window that showed the next forty
-     * blocks would answer nothing. So the bounds are the plan's own, the scale is whichever of the
-     * two axes runs out first, and the train and the destination are both inside the frame.
+     * <p><b>A view rather than a fit.</b> The first version cut the whole plan into the pane and
+     * nothing else, which answered "how long is this" and no other question. A reader wants to see
+     * where the line leaves the station, which junction it takes, and whether the yard beside it is
+     * the one he thought - so the pane is a map with its own camera: centred on the destination when
+     * one is chosen, fitted to the whole plan the moment the plan arrives, and pannable by dragging.
+     * The caption in the corner says which of those it is currently showing.
      *
-     * <p>Nothing is drawn when there is no plan: an empty frame with a line of words in the middle is
-     * honest about there being nothing to look at, while an empty grid would look like a map of a
-     * place with no railway.
+     * <p><b>Re-cut only when the question changes.</b> A destination, or the first plan for it, is a
+     * new question and the camera answers it; a frame that arrives while the reader is dragging is
+     * not, and re-fitting then would take the map out from under his hand. So the camera is fitted
+     * on those two events and left alone otherwise, which is also why the fit button exists: a
+     * reader who has dragged away can ask for the overview back.
      */
-    private void overview(GuiGraphics graphics, int[] pane) {
+    private double paneCamX;
+    private double paneCamZ;
+    private double paneScale;
+    private boolean panePlaced;
+    private String paneFocus = "\u0000";
+    private TrackRoute paneRoute = TrackRoute.NONE;
+    private boolean paneDragging;
+    private double paneDragX;
+    private double paneDragY;
+    private double paneDragCamX;
+    private double paneDragCamZ;
+
+    private void stationMap(GuiGraphics graphics, int[] pane, int mouseX, int mouseY) {
         int x = pane[0];
         int y = pane[1];
         int width = pane[2];
@@ -1279,120 +1409,35 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         graphics.fill(x, y, x + width, y + 1, EDGE);
         graphics.fill(x, y + height - 1, x + width, y + height, EDGE);
 
-        TrackRoute plan = menu.route();
-        if (plan == null || plan.empty()) {
-            String hint = Component.translatable(
-                    "create_railway_engineering.atc.window.stations.noplan").getString();
-            for (String line : wrap(hint, width - 24)) {
-                graphics.drawString(font, line, x + (width - font.width(line)) / 2,
-                        y + height / 2 - 4, QUIET, false);
-                y += 10;
-            }
-            return;
+        TrackRoute plan = menu.route() == null ? TrackRoute.NONE : menu.route();
+        if (!panePlaced || !pickedName.equals(paneFocus) || plan != paneRoute) {
+            paneFocus = pickedName;
+            paneRoute = plan;
+            fitPane(pane, plan);
+            panePlaced = true;
         }
 
-        List<TrackRoute.Point> line = plan.line();
-        double minX = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE;
-        double minZ = Double.MAX_VALUE;
-        double maxZ = -Double.MAX_VALUE;
-        for (TrackRoute.Point point : line) {
-            minX = Math.min(minX, point.x());
-            maxX = Math.max(maxX, point.x());
-            minZ = Math.min(minZ, point.z());
-            maxZ = Math.max(maxZ, point.z());
-        }
-        // Whichever axis runs out of room first sets the scale, and the other axis is centred, so the
-        // plan keeps its proportions - a squashed route is a route a reader misjudges the shape of.
-        double spanX = Math.max(1, maxX - minX);
-        double spanZ = Math.max(1, maxZ - minZ);
-        double pad = 26;
-        double scale = Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanZ);
-        double offX = x + width / 2.0 - (minX + maxX) / 2.0 * scale;
-        double offZ = y + height / 2.0 - (minZ + maxZ) / 2.0 * scale;
+        double midX = x + width / 2.0;
+        double midZ = y + height / 2.0;
+        double originX = menu.originX();
+        double originZ = menu.originZ();
 
-        Matrix4f matrix = graphics.pose().last().pose();
-        VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
-        // Two passes, case then core: a line drawn once over a bright background loses its edges,
-        // and the map's own route is drawn the same way for the same reason.
-        for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i + 1 < line.size(); i++) {
-                TrackRoute.Point from = line.get(i);
-                TrackRoute.Point to = line.get(i + 1);
-                strip(vertices, matrix,
-                        (float) (offX + from.x() * scale), (float) (offZ + from.z() * scale),
-                        (float) (offX + to.x() * scale), (float) (offZ + to.z() * scale),
-                        pass == 0 ? ROUTE_CASE : ROUTE, pass == 0 ? 4.0f : 1.6f);
-            }
-        }
-        graphics.flush();
-
-        for (TrackRoute.Stop stop : plan.stops()) {
-            int sx = (int) Math.round(offX + stop.x() * scale);
-            int sy = (int) Math.round(offZ + stop.z() * scale);
-            graphics.fill(sx - 3, sy - 3, sx + 3, sy + 3, ROUTE);
-            graphics.fill(sx - 2, sy - 2, sx + 2, sy + 2, MAP_BACK);
-        }
-        // The train, drawn as the map draws it: an arrow, because "where is it going" is the next
-        // question after "where is it".
-        int tx = (int) Math.round(offX + menu.trainX() * scale);
-        int tz = (int) Math.round(offZ + menu.trainZ() * scale);
-        graphics.fill(tx - 3, tz - 3, tx + 4, tz + 4, TRAIN);
-        graphics.fill(tx - 1, tz - 1, tx + 2, tz + 2, MAP_BACK);
-
-        String caption = Component.translatable(
-                "create_railway_engineering.atc.window.stations.plan",
-                Math.round(plan.length())).getString();
-        graphics.drawString(font, caption, x + 6, y + height - 14, QUIET, false);
-    }
-
-    /**
-     * The ground around the station being looked at, centred on that station.
-     *
-     * <p><b>What a search result is on a map.</b> Selecting a name in the list does not answer
-     * "where is that" - a coordinate never did - so the right half becomes that station's own
-     * neighbourhood: its throat, the lines leaving it, and the other stops within reach. Zoom is
-     * fixed rather than fitted: the question here is "what is around it", and the answer to that has
-     * a natural size, unlike a route, whose length is whatever the railway happens to be.
-     *
-     * <p>Cut to its pane with a scissor rather than with arithmetic at every segment: the pane has
-     * hard edges and the picture behind the page is not drawn any more, so anything that spills would
-     * be a line on the page's own ground.
-     */
-    private void paneMap(GuiGraphics graphics, int[] pane) {
-        int x = pane[0];
-        int y = pane[1];
-        int width = pane[2];
-        int height = pane[3];
-        graphics.fill(x, y, x + width, y + height, MAP_BACK);
-        graphics.fill(x, y, x + width, y + 1, EDGE);
-        graphics.fill(x, y + height - 1, x + width, y + height, EDGE);
-
-        RouteFinder.Place target = null;
-        for (RouteFinder.Place place : menu.places()) {
-            if (place.name().equals(pickedName)) {
-                target = place;
-                break;
-            }
-        }
-        double cx = target == null ? menu.trainX() : target.x();
-        double cz = target == null ? menu.trainZ() : target.z();
-        double reach = target == null ? 180 : 130;
-        double scale = Math.min(width, height) / (2.0 * reach);
-        double ox = x + width / 2.0 - cx * scale;
-        double oz = y + height / 2.0 - cz * scale;
-
+        // Clipped to its pane: the picture behind the page is not drawn, so a line that spills would
+        // be a line on the page's own ground.
         graphics.enableScissor(x, y, x + width, y + height);
+
         int step = 32;
-        for (long world = (long) Math.floor((cx - reach) / step) * step;
-             world <= cx + reach; world += step) {
-            int px = (int) Math.round(ox + world * scale);
+        double halfX = width / 2.0 / paneScale;
+        double halfZ = height / 2.0 / paneScale;
+        for (long world = (long) Math.floor((paneCamX - halfX) / step) * step;
+             world <= paneCamX + halfX; world += step) {
+            int px = (int) Math.round(midX + (world - paneCamX) * paneScale);
             graphics.fill(px, y, px + 1, y + height, GRID);
         }
-        for (long world = (long) Math.floor((cz - reach) / step) * step;
-             world <= cz + reach; world += step) {
-            int py = (int) Math.round(oz + world * scale);
-            graphics.fill(x, py, x + width, py + 1, GRID);
+        for (long world = (long) Math.floor((paneCamZ - halfZ) / step) * step;
+             world <= paneCamZ + halfZ; world += step) {
+            int pz = (int) Math.round(midZ + (world - paneCamZ) * paneScale);
+            graphics.fill(x, pz, x + width, pz + 1, GRID);
         }
 
         byte[] picture = menu.map();
@@ -1400,25 +1445,41 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         if (count > 0) {
             Matrix4f matrix = graphics.pose().last().pose();
             VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
-            double originX = menu.originX();
-            double originZ = menu.originZ();
             for (int i = 0; i < count; i++) {
                 float[] seg = RouteMap.segment(picture, i);
                 strip(vertices, matrix,
-                        (float) (ox + (originX + seg[0]) * scale),
-                        (float) (oz + (originZ + seg[1]) * scale),
-                        (float) (ox + (originX + seg[2]) * scale),
-                        (float) (oz + (originZ + seg[3]) * scale), TRACK, 1.2f);
+                        (float) (midX + (originX + seg[0] - paneCamX) * paneScale),
+                        (float) (midZ + (originZ + seg[1] - paneCamZ) * paneScale),
+                        (float) (midX + (originX + seg[2] - paneCamX) * paneScale),
+                        (float) (midZ + (originZ + seg[3] - paneCamZ) * paneScale),
+                        TRACK, 1.2f);
             }
-            graphics.flush();
         }
+        if (!plan.empty()) {
+            // The route over the track, in two passes for the same reason the picture draws it that
+            // way: amber on slate has to keep an edge where it runs along the line it follows.
+            Matrix4f matrix = graphics.pose().last().pose();
+            VertexConsumer vertices = graphics.bufferSource().getBuffer(RenderType.gui());
+            List<TrackRoute.Point> line = plan.line();
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i + 1 < line.size(); i++) {
+                    TrackRoute.Point from = line.get(i);
+                    TrackRoute.Point to = line.get(i + 1);
+                    strip(vertices, matrix,
+                            (float) (midX + (from.x() - paneCamX) * paneScale),
+                            (float) (midZ + (from.z() - paneCamZ) * paneScale),
+                            (float) (midX + (to.x() - paneCamX) * paneScale),
+                            (float) (midZ + (to.z() - paneCamZ) * paneScale),
+                            pass == 0 ? ROUTE_CASE : ROUTE, pass == 0 ? 3.8f : 1.6f);
+                }
+            }
+        }
+        graphics.flush();
         graphics.disableScissor();
 
-        double originX = menu.originX();
-        double originZ = menu.originZ();
         for (RouteMap.Station station : menu.stations()) {
-            int sx = (int) Math.round(ox + (originX + station.dx()) * scale);
-            int sy = (int) Math.round(oz + (originZ + station.dz()) * scale);
+            int sx = (int) Math.round(midX + (originX + station.dx() - paneCamX) * paneScale);
+            int sy = (int) Math.round(midZ + (originZ + station.dz() - paneCamZ) * paneScale);
             int colour = station.own() ? STATION_OWN : STATION;
             if (station.name().equals(pickedName)) {
                 graphics.fill(sx - 6, sy - 6, sx + 7, sy + 7, colour & 0x44FFFFFF);
@@ -1430,22 +1491,105 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(sx - 2, sy - 2, sx + 3, sy + 3, MAP_BACK);
             }
         }
-        int tx = (int) Math.round(ox + menu.trainX() * scale);
-        int ty = (int) Math.round(oz + menu.trainZ() * scale);
+        int tx = (int) Math.round(midX + (menu.trainX() - paneCamX) * paneScale);
+        int ty = (int) Math.round(midZ + (menu.trainZ() - paneCamZ) * paneScale);
         graphics.fill(tx - 3, ty - 3, tx + 4, ty + 4, TRAIN);
         graphics.fill(tx - 1, ty - 1, tx + 2, ty + 2, MAP_BACK);
 
-        String caption = target == null
-                ? Component.translatable(
-                        "create_railway_engineering.atc.window.stations.empty").getString()
-                : Component.translatable(
-                        "create_railway_engineering.atc.window.stations.focus", target.name(),
-                        Math.round(Math.hypot(target.x() - menu.trainX(),
-                                target.z() - menu.trainZ()))).getString();
+        // A plan that was asked for and refused is not the same as one never asked for: the reason
+        // is the answer to the question the reader just put, so it goes on the map rather than into
+        // the chat log alone.
+        if (plan.refused() && plan.failure() != null) {
+            String why = Component.translatable(plan.failure(), pickedName).getString();
+            if (font.width(why) > width - 24) {
+                why = font.plainSubstrByWidth(why, width - 24 - font.width("...")) + "...";
+            }
+            graphics.fill(x, y, x + width, y + 16, 0xAA2A1216);
+            graphics.drawString(font, why, x + 6, y + 4, 0xFFFF8A8A, false);
+        }
+
+        if (!plan.empty()) {
+            int[] fit = fitChip(pane);
+            pageButton(graphics, fit, Component.translatable(
+                    "create_railway_engineering.atc.window.stations.fit").getString(), true,
+                    isOver(fit[0], fit[1], fit[2], fit[3], mouseX, mouseY));
+        }
+
+        String caption;
+        if (!plan.empty()) {
+            caption = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.plan",
+                    Math.round(plan.length())).getString();
+        } else if (!pickedName.isEmpty()) {
+            RouteFinder.Place target = pickedPlace();
+            double away = target == null ? 0
+                    : Math.hypot(target.x() - menu.trainX(), target.z() - menu.trainZ());
+            caption = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.focus", pickedName,
+                    Math.round(away)).getString();
+        } else {
+            caption = Component.translatable(
+                    "create_railway_engineering.atc.window.stations.empty").getString();
+        }
         if (font.width(caption) > width - 12) {
             caption = font.plainSubstrByWidth(caption, width - 12 - font.width("...")) + "...";
         }
         graphics.drawString(font, caption, x + 6, y + height - 14, QUIET, false);
+    }
+
+    /**
+     * Cut the camera to the question: the plan if there is one, otherwise the destination.
+     *
+     * <p><b>The plan is fitted, the destination is centred.</b> A route has a natural frame - its own
+     * two ends - so fitting it is the overview a reader asked for by choosing the place. A station on
+     * its own has no such frame, so the pane centres on it at a fixed reach that shows its throat and
+     * the lines leaving it: about a hundred and thirty blocks either way, which is the scale a track
+     * diagram is drawn at.
+     */
+    private void fitPane(int[] pane, TrackRoute plan) {
+        if (plan != null && !plan.empty()) {
+            List<TrackRoute.Point> line = plan.line();
+            double minX = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            double minZ = Double.MAX_VALUE;
+            double maxZ = -Double.MAX_VALUE;
+            for (TrackRoute.Point point : line) {
+                minX = Math.min(minX, point.x());
+                maxX = Math.max(maxX, point.x());
+                minZ = Math.min(minZ, point.z());
+                maxZ = Math.max(maxZ, point.z());
+            }
+            double spanX = Math.max(1, maxX - minX);
+            double spanZ = Math.max(1, maxZ - minZ);
+            double pad = 24;
+            paneScale = Math.max(0.05, Math.min((pane[2] - 2 * pad) / spanX,
+                    (pane[3] - 2 * pad) / spanZ));
+            paneCamX = (minX + maxX) / 2;
+            paneCamZ = (minZ + maxZ) / 2;
+            return;
+        }
+        RouteFinder.Place target = pickedPlace();
+        paneCamX = target == null ? menu.trainX() : target.x();
+        paneCamZ = target == null ? menu.trainZ() : target.z();
+        paneScale = Math.min(pane[2], pane[3]) / 260.0;
+    }
+
+    /** The station being looked at, if it is still in the list. */
+    private RouteFinder.Place pickedPlace() {
+        for (RouteFinder.Place place : menu.places()) {
+            if (place.name().equals(pickedName)) {
+                return place;
+            }
+        }
+        return null;
+    }
+
+    /** The fit button in the map's top right corner, when there is a plan to fit. */
+    private int[] fitChip(int[] pane) {
+        String label = Component.translatable(
+                "create_railway_engineering.atc.window.stations.fit").getString();
+        int width = font.width(label) + 14;
+        return new int[]{pane[0] + pane[2] - 6 - width, pane[1] + 5, width, 14};
     }
 
     /** One pressable row: a filled band, brighter under the pointer, and dim when it would do nothing. */
@@ -2824,6 +2968,13 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             cruiseSlider.dragTo(mouseX);
             return true;
         }
+        // The station page's map moves under the hand the way the main picture does: the paper goes
+        // where the pointer goes, so the camera goes the other way.
+        if (paneDragging) {
+            paneCamX = paneDragCamX - (mouseX - paneDragX) / paneScale;
+            paneCamZ = paneDragCamZ - (mouseY - paneDragY) / paneScale;
+            return true;
+        }
         if (dragging) {
             if (Math.abs(mouseX - dragStartX) + Math.abs(mouseY - dragStartY) > DRAG_SLOP) {
                 dragMoved = true;
@@ -2845,6 +2996,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (cruiseSlider.isDragging()) {
             cruiseSlider.endDrag();
+            return true;
+        }
+        if (paneDragging) {
+            paneDragging = false;
             return true;
         }
         if (dragging && button == 0) {
@@ -2916,6 +3071,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     private void closeMenu() {
         openMenu = MENU_NONE;
+        paneDragging = false;
         stationField.setVisible(false);
         stationField.setFocused(false);
         if (getFocused() == stationField) {
@@ -2940,8 +3096,11 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      */
     private void layoutMenus() {
         boolean stations = stationsOpen();
-        stationField.setVisible(stations);
-        if (stations) {
+        // The field searches the list, so it is only there while the list is: once a destination has
+        // turned the column into a route, a box that narrowed something no longer on screen would be
+        // a control with no subject.
+        stationField.setVisible(stations && pickedName.isEmpty());
+        if (stationField.visible) {
             int[] rect = pageRect();
             int width = Math.min(200, Math.max(110, rect[2] / 4));
             stationField.setX(headerRight(rect) - 4 - width);
@@ -3013,42 +3172,90 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     }
 
     /**
-     * What a press on the station page did: plan, run, or a row of the list.
+     * What a press on the station page did: the action bar, the map, or a row of the left column.
      *
-     * <p><b>Plan and run are on this page now.</b> Choosing a station, seeing the route and starting
-     * the run are one errand; the automatic page keeps the same two calls and adds the speed scale,
-     * which is the one setting that is not part of picking a place. Right on the plan button forgets
-     * the plan, the way a right press on the automatic page's row does.
+     * <p><b>Choosing a station plans a route to it.</b> That is what "destination" means - the list
+     * is not a selection dialog that ends in a button, and the column only turns into a line diagram
+     * because the plan exists. Pressing the chosen station again, or the "all stations" link, puts
+     * the list back and clears the plan with it.
+     *
+     * <p>The map takes presses of its own: a drag moves its camera, and the fit chip in its corner
+     * throws that away and fits the plan again.
      */
     private void stationClick(double mouseX, double mouseY, int button) {
         int[] rect = pageRect();
-        int[] plan = planButton(rect);
-        if (isOver(plan[0], plan[1], plan[2], plan[3], mouseX, mouseY)) {
-            if (button == 1) {
-                AtcPlanPayload.sendToServer(menu.pos(), "");
-            } else if (button == 0 && !pickedName.isEmpty()) {
+        int[] primary = primaryButton(rect);
+        if (button == 0 && isOver(primary[0], primary[1], primary[2], primary[3], mouseX, mouseY)) {
+            if (planned()) {
+                if (lit(ICON_AUTO)) {
+                    AtcCommandPayload.sendToServer(menu.pos(), AtcCommandPayload.TOGGLE_AUTO);
+                }
+            } else if (!pickedName.isEmpty()) {
                 AtcPlanPayload.sendToServer(menu.pos(), pickedName);
             }
             return;
         }
-        int[] run = runButton(rect);
-        if (button == 0 && isOver(run[0], run[1], run[2], run[3], mouseX, mouseY)) {
-            if (lit(ICON_AUTO)) {
-                AtcCommandPayload.sendToServer(menu.pos(), AtcCommandPayload.TOGGLE_AUTO);
+        if (planned()) {
+            int[] settings = settingsButton(rect);
+            if (button == 0
+                    && isOver(settings[0], settings[1], settings[2], settings[3], mouseX, mouseY)) {
+                // The settings are the automatic page, opened from here so that a reader who has
+                // just planned a route does not have to go back to the map to find its button.
+                toggleMenu(MENU_AUTO);
+                return;
             }
+        }
+
+        int[] map = mapPane(rect);
+        if (button == 0 && isOver(map[0], map[1], map[2], map[3], mouseX, mouseY)) {
+            if (planned()) {
+                int[] fit = fitChip(map);
+                if (isOver(fit[0], fit[1], fit[2], fit[3], mouseX, mouseY)) {
+                    panePlaced = false;
+                    return;
+                }
+            }
+            paneDragging = true;
+            paneDragX = mouseX;
+            paneDragY = mouseY;
+            paneDragCamX = paneCamX;
+            paneDragCamZ = paneCamZ;
             return;
         }
+
         int[] pane = listPane(rect);
         if (button != 0 || !isOver(pane[0], pane[1], pane[2], pane[3], mouseX, mouseY)) {
             return;
         }
+        if (!pickedName.isEmpty()) {
+            int[] all = allLink(pane);
+            if (isOver(all[0], all[1], all[2], all[3], mouseX, mouseY)) {
+                pickedName = "";
+                panePlaced = false;
+                AtcPlanPayload.sendToServer(menu.pos(), "");
+                return;
+            }
+            List<TrackRoute> ways = menu.ways();
+            if (ways.size() > 1) {
+                for (int i = 0; i < ways.size(); i++) {
+                    int rowY = wayRowY(pane, i);
+                    if (isOver(pane[0], rowY - 1, pane[2], 12, mouseX, mouseY)) {
+                        AtcPickPayload.sendToServer(menu.pos(), i);
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
         int rows = Math.max(1, (pane[3] - LIST_TOP) / LIST_STEP);
-        List<RouteFinder.Place> places = visiblePlaces();
+        List<RouteFinder.Place> places = sortedPlaces();
         for (int i = 0; i < places.size() && i < rows; i++) {
             int rowY = pane[1] + LIST_TOP + i * LIST_STEP;
             if (isOver(pane[0], rowY - 1, pane[2], LIST_STEP, mouseX, mouseY)) {
-                String name = places.get(i).name();
-                pickedName = pickedName.equals(name) ? "" : name;
+                pickedName = places.get(i).name();
+                panePlaced = false;
+                AtcPlanPayload.sendToServer(menu.pos(), pickedName);
                 return;
             }
         }
