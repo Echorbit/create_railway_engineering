@@ -61,6 +61,48 @@ public final class AutoPilot {
     }
 
     /**
+     * Why the railway ahead is not this train's to run, and therefore why it is held.
+     *
+     * <p><b>One word was answering four questions.</b> "Held" was the whole of what the panel said,
+     * and it was the same word for a switch set against the plan, a turnout nobody drives, a route
+     * that belongs to another train, and a block section that has not been given up. The four are a
+     * different walk from the cab each time - throw the points, place a machine, wait for the other
+     * train, wait for the section - so telling them apart is the difference between a driver who
+     * knows what to do and one who reads the record afterwards.
+     *
+     * <p>The order below is the order they are tested in, and it is the order of the fix: what is
+     * wrong on the rails in front of the train comes before what is wrong with the paperwork.
+     */
+    public enum Hold {
+        /** Running: nothing is holding the train. */
+        NONE("create_railway_engineering.atc.auto.held"),
+        /** A point machine on the plan has its points set against it, or cannot report where they are. */
+        POINTS("create_railway_engineering.atc.auto.hold.points"),
+        /** A turnout on the plan has no point machine at all, so nothing is holding its points. */
+        TURNOUT("create_railway_engineering.atc.auto.hold.turnout"),
+        /** The route is not this train's: another train holds it, or the table refused it. */
+        ROUTE("create_railway_engineering.atc.auto.hold.route"),
+        /** The stretch of line ahead has not been given up, so the train cannot enter it. */
+        SECTION("create_railway_engineering.atc.auto.hold.section");
+
+        /**
+         * The sentence the panel prints for this hold.
+         *
+         * <p>On the constant rather than in a table on the client, because the goggles read it on
+         * the server side of the same block: one list of four sentences, reached from both.
+         */
+        private final String key;
+
+        Hold(String key) {
+            this.key = key;
+        }
+
+        public String key() {
+            return key;
+        }
+    }
+
+    /**
      * One tick's worth of handles.
      *
      * @param power    throttle position, 0..1 in this console's frame
@@ -325,6 +367,15 @@ public final class AutoPilot {
 
     private Mode mode = Mode.LOST;
 
+    /**
+     * Why the train is standing on its brakes with the run still on; {@link Hold#NONE} while it is free.
+     *
+     * <p>Kept beside the mode rather than inside it, because it outlives the mode by the ticks a
+     * panel needs: the command a tick returns says HELD, and the reason has to still be there when
+     * the window asks, which is a slower clock.
+     */
+    private Hold hold = Hold.NONE;
+
     /** Mileage reached, blocks from the start of the plan. */
     public double along() {
         return along;
@@ -333,6 +384,11 @@ public final class AutoPilot {
     /** What the controller is doing. */
     public Mode mode() {
         return mode;
+    }
+
+    /** Why the train is held, for the panel and the record; {@link Hold#NONE} when it is not. */
+    public Hold hold() {
+        return hold;
     }
 
     /** How far the train last stood off its plan, in blocks. */
@@ -461,6 +517,7 @@ public final class AutoPilot {
         braking = false;
         brakeCmd = 0;
         limit = Double.MAX_VALUE;
+        hold = Hold.NONE;
         mode = Mode.LOST;
     }
 
@@ -477,11 +534,11 @@ public final class AutoPilot {
      * @param z        the same, south
      * @param speedMps measured speed, blocks per second, unsigned
      * @param maxMps   the locomotive's rating, blocks per second
-     * @param clear    whether the railway ahead is open to this train; false brakes to a stand
-     *                 without ending the run
+     * @param hold     why the railway ahead is not this train's, {@link Hold#NONE} if it is; any
+     *                 other value brakes to a stand without ending the run
      */
-    public Command step(double x, double z, double speedMps, double maxMps, boolean clear) {
-        return step(x, z, speedMps, maxMps, clear, Double.MAX_VALUE);
+    public Command step(double x, double z, double speedMps, double maxMps, Hold hold) {
+        return step(x, z, speedMps, maxMps, hold, Double.MAX_VALUE);
     }
 
     /**
@@ -494,7 +551,7 @@ public final class AutoPilot {
      *
      * @param limit distance to that stop, in blocks; {@link Double#MAX_VALUE} for the plan's own end
      */
-    public Command step(double x, double z, double speedMps, double maxMps, boolean clear,
+    public Command step(double x, double z, double speedMps, double maxMps, Hold hold,
                         double limit) {
         this.limit = limit > 0 ? limit : 0;
         if (line.size() < 2) {
@@ -533,7 +590,8 @@ public final class AutoPilot {
         // that has not settled which way its reverser runs must still not roll into a switch that is
         // set against it. Braking only - the run is not over, the plan is not dropped, and the
         // throttle comes back the moment the indication agrees.
-        if (!clear) {
+        if (hold != Hold.NONE) {
+            this.hold = hold;
             speedCmd = Math.max(0, speedCmd - DECEL * DT);
             braking = true;
             mode = Mode.HELD;
@@ -545,6 +603,10 @@ public final class AutoPilot {
             // the policy would zero its own goal on the first tick back.
             mode = Mode.RUNNING;
         }
+        // Nothing is holding the train at the rails. A hold of the section kind is set again inside
+        // the handle policy if the curve still cannot pull up short of the boundary, so clearing
+        // here is the plain reading of a tick on which nothing was reported.
+        this.hold = Hold.NONE;
 
         // Direction is measured before it is trusted. A hint from the caller decides which way the
         // handle is first turned; nothing else about it is taken on faith.
@@ -715,8 +777,12 @@ public final class AutoPilot {
         // Held at a block that is not this train's, standing on its brakes: the run is not over and
         // the plan is not dropped, so this is the same state as a switch set against the route. A
         // train left on a grade with the brake off would roll back into the block it just left.
+        // Named as the section, because it is the only one of the four holds that is decided here
+        // rather than reported from outside: the curve ran out before the boundary, which is a
+        // train standing too close to line it has not been given.
         if (limit - STOP_MARGIN <= STOP_REACH && speedMps <= STANDSTILL && target <= STANDSTILL) {
             mode = Mode.HELD;
+            hold = Hold.SECTION;
             speedCmd = 0;
             return new Command(0, brakeTo(1), driveSign, 0, along, mode);
         }

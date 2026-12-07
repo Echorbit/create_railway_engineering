@@ -421,7 +421,7 @@
   "create_railway_engineering.point_machine.road.straight": "Normal",
   "create_railway_engineering.point_machine.road.left": "Reverse left",
   "create_railway_engineering.point_machine.road.right": "Reverse right",
-  "create_railway_engineering.atc.auto.held": "Automatic running · held by the points ahead",
+  "create_railway_engineering.atc.auto.held": "Automatic running · held by the line ahead",
   "create_railway_engineering.atc.state.noCar": "ATC · no car under it (it must be fitted to a car, not beside the track)",
   "command.create_railway_engineering.trace.none": "No train is running automatically.",
   "command.create_railway_engineering.trace.header": "Train %s · at %s, %s · %s",
@@ -435,5 +435,9 @@
   "create_railway_engineering.atc.cruise": "Automatic limit %s km/h",
   "create_railway_engineering.atc.cruise.hint": "Right-click the drive button to change it",
   "create_railway_engineering.atc.cruise.set": "Automatic limit: %s km/h",
-  "create_railway_engineering.goggles.atc.unmanned": "%s turnout(s) on the plan with no point machine"
+  "create_railway_engineering.goggles.atc.unmanned": "%s turnout(s) on the plan with no point machine",
+  "create_railway_engineering.atc.auto.hold.points": "Automatic running · held by the points on the plan",
+  "create_railway_engineering.atc.auto.hold.turnout": "Automatic running · held by a turnout nobody drives",
+  "create_railway_engineering.atc.auto.hold.route": "Automatic running · held by another train's route",
+  "create_railway_engineering.atc.auto.hold.section": "Automatic running · held by the section ahead"
 }

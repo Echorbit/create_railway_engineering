@@ -421,7 +421,7 @@
   "create_railway_engineering.point_machine.road.straight": "直向",
   "create_railway_engineering.point_machine.road.left": "左侧向",
   "create_railway_engineering.point_machine.road.right": "右侧向",
-  "create_railway_engineering.atc.auto.held": "自动运行 · 被前方道岔扣住",
+  "create_railway_engineering.atc.auto.held": "自动运行 · 被前方线路扣住",
   "create_railway_engineering.atc.state.noCar": "ATC · 下方没有车（必须装在车上，不能装在线路旁）",
   "command.create_railway_engineering.trace.none": "没有正在自动运行的列车。",
   "command.create_railway_engineering.trace.header": "列车 %s · 位置 %s, %s · %s",
@@ -435,5 +435,9 @@
   "create_railway_engineering.atc.cruise": "自动限速 %s km/h",
   "create_railway_engineering.atc.cruise.hint": "右键“自动”按钮调整",
   "create_railway_engineering.atc.cruise.set": "自动限速：%s km/h",
-  "create_railway_engineering.goggles.atc.unmanned": "计划上有 %s 处道岔没有转辙机"
+  "create_railway_engineering.goggles.atc.unmanned": "计划上有 %s 处道岔没有转辙机",
+  "create_railway_engineering.atc.auto.hold.points": "自动运行 · 被计划上的道岔扣住",
+  "create_railway_engineering.atc.auto.hold.turnout": "自动运行 · 计划上的道岔无人操作",
+  "create_railway_engineering.atc.auto.hold.route": "自动运行 · 前方进路为其他列车所持",
+  "create_railway_engineering.atc.auto.hold.section": "自动运行 · 前方区间未清空"
 }

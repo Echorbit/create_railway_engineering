@@ -78,7 +78,10 @@ public class AtcMenu extends AbstractContainerMenu {
 
     /** The automatic ceiling this unit holds, km/h; the panel shows it and the driver sets it. */
     public static final int DATA_CRUISE = 17;
-    public static final int DATA_COUNT = 18;
+
+    /** Why the train is being held, as an {@code AutoPilot.Hold} ordinal; 0 when it is not. */
+    public static final int DATA_HOLD = 18;
+    public static final int DATA_COUNT = 19;
 
     /** Scale of the heading slots: a unit vector, to three places. */
     private static final int HEADING_FIXED = 1000;
@@ -223,6 +226,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_HEAD_Z, Math.round(unit.headingZ() * HEADING_FIXED));
             data.set(DATA_AUTO_RUN, unit.autoRunning() ? 1 : 0);
             data.set(DATA_AUTO_MODE, unit.autoModeIndex());
+            data.set(DATA_HOLD, unit.autoHoldIndex());
             data.set(DATA_AUTO_STOP, unit.autoStopIndex());
             data.set(DATA_AUTO_REMAIN, unit.autoRemainTenths());
             data.set(DATA_AUTO_TARGET, unit.autoTargetTenths());
@@ -435,6 +439,11 @@ public class AtcMenu extends AbstractContainerMenu {
     /** Speed being asked for, in tenths of a block per second. */
     public int autoTargetTenths() {
         return data.get(DATA_AUTO_TARGET);
+    }
+
+    /** Why the train is held, as an {@code AutoPilot.Hold} ordinal; 0 when it is not held. */
+    public int autoHold() {
+        return data.get(DATA_HOLD);
     }
 
     /** Whether the plan is this train's to run: 0 none offered, 1 held, 2 refused. */
@@ -719,6 +728,7 @@ public class AtcMenu extends AbstractContainerMenu {
             data.set(DATA_HEAD_Z, Math.round(unit.headingZ() * HEADING_FIXED));
             data.set(DATA_AUTO_RUN, unit.autoRunning() ? 1 : 0);
             data.set(DATA_AUTO_MODE, unit.autoModeIndex());
+            data.set(DATA_HOLD, unit.autoHoldIndex());
             data.set(DATA_AUTO_STOP, unit.autoStopIndex());
             data.set(DATA_AUTO_REMAIN, unit.autoRemainTenths());
             data.set(DATA_AUTO_TARGET, unit.autoTargetTenths());

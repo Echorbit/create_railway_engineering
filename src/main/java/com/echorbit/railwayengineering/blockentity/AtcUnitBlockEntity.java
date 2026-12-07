@@ -1496,6 +1496,17 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return autoRunning ? pilot.mode().ordinal() : autoStopMode;
     }
 
+    /**
+     * Why the train is held, as an {@link AutoPilot.Hold} ordinal; 0 when it is not held.
+     *
+     * <p>Zero outside a run as well as inside an unheld one, and the two are the same answer on the
+     * panel: a train that is not driving itself is not being held by anything, whatever the last
+     * tick before it stopped happened to be.
+     */
+    public int autoHoldIndex() {
+        return autoRunning ? pilot.hold().ordinal() : 0;
+    }
+
     /** Why the run ended, as an index into {@link #AUTO_STOP_KEYS}; 0 while it has not. */
     public int autoStopIndex() {
         return autoStop;
@@ -2038,15 +2049,28 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         // this train's, and the train has to be able to stop before the next block boundary - which
         // is the whole mechanism: a section that is somebody else's stops the train that would have
         // entered it. The distance travels with the step as well as through it: folded into the
-        // braking curve it produces a normal approach, and the flag is only what stops the train when
-        // the curve was not enough.
-        boolean open = roadOpen && routeState == ROUTE_HELD && blockAhead > stopping;
+        // braking curve it produces a normal approach, and the reason is only what stops the train
+        // when the curve was not enough.
+        //
+        // The reason is named rather than collapsed into one flag. The three conditions are a walk
+        // to a switch, a wait for another train, and a wait for the block layer; a panel that says
+        // only "held" sends the driver looking for the wrong one of the three, and the record says
+        // nothing at all. Turnouts nobody drives are named separately from points set against the
+        // plan, because one is answered by walking to the machine and the other by placing one.
+        AutoPilot.Hold hold = AutoPilot.Hold.NONE;
+        if (!roadOpen) {
+            hold = switchReport.open() ? AutoPilot.Hold.TURNOUT : AutoPilot.Hold.POINTS;
+        } else if (routeState != ROUTE_HELD) {
+            hold = AutoPilot.Hold.ROUTE;
+        } else if (blockAhead <= stopping) {
+            hold = AutoPilot.Hold.SECTION;
+        }
         // The unit's own ceiling before the step, so a limit changed mid-run applies on the next
         // tick rather than at the next station. Under the locomotive's rating, which the step takes
         // as its own argument.
         pilot.setCruise(cruiseMps());
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
-                cab.maxMps(), open, blockAhead);
+                cab.maxMps(), hold, blockAhead);
         applyAuto(cab, command);
         record(level, command, speed);
         switch (command.mode()) {
@@ -2270,6 +2294,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
                     + " speed=" + fmt(speed) + "  rev=" + command.reverser()
+                    // Which of the four holds this is, on the line that already says the mode
+                    // changed: the record is read afterwards, when the panel is long gone.
+                    + (pilot.hold() == AutoPilot.Hold.NONE ? "" : "  hold=" + pilot.hold())
                     + " drive=" + signText(pilot.driveSign(), pilot.verified()) + cabText());
             lastMode = command.mode();
         }
@@ -3119,10 +3146,18 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             tooltip.add(GogglePanel.row(Component.translatable(
                     "create_railway_engineering.goggles.atc.off", fmt(pilot.offset()))));
         }
-        // And when the road is closed, which machine closed it. "Held" is one word, and it is the
-        // same word for a switch set against the plan, a switch that cannot be read, and a machine
-        // that never found its points; the three are a walk to the panel apart, so the unit says
-        // which it is here.
+        // Which of the four holds it is, while it is held. One line, and the same sentence the
+        // window prints: a driver who has walked away from the panel reads this and knows whether
+        // to wait for another train or to go and look at the points. The lines below add the machine
+        // that closed the road, which is the "which one" of the first case only.
+        if (autoRunning && pilot.mode() == AutoPilot.Mode.HELD) {
+            tooltip.add(GogglePanel.row(Component.translatable(pilot.hold().key())));
+        }
+        // And when the road is closed, which machine closed it - the "which one" of the points hold
+        // above. Included for every reason rather than only that one, because the machine that was
+        // found is the strongest evidence the unit has: it names a switch by its position, says
+        // where on the plan it stands, and reports the road it was asked for against the road the
+        // points are actually in.
         if (!roadOpen && switchReport.first() != null) {
             tooltip.add(GogglePanel.row(Component.translatable(
                     "create_railway_engineering.goggles.atc.blame",

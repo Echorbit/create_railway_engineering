@@ -17,6 +17,14 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Added
 
+- **A held train says which of the four things is holding it.** "Held" was one word for four waits:
+  a point machine on the plan set against it, a turnout nobody drives, a route that belongs to
+  another train, and a block section that has not been given up. The four are a different walk from
+  the cab each time - throw the points, place a machine, wait for the other train, wait for the
+  section - so the automatic line on the window, the goggle panel and the run's own record now name
+  the one that applies. The order they are tested in is the order of the fix: what is wrong on the
+  rails in front of the train first, what is wrong with the paperwork after.
+
 - **A unit holds its own speed limit for the automatic side.** The controller's ceiling used to be a
   constant - seventy-two kilometres an hour, which is line speed for the stock this mod is built
   around - under the locomotive's own rating. "What this railway is laid for" is a property of the

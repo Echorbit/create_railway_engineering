@@ -246,6 +246,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private static final AutoPilot.Mode[] AUTO_MODES = AutoPilot.Mode.values();
 
     /**
+     * Why a held train is held, in ordinal order of {@link AutoPilot.Hold}: the data slot carries the
+     * index, so the index into this table and the constant it names are the same number.
+     *
+     * <p>Index 0 is "not held" and never reaches the automatic line - that line is only drawn for a
+     * hold - but it stays in the table for exactly that reason: a hold added to the controller must
+     * not shift the others onto their neighbour's sentence.
+     */
+    private static final AutoPilot.Hold[] HOLDS = AutoPilot.Hold.values();
+
+    /**
      * Zoom range, in multiples of "the short side shows the whole captured radius".
      *
      * <p><b>The lower end is set by the picture, and the picture now follows the window.</b> It used
@@ -1868,7 +1878,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 // Not a stop: the run is still on and the train moves off by itself. Amber rather
                 // than red, and its own line rather than the running one, because "0.0 blocks left
                 // at 0 km/h" is what a held train would print otherwise, and that reads as arrival.
-                text = Component.translatable("create_railway_engineering.atc.auto.held").getString();
+                // Which of the four holds it is, because a driver reading "held" alone walks to the
+                // wrong one of the four - the points, the machine, the other train, or the block.
+                text = Component.translatable(holdKey(menu.autoHold())).getString();
                 colour = 0xFFFFC24A;
             } else {
                 text = Component.translatable("create_railway_engineering.atc.auto.running",
@@ -1909,6 +1921,17 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             line = font.plainSubstrByWidth(line, room - font.width("...")) + "...";
         }
         graphics.drawString(font, line, MARGIN, y, colour, true);
+    }
+
+    /**
+     * The word for one of the four holds; the generic one for anything the panel cannot name.
+     *
+     * <p>A table rather than a switch, so that the slot's ordinal and the string's index are the
+     * same number and a hold added to the controller cannot silently print its neighbour's reason.
+     */
+    private static String holdKey(int hold) {
+        int index = Math.max(0, Math.min(hold, HOLDS.length - 1));
+        return HOLDS[index].key();
     }
 
     /**
