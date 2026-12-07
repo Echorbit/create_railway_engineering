@@ -6,6 +6,7 @@ import com.echorbit.railwayengineering.logic.CabNumbers;
 import com.echorbit.railwayengineering.logic.CabPanel;
 import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.DriveControls;
+import com.echorbit.railwayengineering.logic.ExhaustGovernor;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.NameRules;
 import com.echorbit.railwayengineering.logic.SableBogeys;
@@ -447,6 +448,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private TrainGearboxBlockEntity gearbox;
 
     /**
+     * The locomotive's own exhaust, driven from this desk.
+     *
+     * <p>One per desk rather than one per car: the two ends of a double-headed locomotive are two
+     * machines on two cars, each with its own stack or fan, and each driven by the engine it belongs
+     * to. A helper's exhaust therefore answers the helper's own output, not the lead's - which is what
+     * an observer would expect of two locomotives working in multiple.
+     */
+    private final ExhaustGovernor exhaust = new ExhaustGovernor();
+
+    /**
      * Whether this locomotive's traction is switched out, so the engine is a wagon.
      *
      * <p><b>A decision about a machine, made from the lead's console.</b> On a real railway an
@@ -808,6 +819,21 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             return shownLinked;
         }
         return gearbox != null && !gearbox.isRemoved();
+    }
+
+    /**
+     * The gearbox beside this desk, or null.
+     *
+     * <p>Exposed for the exhaust governor, which reads the measured speed and the output load off it;
+     * everything else asks {@link #linkedToGearbox} or goes through the drive line.
+     */
+    public TrainGearboxBlockEntity gearbox() {
+        return gearbox;
+    }
+
+    /** This desk's exhaust governor, for the diagnostic command. */
+    public ExhaustGovernor exhaust() {
+        return exhaust;
     }
 
     /** The locomotive number, {@code L000001}; empty until allocated. */
@@ -3037,6 +3063,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         // since the last sweep, and a desk that stopped writing its handle would leave the train
         // running at whatever the new gearbox had saved.
         pushToGearbox();
+        // After the handles: the exhaust is read from what the engine is doing, and this tick's
+        // throttle has just been written.
+        exhaust.tick(level, this);
     }
 
     /**

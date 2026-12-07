@@ -75,6 +75,8 @@ public final class ProbeCommand {
                         .then(Commands.literal("cab")
                                 .then(Commands.literal("probe")
                                         .executes(ctx -> cabProbe(ctx.getSource())))
+                                .then(Commands.literal("exhaust")
+                                        .executes(ctx -> cabExhaust(ctx.getSource())))
                                 .then(Commands.literal("swap")
                                         .requires(source -> source.hasPermission(2))
                                         .executes(ctx -> cabSwap(ctx.getSource()))))
@@ -238,6 +240,36 @@ public final class ProbeCommand {
         // at "this end": the probe chooses the same desk the same way, and the two must agree.
         src.sendSuccess(() -> Component.translatable(CAB + "swap.done",
                 found.displayName(), DriveControls.endName(found.endIndex())), true);
+        return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering cab exhaust}: what the desk is doing to the locomotive's
+     * stacks and fan, and which blocks it found.
+     *
+     * <p>Added because the governor drives another mod's blocks, and every way that fails looks the
+     * same from outside: a stack that is not on the car, a stack that is being read as a fan, a stack
+     * the player has wired to a lever, and a curve that is simply producing a low duty all end in
+     * "there is less smoke than I expected". The line says which.
+     */
+    private static int cabExhaust(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        UUID car = carOf(src);
+        DriverCabBlockEntity found = car != null
+                ? firstInCar(level, car, DriverCabBlockEntity.class)
+                : nearestAround(level, BlockPos.containing(src.getPosition()),
+                        DriverCabBlock.class, DriverCabBlockEntity.class);
+        if (found == null) {
+            if (car != null) {
+                src.sendFailure(Component.translatable(CAB + "car.none", shortId(car)));
+            } else {
+                src.sendFailure(Component.translatable(CAB + "none", RADIUS));
+            }
+            return 0;
+        }
+        DriverCabBlockEntity cab = found;
+        src.sendSuccess(() -> Component.literal(cab.exhaust().describe()), false);
+        src.sendSuccess(() -> Component.literal(cab.exhaust().ports()), false);
         return 1;
     }
 

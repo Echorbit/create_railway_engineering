@@ -1,0 +1,379 @@
+package com.echorbit.railwayengineering.logic;
+
+import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
+import com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.Property;
+
+/**
+ * Drives the locomotive's own exhaust: the smokestacks smoke and the radiator fan turns, in
+ * proportion to how hard the engine is working.
+ *
+ * <p><b>What the other mod gives us is a switch, not a throttle.</b> Railways' stacks carry an
+ * {@code enabled} boolean that is the inverse of a redstone signal
+ * ({@code powered = hasNeighborSignal}, {@code enabled = !powered}), and nothing else about them is
+ * adjustable: {@code SmokeStackBlockEntity.animateTick} returns immediately when the stack is
+ * disabled and otherwise emits a fixed number of particles whose count is fixed per block type, and
+ * {@code DieselSmokeStackBlockEntity.getRpm} is {@code 32 * (enabled ? 1 : 0)} on a block that is
+ * genuinely in the world - the {@code notifySpeed} channel that would give a real speed is only read
+ * when the level is a contraption's virtual world, which a Sable sub-level is not. So a "thick smoke
+ * under load" cannot be asked for directly.
+ *
+ * <p><b>The answer is to switch it, quickly.</b> Twenty ticks is one second; enabling a stack for
+ * twelve of those twenty ticks and cutting it for eight produces 60% of the smoke of leaving it on,
+ * because the particles are emitted by a per-tick random draw rather than in a batch. The fan comes
+ * out even better: its rpm limiter is an exponential chaser with a time constant near twenty ticks,
+ * so a duty cycle averages into a genuine intermediate speed with no flicker to hide. Both are
+ * helped by a property that was checked before choosing this approach: {@code enabled} appears in
+ * none of the blockstate variants (every {@code enabled=true} entry in
+ * {@code blockstates/smokestack_*.json} points at the same model as its {@code enabled=false} twin),
+ * so the block never changes shape - only the smoke does.
+ *
+ * <p><b>Nothing here names a Railways class.</b> A block is a stack if its state carries a boolean
+ * property called {@code enabled}, which is the whole contract; a block whose id mentions
+ * {@code diesel} is the fan rather than a stack, because that is the one whose exhaust is air. With
+ * the mod absent no state matches and this class does nothing.
+ *
+ * <p><b>The locomotive does not need to be told what kind of engine it has.</b> The fittings say it:
+ * a boiler car carries a coalburner, a diesel carries the radiator fan, and an electric locomotive
+ * carries neither - so an electric locomotive is silent because there is nothing on it to drive, not
+ * because a type check said so. A player who puts a stack on an electric locomotive has declared
+ * that it smokes, and it will.
+ *
+ * <p><b>A redstone signal stays the player's lever.</b> A stack that has one is left alone entirely:
+ * cutting the power to a stack is a manual override the governor must not fight, and it is also the
+ * only way to silence one for good without breaking it.
+ */
+public final class ExhaustGovernor {
+    /**
+     * The switching window, in ticks.
+     *
+     * <p>One second, which is also the duty resolution: twenty steps of 5% is finer than the eye can
+     * tell apart, and the longest a stack can be off inside a window is one second, so even a stack
+     * at 5% duty is seen to smoke rather than going quiet.
+     */
+    public static final int WINDOW = 20;
+
+    /** How often the demand is recomputed and the duty cycles are set, in ticks. */
+    private static final int SAMPLE = 4;
+
+    /**
+     * How often the car's block list is re-read, in ticks.
+     *
+     * <p>Not every tick, because the answer only changes when a stack is placed or broken, and not
+     * once ever, because that is exactly when it changes.
+     */
+    private static final int RESCAN = 40;
+
+    /** Ticks the fan keeps turning after the shaft stops, so an engine shuts down rather than stops dead. */
+    private static final int FAN_TAIL = 100;
+
+    /**
+     * Below this the regulator is shut and nothing comes out of the stack.
+     *
+     * <p>A throttle position, not a load: a train coasting with the throttle shut has steam in the
+     * boiler but no exhaust beat, and making smoke on a downgrade is the one thing a steam driver never
+     * does. See {@link #sample} for why the load cannot stand in for it.
+     */
+    private static final double IDLE_PULL = 0.05;
+
+    /** How fast the emitted smoke follows the demand per sample: opening is quicker than closing. */
+    private static final double FOLLOW_UP = 0.35;
+
+    /** See {@link #FOLLOW_UP}. */
+    private static final double FOLLOW_DOWN = 0.20;
+
+    /** The speed at which a stack is at its busiest, metres per second. */
+    private static final double CHUFF_MPS = 20.0;
+
+    /** The acceleration that counts as a hard start, m/s². */
+    private static final double HARD_ACCEL = 0.5;
+
+    /** The property every controllable stack shares. */
+    private static final String ENABLED = "enabled";
+
+    /** Marks the radiator fan: the one stack whose exhaust is air. */
+    private static final String FAN_ID = "diesel";
+
+    /** One block on this car that the governor drives, and what it turned out to be. */
+    private record Port(BlockPos pos, BooleanProperty enabled, boolean fan, int phase, String id,
+            boolean wired) {
+    }
+
+    private final List<Port> ports = new ArrayList<>();
+
+    /** Ticks since the last block scan; starts past {@link #RESCAN} so the first tick scans. */
+    private int sinceScan = RESCAN;
+
+    /** Ticks until the fan may stop. */
+    private int tail;
+
+    /** Last speed seen, for the acceleration part; {@code NaN} until there is one. */
+    private double lastMps = Double.NaN;
+
+    /** Smoothed demand, 0..1; the duty cycles are rounded from these. */
+    private double smoke;
+
+    /** See {@link #smoke}. */
+    private double fan;
+
+    /** On-ticks out of {@link #WINDOW}, as last written. */
+    private int smokeOn;
+
+    /** See {@link #smokeOn}. */
+    private int fanOn;
+
+    /** Last reading, for the probe command; empty when the cab is not on a car. */
+    private String note = "not on a car";
+
+    /** Throttle at the last sample, 0..1; the probe prints it because it is what the smoke curve is given. */
+    private double pull;
+
+    /** Measured speed at the last sample, m/s. */
+    private double sampledMps;
+
+    /** Measured acceleration at the last sample, m/s². */
+    private double sampledAccel;
+
+    /** Load the gearbox reported at the last sample, per cent. */
+    private int sampledLoad;
+
+    /**
+     * One tick: at most thirty boolean comparisons, and a block write only when a stack actually
+     * changes state.
+     *
+     * <p>Called from the desk's own tick, which is server-side only - the client learns the result the
+     * same way it learns any other block: from the block update the write sends.
+     */
+    public void tick(Level level, DriverCabBlockEntity cab) {
+        if (level.isClientSide) {
+            return;
+        }
+        if (++sinceScan >= RESCAN) {
+            sinceScan = 0;
+            scan(level, cab);
+        }
+        if (level.getGameTime() % SAMPLE == 0) {
+            sample(cab);
+        }
+        pulse(level);
+    }
+
+    /**
+     * Re-read the car's contents and keep the blocks that answer to {@code enabled}.
+     *
+     * <p>The list comes from {@link SableBogeys#blocksOf}, which asks Sable which sub-level holds this
+     * desk and returns that sub-level's block entities. Two consequences worth stating: a stack is
+     * found because it has a block entity, which every smokestack type does (the plain
+     * {@code SmokeStackBlock}, the styled and variable ones used for the burner styles, and the diesel
+     * fan all register one) while the purely decorative extender segments do not and would not be
+     * drivable anyway; and a desk standing in the ordinary world rather than on a car finds nothing,
+     * which is why a test bench has to be wired by hand.
+     */
+    private void scan(Level level, DriverCabBlockEntity cab) {
+        ports.clear();
+        Map<BlockPos, BlockEntity> blocks = SableBogeys.blocksOf(level, cab);
+        for (Map.Entry<BlockPos, BlockEntity> entry : blocks.entrySet()) {
+            BlockState state = entry.getValue().getBlockState();
+            BooleanProperty enabled = enabledProperty(state);
+            if (enabled == null) {
+                continue;
+            }
+            String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+            // Read the redstone here rather than on every write: this is the expensive query, the
+            // answer only changes when a player moves a wire or a lever, and two seconds of lag is
+            // the right order of magnitude for a manual override.
+            ports.add(new Port(entry.getKey().immutable(), enabled, id.contains(FAN_ID),
+                    entry.getKey().hashCode() & 0x7FFFFFFF, id,
+                    level.hasNeighborSignal(entry.getKey())));
+        }
+        if (blocks.isEmpty()) {
+            note = "not on a car";
+        } else if (ports.isEmpty()) {
+            note = "no stack on this car";
+        } else {
+            note = "";
+        }
+    }
+
+    /** The {@code enabled} boolean of a state, or null when the block is not a controllable stack. */
+    private static BooleanProperty enabledProperty(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (property instanceof BooleanProperty flag && ENABLED.equals(flag.getName())) {
+                return flag;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Turn the engine's state into two duty cycles.
+     *
+     * <p><b>The smoke curve is a steam driver's day, not a physics model.</b> Four terms: a floor for
+     * "the engine is working at all", the throttle, the speed (a stack that is passing more steam per
+     * second beats faster and looks denser), and the acceleration - the last one is what makes a
+     * departure black and a cruise grey, because opening the regulator wide from a standstill is
+     * exactly when a steam locomotive throws unburnt coal out of the chimney.
+     *
+     * <p><b>The gate is the throttle, never the output load.</b> A train coasting down a grade
+     * back-drives its own bogeys, so the drive line reports real stress with the regulator shut - and
+     * that is precisely the case where a steam locomotive emits nothing at all, because the exhaust
+     * beat is the regulator's steam being let out, not the wheels turning. Using the load as the gate
+     * would make every coasting locomotive smoke gently for its whole descent.
+     *
+     * <p><b>The fan curve is a lorry's cooling system.</b> A shaft that is turning with load on it
+     * needs air; the harder it pulls, the faster the fan. Once the shaft stops the fan keeps running
+     * for five seconds and then stops, because a radiator that is still hot when the engine is cut does
+     * not stop cooling in the same tick. The load is the right signal here for the same reason it is
+     * the wrong one above: it is the shaft that is being cooled.
+     */
+    private void sample(DriverCabBlockEntity cab) {
+        TrainGearboxBlockEntity gearbox = cab.gearbox();
+        int load = cab.driveLoad();
+        double mps = gearbox == null ? 0 : gearbox.actualMps();
+        // First sample has no history, so it reads as no acceleration rather than as a spike from
+        // zero - which would otherwise make every newly loaded locomotive throw smoke once.
+        double accel = Double.isNaN(lastMps) ? 0 : (mps - lastMps) * 20.0;
+        lastMps = mps;
+
+        double throttle = gearbox == null ? 0 : cab.power();
+        pull = throttle;
+        sampledMps = mps;
+        sampledAccel = accel;
+        sampledLoad = load;
+
+        double smokeTarget = 0;
+        if (throttle >= IDLE_PULL) {
+            double fast = Math.min(Math.abs(mps) / CHUFF_MPS, 1.0);
+            double hard = Math.min(Math.abs(accel) / HARD_ACCEL, 1.0);
+            smokeTarget = clamp(0.25 + 0.35 * throttle + 0.25 * fast + 0.35 * hard * throttle);
+        }
+
+        double fanTarget;
+        if (load > 0) {
+            tail = FAN_TAIL;
+            fanTarget = 0.35 + 0.65 * (load / 100.0);
+        } else if (tail > 0) {
+            tail = Math.max(0, tail - SAMPLE);
+            fanTarget = 0.35;
+        } else {
+            fanTarget = 0;
+        }
+
+        smoke = follow(smoke, smokeTarget, FOLLOW_UP, FOLLOW_DOWN);
+        fan = follow(fan, fanTarget, FOLLOW_UP, FOLLOW_DOWN);
+        smokeOn = (int) Math.round(smoke * WINDOW);
+        fanOn = (int) Math.round(fan * WINDOW);
+    }
+
+    /**
+     * Switch each port on or off for this tick of the window.
+     *
+     * <p>The phase is taken from the block position so that two stacks on one locomotive are not
+     * switched at the same instant: in step, they read as the whole engine brightening and dimming
+     * together, which is the one visible artefact of driving a switch this way. Offset, they read as
+     * two stacks passing steam at different rates, which is what a locomotive looks like.
+     */
+    private void pulse(Level level) {
+        if (ports.isEmpty()) {
+            return;
+        }
+        long now = level.getGameTime();
+        for (Port port : ports) {
+            int on = port.fan ? fanOn : smokeOn;
+            boolean wanted = on >= WINDOW || (on > 0 && (now + port.phase) % WINDOW < on);
+            write(level, port, wanted);
+        }
+    }
+
+    /**
+     * Set one block's {@code enabled}, and nothing else.
+     *
+     * <p>{@code powered} is deliberately left alone. Writing it would mean claiming a redstone signal
+     * exists where none does, and the next neighbour update would put it back anyway - the mod's own
+     * {@code neighborChanged} recomputes both from the real signal. Leaving the stack in the
+     * "powered false, enabled false" state that the mod considers impossible is harmless: every
+     * reader of {@code enabled} reads the field, and no reader reads both.
+     *
+     * <p>A stack that has gained a redstone signal, or been replaced by a different block, is skipped:
+     * the first is the player's override, the second is not ours to drive any more.
+     */
+    private void write(Level level, Port port, boolean on) {
+        if (port.wired()) {
+            return;
+        }
+        BlockState state = level.getBlockState(port.pos);
+        if (!state.hasProperty(port.enabled)) {
+            return;
+        }
+        if (state.getValue(port.enabled) == on) {
+            return;
+        }
+        level.setBlock(port.pos, state.setValue(port.enabled, on), Block.UPDATE_CLIENTS);
+    }
+
+    private static double follow(double value, double target, double up, double down) {
+        double step = target > value ? up : down;
+        double next = value + (target - value) * step;
+        return Math.abs(target - next) < 0.01 ? target : next;
+    }
+
+    private static double clamp(double value) {
+        return Math.max(0, Math.min(1, value));
+    }
+
+    /** Ports currently being driven; used by the probe and by the tests. */
+    public int portCount() {
+        return ports.size();
+    }
+
+    /**
+     * One machine-readable line for a bug report.
+     *
+     * <p>Plain text on purpose, like the gearbox dump: these are columns to compare between two logs,
+     * not sentences to translate. The fractions are on-ticks out of {@link #WINDOW} because that is
+     * what is actually written to the blocks, and a demand that says 60% while the duty says 20% is the
+     * difference between a curve that is wrong and a stack that is not being found.
+     */
+    public String describe() {
+        long fans = fanCount();
+        return String.format(Locale.ROOT,
+                "exhaust stacks=%d fans=%d smoke=%d/%d fanDuty=%d/%d throttle=%.2f load=%d%% "
+                        + "v=%.1f a=%+.2f tail=%d %s",
+                ports.size() - fans, fans, smokeOn, WINDOW, fanOn, WINDOW, pull, sampledLoad,
+                sampledMps, sampledAccel, tail, note.isEmpty() ? "" : "(" + note + ")");
+    }
+
+    /**
+     * Per-port detail, one line each: what was found, at which plot position, and which curve drives
+     * it.
+     *
+     * <p>Separate from {@link #describe} because the summary can read perfectly while nothing moves:
+     * a stack whose id does not mention diesel is on the smoke curve, and a diesel fan mistakenly
+     * listed as a stack would sit at the smoke curve's duty and turn at the wrong rate. Printing the
+     * id is how that mistake becomes obvious instead of looking like a weak fan.
+     */
+    public String ports() {
+        StringBuilder text = new StringBuilder();
+        for (Port port : ports) {
+            text.append(String.format(Locale.ROOT, "\n  %s %s %s phase=%d%s",
+                    port.pos().toShortString(), port.id(), port.fan() ? "fan" : "stack",
+                    port.phase() % WINDOW, port.wired() ? " wired=yes(manual)" : ""));
+        }
+        return text.length() == 0 ? "\n  none" : text.toString();
+    }
+
+    private long fanCount() {
+        return ports.stream().filter(Port::fan).count();
+    }
+}
