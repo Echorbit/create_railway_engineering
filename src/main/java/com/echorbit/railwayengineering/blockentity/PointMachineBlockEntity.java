@@ -319,16 +319,14 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (switchPos == null) {
             return false;
         }
-        // <b>Never while a route is using these names.</b> The repair turns the node pair round,
-        // and the three roads' exits are then resolved from the other end: left and right swap. A
-        // route holding "right-hand road" against the old meaning would, after the repair, be
-        // holding the other physical road - and a train crossing at that moment would put its
-        // leading car down one and its trailing car down the other. The latch has already been
-        // dropped by {@link #serve} before this is called; a machine that still has one waits.
-        if (target != TARGET_NONE) {
-            return false;
-        }
-        if (!SimuRailBridge.reviveSwitch(level, switchPos)) {
+        // <b>Never while a route is using these names.</b> The repair turns the node pair round, and
+        // the three roads' exits are then resolved from the other end: left and right swap. A route
+        // holding "right-hand road" against the old meaning would, after the repair, be holding the
+        // other physical road - and a train crossing at that moment would put its leading car down
+        // one and its trailing car down the other. The latch is what says a route has a road here,
+        // and it is kept rather than dropped precisely so that this question stays answerable.
+        boolean idle = target == TARGET_NONE;
+        if (!SimuRailBridge.reviveSwitch(level, switchPos, idle)) {
             return false;
         }
         notifyClient();
@@ -478,22 +476,14 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // this box's latch and lamp and nothing on the rails, so a clear lamp here would be the
         // panel saying "ready" about points no train will follow. The fault lamp is the truth.
         if (!SimuRailBridge.switchActive(level, switchPos)) {
-            // <b>The latch goes first, the topology second.</b> A switch that takes no part in road
-            // selection cannot be put in position, and holding a latch for it is the panel claiming
-            // a road the rails will not take. The latch is dropped so the one repair that can help -
-            // turning a node pair recorded from the far end round, which mirrors left and right -
-            // is not done while a route is relying on the meaning of those two names. The lamp stays
-            // on fault meanwhile, so the box does not look idle.
-            if (target != TARGET_NONE) {
-                target = TARGET_NONE;
-                setChanged();
-                notifyClient();
-            }
-            repairOnce(level);
-            if (!SimuRailBridge.switchActive(level, switchPos)) {
-                setLamp(level, PointMachineBlock.LAMP_FAULT);
-                return;
-            }
+            // <b>The latch is kept, and that is the whole point.</b> Dropping it here - as this used
+            // to - was read by the next repair as "no route wants these points", so the box turned
+            // the node pair round while the route was writing a road to it, five times a second, and
+            // the pair went round and round under the arriving rake. The latch is what makes the
+            // difference between a switch this route is relying on and one nobody has asked for,
+            // and it is also what stops the route rewriting the same road on every renewal.
+            setLamp(level, PointMachineBlock.LAMP_FAULT);
+            return;
         }
         int actual = SimuRailBridge.readSwitchState(level, switchPos);
         if (actual != target) {

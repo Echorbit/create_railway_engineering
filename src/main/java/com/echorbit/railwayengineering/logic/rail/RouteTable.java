@@ -439,20 +439,18 @@ public final class RouteTable {
             }
             BlockEntity block = level.getBlockEntity(setting.machine());
             if (block instanceof PointMachineBlockEntity machine && !machine.isRemoved()) {
-                // <b>A switch that does not answer for this direction is turned round first.</b>
-                // Its node pair decides which way round it is asked, and a pair that runs against
-                // the train makes the rails ignore the switch completely: it takes Create's default
-                // road while every lamp in this mod is green. Turning the pair is bookkeeping - the
-                // blades do not move and the three roads keep their meaning - but it is done here,
-                // in the window where this route may write anyway, and never with a train standing
-                // on the points, because a switch that starts answering half way through a rake is
-                // a switch that splits it.
+                // <b>A switch whose pair runs the wrong way round is turned before it is written.</b>
+                // Its node pair decides which end the three roads are resolved from and which
+                // direction the rails ask it in; a pair that starts at a dead end makes the turnout
+                // resolve nothing, and the train then takes Create's default road while every lamp in
+                // this mod is green. The turn is bookkeeping - the blades do not move - but it is only
+                // made here, outside the window in which this route may write at all, and with no
+                // wheels on the points: a switch that starts answering halfway through a rake is a
+                // switch that splits it. Which end counts as the throat is asked of the engine, not
+                // guessed from geometry.
                 BlockPos point = machine.switchPos();
                 if (point != null) {
-                    double[] dir = pilot.tangent(setting.at());
-                    if (!SimuRailBridge.switchServesTravel(level, point, dir[0], dir[1])) {
-                        SimuRailBridge.alignSwitch(level, point, dir[0], dir[1]);
-                    }
+                    SimuRailBridge.alignSwitch(level, point);
                 }
                 // <b>Say it out loud when the road is changed next to a train.</b> A switch rewritten
                 // while the rake is on it is the one failure whose symptom - cars sent down two roads

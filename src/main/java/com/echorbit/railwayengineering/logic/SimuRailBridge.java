@@ -891,19 +891,31 @@ public final class SimuRailBridge {
      * change.</b> A cleared flag over intact roads is a boolean, so it is written back. A flag
      * cleared by a rebuild needs the roads resolved again. A pair recorded from the far end needs
      * turning round - and that is the only one of the three that changes somebody else's data, so it
-     * is tried last. A switch none of them fixes is one that stands off the middle of its edge, or
-     * whose throat has a single way out; nothing here can help it, and it must be reported rather
-     * than papered over.
+     * is tried last, and only when the caller says no route is relying on the meaning of those three
+     * road names. A switch none of them fixes is one that stands off the middle of its edge, whose
+     * throat has a single way out, or whose two ends disagree; nothing here can help it, and it must
+     * be reported rather than papered over.
      *
+     * <p><b>All three wait for the wheels to be off the points.</b> Each of them makes the switch
+     * start or stop answering halfway through a rake if it is done underneath one, and that is
+     * exactly how cars end up on two roads at once. Nothing about a switch is urgent enough to be
+     * done with a train standing on it.
+     *
+     * @param allowFlip whether the node pair may be turned round, which mirrors left and right; false
+     *                  while a route holds a road on this switch
      * @return true when the switch was inert and now answers for a train; false when it was already
-     *         answering, or when nothing here could help it
+     *         answering, when wheels are on it, or when nothing here could help it
      */
     public static boolean reviveSwitch(net.minecraft.world.level.Level level,
-                                       net.minecraft.core.BlockPos pos) {
+                                       net.minecraft.core.BlockPos pos,
+                                       boolean allowFlip) {
         if (!present() || level == null || pos == null) {
             return false;
         }
         if (switchActive(level, pos)) {
+            return false;
+        }
+        if (!railsClear(level, pos)) {
             return false;
         }
         resolveSwitch();
@@ -913,7 +925,11 @@ public final class SimuRailBridge {
         if (exitsResolved(level, pos)) {
             return forceActive(level, pos);
         }
-        if (rebuildExits(level, pos) || repairSwitch(level, pos)) {
+        if (rebuildExits(level, pos)) {
+            keepResolved(level, pos);
+            return true;
+        }
+        if (allowFlip && repairSwitch(level, pos)) {
             keepResolved(level, pos);
             return true;
         }
@@ -1032,7 +1048,13 @@ public final class SimuRailBridge {
             double wasPosition = ((Number) pointPositionField.get(point)).doubleValue();
             double turnedPosition = Math.max(0, Math.min(back.getLength(),
                     back.getLength() - wasPosition));
+            // <b>The same gate as the route layer.</b> Both sides turn pairs, and a pair turned by
+            // one and turned back by the other is what put two bogeys of one rake on two roads.
+            if (!flipAllowed(level, pos)) {
+                return false;
+            }
             locationSetter.invoke(point, turned, turnedPosition);
+            noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
             if (Boolean.TRUE.equals(pointActiveMethod.invoke(point))) {
                 LOGGER.info("[create_railway_engineering] switch at {} had its roads resolved from a dead end;"
@@ -1296,83 +1318,169 @@ public final class SimuRailBridge {
     }
 
     /**
-     * Whether this switch is consulted at all by a train running in a given direction.
+     * Whether this switch's pair is the way round the rails need it, asked of the rails.
      *
-     * <p><b>The gate underneath the gate.</b> SimuRail's edge_point mixin keeps the switches on the
-     * edge the bogie is traversing, in the order it will meet them, and asks each one
-     * {@code isPrimary(forward ? edge.node2 : edge.node1)}. Create's {@code isPrimary(node)} is
-     * literally {@code edgeLocation.getSecond().equals(node.getLocation())} - so the mechanism only
-     * answers when the node the train <i>leaves by</i> is the second of the switch's pair. A switch
-     * laid the other way round is not merely out of position: it is invisible to every train running
-     * that way, which falls back to Create's own choice of edge - the straightest one - and leaves
-     * the plan while the latch, the lamp, the audit and the road all read "in position".
+     * <p><b>Asked as "can it resolve at all", not as "is its second node further along".</b> The
+     * previous test projected the two nodes onto the direction of travel and required the second to
+     * be the further one. That is a guess about geometry, and on the turnout at {@code -60,-48,250}
+     * it guessed wrong in the one way that matters: with a pair of (throat, dead end) the dead end
+     * lies a few blocks down the line and projects as "ahead", so the test called the switch ready
+     * while SimuRail - which walks out from the <i>second</i> node and gives up unless that node has
+     * more than the one way of the edge itself - called it nothing at all.
      *
-     * <p>That is not a controller error and cannot be found by reading the controller: everything it
-     * reads is right. It has to be asked of the point, with the direction of travel.
-     *
-     * @param dirX the plan's direction where it crosses the switch, east
-     * @param dirZ the same, south
+     * <p><b>That disagreement is what tore a rake in two.</b> The route layer turned the pair round
+     * because the switch could not resolve it, and this test turned it straight back, five times a
+     * second, with the train arriving. Each turn cleared {@code active} and the three exits before
+     * re-resolving them, so every turn left the turnout invisible for a tick: bogeys before it fell
+     * back to Create's straightest road, bogeys after it took the latched one, and the cars ended up
+     * on two roads at once. One criterion, verified by the engine, is half the fix; {@link
+     * #flipAllowed} - no wheels on the points, no turning them over and over - is the other half.
      */
     public static boolean switchServesTravel(net.minecraft.world.level.Level level,
-                                             net.minecraft.core.BlockPos pos,
-                                             double dirX, double dirZ) {
+                                             net.minecraft.core.BlockPos pos) {
+        int[] ways = switchWays(level, pos);
+        return ways != null && ways[1] >= 3;
+    }
+
+    /** Ticks a switch must sit still between two turns of its node pair. */
+    private static final int FLIP_SETTLE = 100;
+
+    /** Turns of one pair worth trying before it is left as it was laid. */
+    private static final int FLIP_TRIES = 3;
+
+    /** The window those tries are counted in, ticks: two minutes. */
+    private static final int FLIP_WINDOW = 2400;
+
+    /** Turns of a switch's pair: the last one, how many, and when the count began. */
+    private record Flips(long last, int count, long since) {
+    }
+
+    private static final java.util.Map<Long, Flips> FLIPS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Whether a switch's node pair may be turned round here and now.
+     *
+     * <p><b>Nothing standing on the points, and not more often than it settles.</b> Turning the pair
+     * mirrors the switch's position along its edge and re-resolves the three roads from the other
+     * end, and {@code updateExits} clears {@code active} and every exit before it looks. A bogey
+     * that reads the switch before the turn and one that reads it after are therefore sent down two
+     * different roads - the rake folds at the coupler, and no latch, lamp or record shows a fault.
+     * This is the one change the mod makes to somebody else's data, so it waits until no wheel is
+     * standing on the section at all.
+     *
+     * <p>And not more than three times in two minutes: if a pair keeps being turned back, its two
+     * ends disagree about which one is the throat, and turning it a fourth time cannot settle that.
+     */
+    private static boolean flipAllowed(net.minecraft.world.level.Level level,
+                                      net.minecraft.core.BlockPos pos) {
+        if (!railsClear(level, pos)) {
+            return false;
+        }
+        long key = flipKey(level, pos);
+        long now = level.getGameTime();
+        Flips seen = FLIPS.get(key);
+        if (seen == null || now - seen.since() > FLIP_WINDOW) {
+            return true;
+        }
+        return seen.count() < FLIP_TRIES && now - seen.last() >= FLIP_SETTLE;
+    }
+
+    /** Record one turn of the pair, and say so once when the switch has spent its three tries. */
+    private static void noteFlip(net.minecraft.world.level.Level level,
+                                 net.minecraft.core.BlockPos pos) {
+        long key = flipKey(level, pos);
+        long now = level.getGameTime();
+        Flips next = FLIPS.compute(key, (k, seen) -> seen == null || now - seen.since() > FLIP_WINDOW
+                ? new Flips(now, 1, now)
+                : new Flips(now, seen.count() + 1, seen.since()));
+        if (next != null && next.count() == FLIP_TRIES) {
+            LOGGER.warn("[create_railway_engineering] switch at {} has had its node pair turned"
+                            + " round {} times in {} seconds and gone inert again after each; left as"
+                            + " laid. Its two ends disagree about which one is the throat, which no"
+                            + " amount of turning settles - look at where the turnout was laid",
+                    pos.toShortString(), FLIP_TRIES, FLIP_WINDOW / 20);
+        }
+    }
+
+    private static long flipKey(net.minecraft.world.level.Level level,
+                                net.minecraft.core.BlockPos pos) {
+        return ((long) level.dimension().location().hashCode() << 32) ^ pos.asLong();
+    }
+
+    /**
+     * Whether anything is standing on the rails at a switch, read off the block layer.
+     *
+     * <p><b>Wheels, not mileage.</b> Every other guard in this mod reasons about where a train's
+     * front has got to on a plan, which is a statement about one controller: a second train, a cut
+     * of wagons left standing on the points, or the rear cars of a long rake are invisible to it.
+     * The block layer counts cars on sections whoever put them there, so it is the one answer that
+     * does not depend on whose plan is being read.
+     */
+    public static boolean railsClear(net.minecraft.world.level.Level level,
+                                     net.minecraft.core.BlockPos pos) {
         if (!present() || level == null || pos == null) {
-            return false;
-        }
-        if (dirX == 0 && dirZ == 0) {
-            return false;
-        }
-        resolveSwitch();
-        if (getTrackSwitch == null || edgeLocationField == null) {
             return false;
         }
         try {
             Object[] found = edgeAndPair(level, pos);
             if (found == null) {
-                return false;
+                // Alone on its edge: nothing here to move and nothing to split.
+                return true;
             }
-            net.createmod.catnip.data.Couple<?> pair = (net.createmod.catnip.data.Couple<?>) found[1];
-            double[] first = nodeXZ(pair.getFirst());
-            double[] second = nodeXZ(pair.getSecond());
-            if (first == null || second == null) {
-                return false;
+            Object pair = found[1];
+            if (!(pair instanceof net.createmod.catnip.data.Couple<?> couple)
+                    || !(couple.getSecond()
+                    instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
+                return true;
             }
-            // The node the train leaves by is the one ahead of the other along the direction of
-            // travel; the pair has to put that one second for the rails to ask the switch anything.
-            double aheadFirst = first[0] * dirX + first[1] * dirZ;
-            double aheadSecond = second[0] * dirX + second[1] * dirZ;
-            return aheadSecond >= aheadFirst;
+            net.minecraft.world.phys.Vec3 at = second.getLocation();
+            com.echorbit.railwayengineering.logic.rail.BlockSection section =
+                    com.echorbit.railwayengineering.logic.rail.BlockNetwork
+                            .at(level, at.x, at.y, at.z);
+            return section == null
+                    || com.echorbit.railwayengineering.logic.rail.BlockNetwork
+                    .state(level, section.id(), null).cars() == 0;
         } catch (Throwable t) {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            // Cannot tell, so assume the worst: a repair that waits a second costs nothing, one
+            // that folds a rake costs the run.
             return false;
         }
     }
 
     /**
-     * Turn a switch's node pair round so that it answers for a train running in a given direction,
-     * and say whether it now does.
+     * Turn a switch's node pair round so that its throat is the end the rails walk out from, and say
+     * whether it now answers.
      *
      * <p><b>Nothing on the railway moves.</b> The pair is bookkeeping: which of the two nodes is
-     * called "second" decides which direction the switch answers to, and the {@code position} is
-     * mirrored with it so the blades stay on the same sleepers. The three exits, and what each of
-     * them means, are recomputed from the same node of the same edge - so a road already latched
-     * still names the same physical road. Only the other direction loses the switch, and it had
-     * already lost it: this is the direction somebody is running.
+     * called "second" decides which end the three roads are resolved from and which direction the
+     * switch answers to, and the {@code position} is mirrored with it so the blades stay on the same
+     * sleepers. The three exits are recomputed from the other end of the same edge, so a road already
+     * latched still names the same physical road.
+     *
+     * <p><b>Only with nothing on the points.</b> Both the mirror and the re-resolution are visible to
+     * a bogey: {@code updateExits} clears {@code active} and the exits before it resolves them, so a
+     * turn taken between two bogeys of one rake sends the front down one road and the back down
+     * another. {@link #flipAllowed} holds the line - no wheels on the section, and no turning the
+     * same pair over and over.
      *
      * <p><b>Restored on failure.</b> The swap is undone if it does not take, because a switch turned
      * round and then broken cannot be told apart from one that was never touched, and the next
      * attempt would have nothing to build on.
      *
-     * @return true when the switch now answers for travel in this direction
+     * @return true when the switch now resolves its roads, whether it had to be turned or not
      */
     public static boolean alignSwitch(net.minecraft.world.level.Level level,
-                                      net.minecraft.core.BlockPos pos,
-                                      double dirX, double dirZ) {
+                                      net.minecraft.core.BlockPos pos) {
         if (!present() || level == null || pos == null) {
             return false;
         }
-        if (switchServesTravel(level, pos, dirX, dirZ)) {
+        if (switchServesTravel(level, pos)) {
             return true;
+        }
+        if (!flipAllowed(level, pos)) {
+            return false;
         }
         resolveSwitch();
         if (locationSetter == null || updateExitsMethod == null || pointPositionField == null) {
@@ -1394,8 +1502,9 @@ public final class SimuRailBridge {
             net.createmod.catnip.data.Couple<Object> swapped =
                     net.createmod.catnip.data.Couple.create(pair.getSecond(), pair.getFirst());
             locationSetter.invoke(point, swapped, Math.max(0, Math.min(length, length - was)));
+            noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
-            if (switchServesTravel(level, pos, dirX, dirZ)) {
+            if (switchServesTravel(level, pos)) {
                 return true;
             }
             locationSetter.invoke(point, pair, was);
