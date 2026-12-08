@@ -545,15 +545,6 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private static final double BLOCK_MARGIN = 4.0;
 
     /**
-     * How much throttle the controller must ask for before it starts the diesel, 0..1.
-     *
-     * <p>Below this a run is standing or rolling to a stop, and a machine that is started for every
-     * hundredth of throttle would spend the whole approach starting and idling. Above it the
-     * controller is asking the locomotive to pull, and a stopped diesel would give it nothing.
-     */
-    private static final double ENGINE_START_POWER = 0.03;
-
-    /**
      * The speed above which the engine is kept running even with the throttle shut, in metres per
      * second.
      *
@@ -1940,6 +1931,24 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         pilot.begin(route, trainX(), trainZ(), 0);
         pilot.hint(autoSignHint(cab));
+        // <b>A plan whose end is where the train is standing is not a run.</b> The plan is kept
+        // after an arrival - the panel still draws it, and a train that has come in can be sent
+        // back over it - but starting it again from its own terminus asks the controller for a
+        // journey with nothing left of it: the first step finds `remaining` at zero and answers
+        // ARRIVED, the run ends on the tick it began, and nothing on the panel says why. That is
+        // the shape of "the train arrived and will not start again": the engine, the handles and
+        // the line were all willing, and the plan had already been used up.
+        if (pilot.remaining() <= 2.0) {
+            cab.endAuto();
+            pilot.reset();
+            return "create_railway_engineering.atc.auto.refused.spent";
+        }
+        // The diesel is started here, on taking the desk, rather than when the controller first
+        // asks for power: a run begins by releasing the brakes, and a locomotive that has been
+        // idling at a platform should be turning before it is asked to pull. Anything the
+        // controller then writes goes through autoEngine, which is the same keys.
+        int engineBefore = cab.engineKey();
+        cab.autoEngine(CabPanel.ENGINE_RUN);
         // The line is offered before the first handle moves, and a refusal ends the attempt rather
         // than a run: a train that started and was then held at its own entrance would have taken up
         // its slack for nothing, and the dispatcher would be looking at a run that never began.
@@ -1948,6 +1957,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         RouteTable.Answer answer = RouteTable.grant(level, worldPosition, mine, route, pilot);
         if (!answer.granted()) {
             cab.endAuto();
+            // Nothing was asked of the machine, so it goes back to whichever key it was left on
+            // rather than sitting at run for a journey that did not happen - a diesel that was shut
+            // down before the attempt stays shut down.
+            cab.followEngine(engineBefore);
             pilot.reset();
             routeState = ROUTE_BLOCKED;
             routeBlock = answer.section();
@@ -2090,7 +2103,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         pilot.setCruise(cruiseMps());
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
                 cab.maxMps(), hold, blockAhead);
-        applyAuto(cab, command, Math.abs(speed));
+        applyAuto(cab, command, Math.abs(speed), hold);
         record(level, command, speed);
         switch (command.mode()) {
             case ARRIVED, STALLED, OFF_ROUTE -> stopAuto(STOP_NONE, command.mode());
@@ -2115,9 +2128,21 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * station. Idle rather than stop, because a run that stopped its own engine at each red signal
      * would be restarting it at each green one, and a diesel does not start as fast as a throttle
      * moves.
+     *
+     * <p><b>Any throttle at all counts as asking to pull, and a hold does not.</b> This used to be
+     * a threshold of three per cent, which is above the hundredth of travel the controller opens
+     * with when it releases the brakes: the first second of every run from a stand was made with
+     * the diesel idling, and the engine only came up once the train was already rolling at half a
+     * metre a second. Power shut is the brake's phase and nothing else - the lever is at zero for
+     * the whole of a station stop - so the idle the keys show is exactly the phase the controller
+     * is in. Held is the other half of the same answer: a train waiting for a block or for points
+     * is not about to pull, and a diesel idling under a red signal is what a driver would do and
+     * what the stack should show.
      */
-    private void applyAuto(DriverCabBlockEntity cab, AutoPilot.Command command, double speed) {
-        boolean pull = command.power() >= ENGINE_START_POWER || speed >= ENGINE_RUN_MPS;
+    private void applyAuto(DriverCabBlockEntity cab, AutoPilot.Command command, double speed,
+                           AutoPilot.Hold hold) {
+        boolean pull = hold == AutoPilot.Hold.NONE
+                && (command.power() > 0 || speed >= ENGINE_RUN_MPS);
         cab.autoEngine(pull ? CabPanel.ENGINE_RUN : CabPanel.ENGINE_IDLE);
         cab.autoReverser(command.reverser());
         cab.autoBrake(command.brake());
@@ -2233,12 +2258,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 }
                 head.add(String.format(Locale.ROOT,
                         "machine %s point %s ahead=%.1f off=%.1f bound=%s listed=%s"
-                                + " target=%d actual=%d agrees=%s",
+                                + " target=%d actual=%d road=%s agrees=%s",
                         audit.machine().toShortString(),
                         audit.point() == null ? "none" : audit.point().toShortString(),
                         audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                         audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
-                        audit.open() ? "yes" : "no"));
+                        roadText(audit.road()), audit.verdict()));
             }
             // And the turnouts themselves, asked of the rails. A plan through a turnout with no
             // machine on it is the one failure that leaves no other trace: every count above is
@@ -2447,6 +2472,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     private static String fmt(double value) {
         return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    /** A road number as a letter, and {@code ?} for "no road of this switch lies on the plan". */
+    private static String roadText(int road) {
+        return switch (road) {
+            case 0 -> "S";
+            case 1 -> "L";
+            case 2 -> "R";
+            default -> "?";
+        };
     }
 
     /** A reverser sign with the evidence behind it, as one word for the record. */

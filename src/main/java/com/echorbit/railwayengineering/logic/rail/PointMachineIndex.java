@@ -434,6 +434,16 @@ public final class PointMachineIndex {
         if (ends == null) {
             return -1;
         }
+        // <b>The plan has to run over the points themselves.</b> A switch's three roads all leave
+        // from its own position, so if the plan is not there it is not taking any of them - however
+        // close one of the far ends happens to pass. Without this test a turnout on a siding seven
+        // blocks off the line answered with the road whose far end rejoined the line, the machine
+        // was commanded to that road, and the run closed its own road and stopped for a switch it
+        // was never going to cross. That was the six-second hold in the record.
+        double[] centre = SimuRailBridge.switchCentre(level, point);
+        if (centre != null && pilot.locate(centre[0], centre[1]).off() > TURNOUT_REACH) {
+            return -1;
+        }
         int best = -1;
         double bestGap = Double.MAX_VALUE;
         for (int road = 0; road < ends.length; road++) {
@@ -459,24 +469,30 @@ public final class PointMachineIndex {
      * Where on the ground a machine's turnout lies, as {@code {x, z}}: the point of its rails that
      * the plan runs closest to.
      *
-     * <p><b>The rails, not the box, and not the block.</b> A turnout is the pair of nodes its two
-     * roads meet at, and that pair is what a plan can be measured against. The switch's block is
-     * furniture beside the sleepers - measured, four blocks off its own track - and a projection from
-     * it puts a switch that is squarely on the line outside any sensible reach. Both nodes are
-     * offered, and the block last, so a SimuRail that cannot report its node pair still answers
-     * something rather than nothing.
-     *
-     * <p>The three candidates are settled by one nearest-point projection each, which is the same
-     * walk the caller is about to do anyway; asking which is closest first is what keeps the answer
-     * to "which passage does this machine stand beside" a single fix rather than three.
+     * <p><b>The switch's own position first, then its ends, then the block.</b> A turnout is laid
+     * between two nodes of one track edge, and the switch stands at the middle of that edge; the
+     * ends are up to half an edge away from the thing being measured - eight blocks of offset on an
+     * eight-block edge, where the reach that decides "is this on the plan" is 2.5. Measuring at an
+     * end therefore reported a turnout squarely on the line as four blocks off it, and the sweep
+     * that names turnouts found none on any railway. The midpoint is the switch; the two ends stay
+     * in the list because a switch whose node pair could not be read still answers from them, and
+     * the block last so a SimuRail that reports nothing at all still answers something.
      */
     private static double[] railPoint(Level level, AutoPilot pilot, BlockPos point) {
         double[] block = {point.getX() + 0.5, point.getZ() + 0.5};
+        double[] middle = SimuRailBridge.switchCentre(level, point);
         double[] rails = SimuRailBridge.switchRails(level, point);
-        if (rails == null) {
+        if (middle == null && rails == null) {
             return block;
         }
-        double[][] candidates = {{rails[0], rails[1]}, {rails[2], rails[3]}, block};
+        double[][] candidates;
+        if (middle == null) {
+            candidates = new double[][]{{rails[0], rails[1]}, {rails[2], rails[3]}, block};
+        } else if (rails == null) {
+            candidates = new double[][]{middle, block};
+        } else {
+            candidates = new double[][]{middle, {rails[0], rails[1]}, {rails[2], rails[3]}, block};
+        }
         double[] best = null;
         double bestOff = Double.MAX_VALUE;
         for (double[] candidate : candidates) {
@@ -627,7 +643,24 @@ public final class PointMachineIndex {
      *                found in the chunks and is invisible to the running controller
      */
     public record Audit(BlockPos machine, BlockPos point, double ahead, double off, boolean bound,
-                        int target, int actual, boolean open, boolean indexed) {
+                        int target, int actual, int road, boolean open, boolean indexed) {
+
+        /**
+         * Whether the rails can be said to agree with the plan at all: {@code agree}, {@code
+         * against}, or {@code n/a}.
+         *
+         * <p><b>Not a boolean.</b> "Against" used to be the answer whenever {@code road} could not
+         * be worked out, which made a machine standing beside a track the plan does not run through
+         * report the same word as one whose points are set the wrong way - and the panel, reading
+         * "one against", held the train for a turnout it was never going to cross. The third answer
+         * is the honest one for "no road of this switch lies on this plan".
+         */
+        public String verdict() {
+            if (road < 0) {
+                return "n/a";
+            }
+            return open ? "yes" : "no";
+        }
     }
 
     /**
@@ -690,7 +723,7 @@ public final class PointMachineIndex {
             int road = point == null ? -1 : roadOnPlan(level, point, pilot, shown.along());
             boolean open = road >= 0 && machine.holds(road);
             out.add(new Audit(pos, point, shown.along() - pilot.along(), shown.off(),
-                    machine.bound(), target, actual, open, declared.contains(pos)));
+                    machine.bound(), target, actual, road, open, declared.contains(pos)));
         }
         // Nearest to the plan first: a machine two blocks off it is the one being asked about, and
         // a machine on the far side of the yard only matters when there is nothing nearer.

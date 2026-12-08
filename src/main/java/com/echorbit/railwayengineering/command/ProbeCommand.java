@@ -431,6 +431,16 @@ public final class ProbeCommand {
         return 1;
     }
 
+    /** A road number as a letter, and {@code ?} for "no road of this switch lies on the plan". */
+    private static String roadText(int road) {
+        return switch (road) {
+            case 0 -> "S";
+            case 1 -> "L";
+            case 2 -> "R";
+            default -> "?";
+        };
+    }
+
     /**
      * {@code /create_railway_engineering trace switches}: every point machine the plan passes, and
      * whether the rails agree with it.
@@ -461,12 +471,12 @@ public final class ProbeCommand {
             }
             String line = String.format(Locale.ROOT,
                     "  %s -> point %s ahead=%6.1f off=%5.1f bound=%s listed=%s target=%d"
-                            + " actual=%d agrees=%s %s",
+                            + " actual=%d road=%s agrees=%s %s",
                     audit.machine().toShortString(),
                     audit.point() == null ? "none" : audit.point().toShortString(),
                     audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                     audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
-                    audit.open() ? "yes" : "no",
+                    roadText(audit.road()), audit.verdict(),
                     audit.point() == null ? "" : SimuRailBridge.describeSwitch(level, audit.point()));
             src.sendSuccess(() -> Component.literal(line), false);
         }

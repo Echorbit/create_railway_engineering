@@ -49,9 +49,6 @@ public final class SimuRailBridge {
     private static Class<?> switchStateClass;
     private static Method readSwitch;
     private static Method writeSwitch;
-    private static Method hasLeftExit;
-    private static Method hasRightExit;
-    private static Method hasStraightExit;
     private static Method getTrackSwitch;
     private static Method getCurrentExit;
     private static Field straightExitField;
@@ -388,9 +385,6 @@ public final class SimuRailBridge {
         Class<?> be = switchBeClass;
         readSwitch = methodOrNull(be, "getState");
         writeSwitch = switchStateClass == null ? null : methodOrNull(be, "trySetState", switchStateClass);
-        hasStraightExit = methodOrNull(be, "hasStraightExit");
-        hasLeftExit = methodOrNull(be, "hasLeftExit");
-        hasRightExit = methodOrNull(be, "hasRightExit");
         // The switch's own edge point, which is where its chosen exit is recorded. Reached
         // through the block entity rather than the graph because the machine stands next to the
         // block and asks about that block, not about a point id it would have to keep in step.
@@ -588,7 +582,7 @@ public final class SimuRailBridge {
             String want;
             if (!reverse) {
                 want = "STRAIGHT";
-            } else if (leftExit(be)) {
+            } else if (switchHasExit(level, pos, 1)) {
                 want = "LEFT";
             } else {
                 want = "RIGHT";
@@ -601,14 +595,6 @@ public final class SimuRailBridge {
             return true;
         } catch (Throwable t) {
             return false;
-        }
-    }
-
-    private static boolean leftExit(Object be) {
-        try {
-            return hasLeftExit == null || (Boolean) hasLeftExit.invoke(be);
-        } catch (Throwable t) {
-            return true;
         }
     }
 
@@ -667,30 +653,28 @@ public final class SimuRailBridge {
      * for ever with nothing to say about why. Asking first separates "the switch will not move" from
      * "there is no such road", and the second is a route that has to be planned differently.
      */
+    /**
+     * Whether one of a switch's three roads was ever laid, read where the road itself is.
+     *
+     * <p><b>Not from the block entity.</b> {@code hasStraightExit()} and its two sisters read the
+     * block entity's own copies of the three exits, and those copies are the ones that came out as
+     * "straight: no, left: yes, right: no" for a switch whose edge point held two of them. A point
+     * machine asks this question before every write - "was the road I was told to hold ever laid?" -
+     * and on that answer it either drives the points or lights the fault lamp. A stale copy
+     * therefore does not mis-report: it refuses to move the switch at all, and the field record is
+     * `target=2 actual=0` repeated every half second for as long as the run lasts.
+     *
+     * <p>So the exits are read through {@link #exitPoints}, which prefers the edge point - the same
+     * object {@code validateState} consults when it decides whether a road may be selected, and the
+     * same one {@code getCurrentExit} answers a train from.
+     */
     public static boolean switchHasExit(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos, int target) {
         if (!present() || pos == null || level == null) {
             return false;
         }
-        resolveSwitch();
-        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
-        if (be == null || !isSwitchAt(level, pos)) {
-            return false;
-        }
-        Method ask = switch (target) {
-            case 0 -> hasStraightExit;
-            case 1 -> hasLeftExit;
-            case 2 -> hasRightExit;
-            default -> null;
-        };
-        if (ask == null) {
-            return false;
-        }
-        try {
-            return (Boolean) ask.invoke(be);
-        } catch (Throwable t) {
-            return false;
-        }
+        double[][] ends = exitPoints(level, pos);
+        return ends != null && target >= 0 && target < ends.length && ends[target] != null;
     }
 
     /**
@@ -808,6 +792,54 @@ public final class SimuRailBridge {
     }
 
     /**
+     * Where the turnout itself stands, in world blocks as {@code {x, z}}: the midpoint of the node
+     * pair it was laid between.
+     *
+     * <p><b>The pair is the edge, not the switch.</b> {@code edgeLocation} holds the two nodes of
+     * the track edge the switch belongs to - its two <i>ends</i>. The switch sits between them,
+     * because {@code updateExits} only accepts a block within 0.875 of the edge's half length. So
+     * asking "is this turnout on my plan" at either end answers for a point up to half an edge
+     * away: on the run measured for this, an eight-block edge put the nearest end 4.0 blocks off
+     * the rails the train actually ran on, which is further than the reach the plan allows, and
+     * every turnout on that railway was reported as not on it.
+     *
+     * <p>The midpoint is the switch. Either end remains available through {@link #switchRails} for
+     * the one question that is genuinely about ends - which road the plan takes.
+     */
+    public static double[] switchCentre(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
+        if (!present() || pos == null || level == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return null;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        try {
+            Object edgePoint = getTrackSwitch.invoke(be);
+            if (edgePoint == null) {
+                return null;
+            }
+            Object pair = edgeLocationField.get(edgePoint);
+            if (!(pair instanceof net.createmod.catnip.data.Couple<?> couple)) {
+                return null;
+            }
+            double[] first = nodeXZ(couple.getFirst());
+            double[] second = nodeXZ(couple.getSecond());
+            if (first == null || second == null) {
+                return first == null ? second : first;
+            }
+            return new double[]{(first[0] + second[0]) / 2, (first[1] + second[1]) / 2};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
      * What this bridge can read of one switch, as one short set of columns.
      *
      * <p>Added because "the point machine does nothing" has three causes that look identical from
@@ -834,10 +866,15 @@ public final class SimuRailBridge {
                 }
             }
         }
+        // The three-road column is read from the same place the roads themselves are, so that it
+        // cannot contradict its own `roads=` count. It used to ask the block entity's mirror, which
+        // is filled once on the switch's first tick and does not follow a switch rebuilt under it -
+        // the field reading came out as `roads=2 exits=-L-`, which reads as "two roads, only one of
+        // them left", and sent the search for the fault to the rails instead of to this line.
         return "rails=" + (rails == null ? "none" : "ok") + " roads=" + roads
-                + " exits=" + (switchHasExit(level, pos, 0) ? "S" : "-")
-                + (switchHasExit(level, pos, 1) ? "L" : "-")
-                + (switchHasExit(level, pos, 2) ? "R" : "-");
+                + " exits=" + (ends != null && ends[0] != null ? "S" : "-")
+                + (ends != null && ends[1] != null ? "L" : "-")
+                + (ends != null && ends[2] != null ? "R" : "-");
     }
 
     /** One node's ground position, exactly when it can be read and from its corner when not. */

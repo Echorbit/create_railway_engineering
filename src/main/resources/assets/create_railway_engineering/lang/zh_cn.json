@@ -484,5 +484,6 @@
   "create_railway_engineering.atc.consist.type": "类型",
   "create_railway_engineering.atc.consist.type.motor": "动力车",
   "create_railway_engineering.atc.help.engine": "柴油机的启停",
-  "create_railway_engineering.atc.help.engine.body": "自动运行会自己启动本车与补机的柴油机：起车和牵引时运转，停车待避、进站与停车时降到怠速，收回手柄后留在怠速。停机仍由司机的红色键决定，烟囱与散热风扇跟着这三档走。"
+  "create_railway_engineering.atc.help.engine.body": "自动运行会自己启动本车与补机的柴油机：起车和牵引时运转，停车待避、进站与停车时降到怠速，收回手柄后留在怠速。停机仍由司机的红色键决定，烟囱与散热风扇跟着这三档走。",
+  "create_railway_engineering.atc.auto.refused.spent": "这趟车的终点就在这里：请另选目的地"
 }
