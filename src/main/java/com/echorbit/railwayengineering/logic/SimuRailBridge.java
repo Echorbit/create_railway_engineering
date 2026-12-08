@@ -875,8 +875,16 @@ public final class SimuRailBridge {
                 return false;
             }
             updateExitsMethod.invoke(found[0], found[3]);
-            return pointActiveMethod == null
+            boolean awake = pointActiveMethod == null
                     || Boolean.TRUE.equals(pointActiveMethod.invoke(found[0]));
+            if (awake) {
+                // Worth a line: this call clears the three roads before it resolves them, so it is
+                // the one repair that is visible to a bogey for a tick. If a rake ever comes apart
+                // with nothing else in the log, this is the line that would otherwise be missing.
+                LOGGER.info("[create_railway_engineering] switch at {} had its three roads resolved"
+                        + " again from the graph; it answers for a train once more", pos.toShortString());
+            }
+            return awake;
         } catch (Throwable t) {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
             return false;
@@ -1057,6 +1065,7 @@ public final class SimuRailBridge {
             noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
             if (Boolean.TRUE.equals(pointActiveMethod.invoke(point))) {
+                settle(level, pos);
                 LOGGER.info("[create_railway_engineering] switch at {} had its roads resolved from a dead end;"
                         + " turned the node pair round so the throat decides them", pos.toShortString());
                 return true;
@@ -1359,6 +1368,23 @@ public final class SimuRailBridge {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
+     * Switches whose node pair has been decided, and must not be touched again.
+     *
+     * <p><b>Decided once, then left alone.</b> Which end of a switch is its throat is a fact about
+     * how the turnout was laid and how the graph renumbered it; it is not something that changes
+     * while a world runs, and a pair that is right cannot be made better. Every turn after the right
+     * one costs a tick in which the turnout answers nothing, and - since a turn is also what mirrors
+     * left and right - a road latch written before it means the other physical road after it. So the
+     * pair is settled on the first orientation that resolves, and the road it carries is then only
+     * ever changed by a route asking for a different one, which is the ordinary way a signal box
+     * works: the points stay where they were last thrown until something asks for them.
+     *
+     * <p>Keyed by dimension and position, so a turnout picked up and relaid is a new question.
+     */
+    private static final java.util.Set<Long> SETTLED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
      * Whether a switch's node pair may be turned round here and now.
      *
      * <p><b>Nothing standing on the points, and not more often than it settles.</b> Turning the pair
@@ -1378,6 +1404,9 @@ public final class SimuRailBridge {
             return false;
         }
         long key = flipKey(level, pos);
+        if (SETTLED.contains(key)) {
+            return false;
+        }
         long now = level.getGameTime();
         Flips seen = FLIPS.get(key);
         if (seen == null || now - seen.since() > FLIP_WINDOW) {
@@ -1409,13 +1438,36 @@ public final class SimuRailBridge {
     }
 
     /**
-     * Whether anything is standing on the rails at a switch, read off the block layer.
+     * Mark a switch's pair as decided, and say so once.
+     *
+     * <p>After this the pair is never turned again: the roads are resolved from the end they were
+     * resolved from, and a road latch is a name for the same physical road for the rest of the
+     * session. What changes the points from here on is a route asking for a different road - which
+     * is what happens when the next train comes and wants the other way.
+     */
+    private static void settle(net.minecraft.world.level.Level level,
+                               net.minecraft.core.BlockPos pos) {
+        if (SETTLED.add(flipKey(level, pos))) {
+            LOGGER.info("[create_railway_engineering] switch at {} settled: its roads are resolved"
+                    + " from the throat and the pair will not be turned again. It stays where it is"
+                    + " thrown until another route asks for a different road", pos.toShortString());
+        }
+    }
+
+    /**
+     * Whether anything is standing on or beside the rails at a switch.
      *
      * <p><b>Wheels, not mileage.</b> Every other guard in this mod reasons about where a train's
      * front has got to on a plan, which is a statement about one controller: a second train, a cut
      * of wagons left standing on the points, or the rear cars of a long rake are invisible to it.
-     * The block layer counts cars on sections whoever put them there, so it is the one answer that
-     * does not depend on whose plan is being read.
+     * The bogey index is a list of every physical wheel in the level, in world blocks, whoever is
+     * driving it - so it is the one answer that does not depend on whose plan is being read.
+     *
+     * <p><b>A radius, not a section.</b> Asking which section a switch's node sits on looks
+     * tidier and answers the wrong question twice over: the node's height need not land on the
+     * section the bogeys report, and a change made while the rake is half across the turnout is
+     * exactly as destructive on the approach side as on the far side. A dozen blocks of clearance in
+     * the plane, the same margin the route layer keeps for a rake, is what the danger actually is.
      */
     public static boolean railsClear(net.minecraft.world.level.Level level,
                                      net.minecraft.core.BlockPos pos) {
@@ -1423,24 +1475,30 @@ public final class SimuRailBridge {
             return false;
         }
         try {
+            double x = pos.getX() + 0.5;
+            double z = pos.getZ() + 0.5;
+            double y = pos.getY();
             Object[] found = edgeAndPair(level, pos);
-            if (found == null) {
-                // Alone on its edge: nothing here to move and nothing to split.
-                return true;
+            if (found != null && found[1] instanceof net.createmod.catnip.data.Couple<?> couple
+                    && couple.getSecond()
+                    instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second) {
+                net.minecraft.world.phys.Vec3 at = second.getLocation();
+                x = at.x;
+                z = at.z;
+                y = at.y;
             }
-            Object pair = found[1];
-            if (!(pair instanceof net.createmod.catnip.data.Couple<?> couple)
-                    || !(couple.getSecond()
-                    instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
-                return true;
+            for (com.echorbit.railwayengineering.logic.BogeyIndex.Hit hit
+                    : com.echorbit.railwayengineering.logic.BogeyIndex.hits(level)) {
+                double dx = hit.x() - x;
+                double dz = hit.z() - z;
+                if (Math.abs(hit.y() - y) > RAKE_REACH) {
+                    continue;
+                }
+                if (dx * dx + dz * dz <= RAKE_REACH * RAKE_REACH) {
+                    return false;
+                }
             }
-            net.minecraft.world.phys.Vec3 at = second.getLocation();
-            com.echorbit.railwayengineering.logic.rail.BlockSection section =
-                    com.echorbit.railwayengineering.logic.rail.BlockNetwork
-                            .at(level, at.x, at.y, at.z);
-            return section == null
-                    || com.echorbit.railwayengineering.logic.rail.BlockNetwork
-                    .state(level, section.id(), null).cars() == 0;
+            return true;
         } catch (Throwable t) {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
             // Cannot tell, so assume the worst: a repair that waits a second costs nothing, one
@@ -1448,6 +1506,15 @@ public final class SimuRailBridge {
             return false;
         }
     }
+
+    /**
+     * How far from a switch a wheel has to be before the switch may be changed, blocks.
+     *
+     * <p>The same rake length the route layer holds its roads for: close enough that anything on
+     * the approach side is included, wide enough that ordinary work on a stretch of plain line is
+     * not held up.
+     */
+    private static final double RAKE_REACH = 12.0;
 
     /**
      * Turn a switch's node pair round so that its throat is the end the rails walk out from, and say
@@ -1477,6 +1544,9 @@ public final class SimuRailBridge {
             return false;
         }
         if (switchServesTravel(level, pos)) {
+            // Already the way round the rails need: settle it so that nothing - this layer or the
+            // machine beside the points - turns it later.
+            settle(level, pos);
             return true;
         }
         if (!flipAllowed(level, pos)) {
@@ -1505,6 +1575,7 @@ public final class SimuRailBridge {
             noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
             if (switchServesTravel(level, pos)) {
+                settle(level, pos);
                 return true;
             }
             locationSetter.invoke(point, pair, was);
