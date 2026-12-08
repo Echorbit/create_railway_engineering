@@ -470,10 +470,14 @@ public final class ProbeCommand {
                 break;
             }
             String line = String.format(Locale.ROOT,
-                    "  %s -> point %s ahead=%6.1f off=%5.1f bound=%s listed=%s target=%d"
-                            + " actual=%d road=%s agrees=%s %s",
+                    "  %s -> point %s d=%5.1f chosen=%s ahead=%6.1f off=%5.1f bound=%s listed=%s"
+                            + " target=%d actual=%d road=%s agrees=%s %s",
                     audit.machine().toShortString(),
                     audit.point() == null ? "none" : audit.point().toShortString(),
+                    audit.point() == null ? -1.0 : Math.sqrt(
+                            Math.pow(audit.point().getX() - audit.machine().getX(), 2)
+                                    + Math.pow(audit.point().getZ() - audit.machine().getZ(), 2)),
+                    Boolean.TRUE.equals(chosenAt(level, audit.machine())) ? "yes" : "no",
                     audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                     audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
                     roadText(audit.road()), audit.verdict(),
@@ -498,12 +502,57 @@ public final class ProbeCommand {
             if (written++ >= SWITCH_LINES) {
                 break;
             }
-            String line = String.format(Locale.ROOT, "  turnout %s along=%6.1f machine=%s",
+            String line = String.format(Locale.ROOT, "  turnout %s along=%6.1f machine=%s%s",
                     turnout.point().toShortString(), turnout.along(),
-                    turnout.driven() ? "yes" : "NO");
+                    turnout.driven() ? "yes" : "NO", nearestMachine(level, turnout.point()));
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
+    }
+
+    /**
+     * Whether the machine at this position drives a switch a player pointed at, or null when there
+     * is no machine there.
+     *
+     * <p><b>The one field that explains an impossible binding.</b> A chosen switch is exempt from the
+     * reach a sweep obeys, deliberately, so a machine can legitimately report a switch eleven blocks
+     * away. Without this column that reads as a reach bug and sends the reader looking at the sweep,
+     * which was never the part that bound it.
+     */
+    private static Boolean chosenAt(Level level, BlockPos pos) {
+        BlockEntity be = level.getBlockEntity(pos);
+        return be instanceof PointMachineBlockEntity machine ? machine.chosen() : null;
+    }
+
+    /**
+     * The machine nearest a turnout, as a suffix naming it and its distance, or empty when none.
+     *
+     * <p>A turnout reported as driven by nobody answers "is there a machine near it" - and the useful
+     * next question is "how near, and what is that machine driving instead". Both are one line here.
+     * Beyond the cutoff the machine is not a candidate at all and naming it would only be noise.
+     */
+    private static String nearestMachine(Level level, BlockPos point) {
+        PointMachineBlockEntity best = null;
+        BlockPos bestPos = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Map.Entry<BlockPos, PointMachineBlockEntity> entry
+                : PointMachineIndex.all(level).entrySet()) {
+            double dx = entry.getKey().getX() - point.getX();
+            double dz = entry.getKey().getZ() - point.getZ();
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = entry.getValue();
+                bestPos = entry.getKey();
+            }
+        }
+        if (best == null || bestDistance > 24) {
+            return "";
+        }
+        BlockPos drives = best.switchPos();
+        return String.format(Locale.ROOT, "  near=%s@%4.1f drives=%s",
+                bestPos.toShortString(), bestDistance,
+                drives == null ? "none" : drives.toShortString());
     }
 
     /**

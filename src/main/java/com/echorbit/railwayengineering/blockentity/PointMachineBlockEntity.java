@@ -124,6 +124,18 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     /**
+     * Whether the switch it drives was pointed at by a player or copied with a blueprint, rather
+     * than found by the sweep.
+     *
+     * <p>Carried to the diagnostics because it is the one field that explains a machine bound to a
+     * switch eleven blocks away: a choice is exempt from the reach the sweep obeys, and nothing else
+     * in the panel or the trace says so.
+     */
+    public boolean chosen() {
+        return explicit;
+    }
+
+    /**
      * Take the switch the player chose with the item, before the block was ever placed.
      *
      * <p><b>No reach test, one existence test.</b> The choice is the strongest evidence there is

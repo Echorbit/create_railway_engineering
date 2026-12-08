@@ -406,25 +406,81 @@ public final class PointMachineIndex {
     private static final double ROAD_REACH = 1.5;
 
     /**
+     * How far a road's far end may stand from the plan and still be the road the plan takes.
+     *
+     * <p>One block rather than a fraction, because the two ends of the measurement round differently:
+     * the graph keeps an exact node position, while a plan point built from the same node may have
+     * been reduced to its block corner - a difference of up to half a block on each axis, which the
+     * diagonal turns into about 0.7. A road the plan does not take is off the line by more than that
+     * on any edge long enough to hold a switch, and the margin below is what separates the two when
+     * it is not.
+     */
+    private static final double ROAD_ON_LINE = 1.0;
+
+    /**
+     * How much nearer one road's far end has to be than the next one's before it is believed.
+     *
+     * <p>On a short edge the two branches of a turnout leave at a small angle and their far ends can
+     * both sit close to the line. Below this margin the measurement cannot tell them apart, and the
+     * answer is "no road" - a machine that does nothing and says so, rather than one that throws the
+     * points at whichever branch happened to round smaller.
+     */
+    private static final double ROAD_MARGIN = 0.35;
+
+    /**
+     * How far off the plan's own direction a road may leave and still be the road the plan takes.
+     *
+     * <p>Four degrees, against a branch angle of six to twelve. The plan stays on the road it takes,
+     * so a correct road is a fraction of a degree out - what is left is the node's rounding and the
+     * plan's own sampling. A branch that is not taken leaves at the turnout's angle, which no
+     * rounding produces.
+     */
+    private static final double ROAD_ANGLE_SURE = 4.0;
+
+    /**
+     * How much sharper one road's angle has to be than the next one's before it is believed.
+     *
+     * <p>The two branches of a short turnout can be four degrees apart in this measurement, and
+     * between them there is nothing to choose from. Three degrees leaves that case unanswered rather
+     * than answered wrongly, which is the whole point of measuring angles at all.
+     */
+    private static final double ROAD_ANGLE_MARGIN = 3.0;
+
+    /**
      * Which of a switch's three roads the plan runs through where the train meets the switch, or -1
-     * when the plan runs through none of them.
+     * when the plan runs through none of them, or through two of them so nearly alike that telling
+     * them apart would be a guess.
      *
-     * <p><b>Compared by position, not by angle.</b> The previous rule took the plan's tangent at the
-     * switch and picked the road whose direction was closest to it. Both ends of that comparison were
-     * wrong - the direction was measured from the switch's block, four blocks off its own rails, and
-     * to a node read as a floored corner - and the resulting error was larger than the angle between
-     * the roads themselves. Worse, it was unstable: the tangent turns a few degrees per ten blocks,
-     * so the same machine with the same points reported "against" at one mileage and "for" two blocks
-     * later. An answer that changes without anything moving cannot be a safety check.
+     * <p><b>What the switch itself means by a road.</b> SimuRail's {@code selectTarget} is handed the
+     * edges leaving a node and answers with the one whose far node equals {@code getCurrentExit()},
+     * which is the node held in {@code straightExit}, {@code leftExit} or {@code rightExit} for the
+     * latched state. So a road is a <i>node</i>, all three of them lie ahead of the turnout, and the
+     * question this method answers is which of those three nodes the plan is about to run through.
      *
-     * <p>Here each road is a position, the plan is a line built from those same positions, and the
-     * question is which road's far end the plan actually reaches. The right one is on the line; the
-     * other two diverge. Same input, same answer, every time.
+     * <p><b>Measured as the distance from that node to the line, not as a mileage.</b> The plan is
+     * built from the same nodes the roads end at, so the road the train takes has its far end
+     * <i>on</i> the plan - a distance of about zero, with only the rounding in a stored node to
+     * allow for. A road the plan does not take ends somewhere else, and stands off the line by
+     * however far the branch has opened out over the edge: about a block on an eight-block edge at a
+     * twelve degree branch, less on a short edge.
+     *
+     * <p><b>Why not the mileage that used to decide this.</b> Comparing each far end's mileage with
+     * the switch's own answered "which far end projects nearest the switch", and on a short edge the
+     * two branches of a turnout both project within a block of it: the right-hand road's end could
+     * project nearer than the left-hand one the plan actually takes, and the machine was commanded
+     * to the right-hand road. On a turnout that has only straight and left laid, the write is then
+     * refused by {@code validateState} and the points stay where they were - the field report of
+     * "locked: right, points: straight" that never changes, with a plan drawn through the left-hand
+     * road.
+     *
+     * <p><b>And an answer that is not sure is no answer.</b> Two far ends within {@link #ROAD_MARGIN}
+     * of each other cannot be told apart by this measurement, and picking the nearer one would be
+     * guessing with a train. The machine is then told nothing, and the run stops at the turnout
+     * rather than taking a branch nobody chose.
      *
      * @param point the switch block
-     * @param at    mileage where the plan passes this switch; a loop meets a switch twice and the two
-     *              passages can take different roads, so the road is chosen for the passage asked
-     *              about rather than for whichever happens to be nearer
+     * @param at    mileage where the plan passes this switch; kept for the callers that name the
+     *              passage a loop meets the switch by, and no longer part of the answer
      */
     public static int roadOnPlan(Level level, BlockPos point, AutoPilot pilot, double at) {
         if (level == null || point == null || pilot == null) {
@@ -440,29 +496,124 @@ public final class PointMachineIndex {
         // blocks off the line answered with the road whose far end rejoined the line, the machine
         // was commanded to that road, and the run closed its own road and stopped for a switch it
         // was never going to cross. That was the six-second hold in the record.
-        double[] centre = SimuRailBridge.switchCentre(level, point);
-        if (centre != null && pilot.locate(centre[0], centre[1]).off() > TURNOUT_REACH) {
+        if (!switchOnPlan(level, point, pilot)) {
             return -1;
         }
+        double[] centre = SimuRailBridge.switchCentre(level, point);
+        double dirX = 0;
+        double dirZ = 0;
+        if (centre != null) {
+            AutoPilot.Fix here = pilot.locate(centre[0], centre[1]);
+            dirX = here.dirX();
+            dirZ = here.dirZ();
+        }
         int best = -1;
-        double bestGap = Double.MAX_VALUE;
+        double bestOff = Double.MAX_VALUE;
+        double secondOff = Double.MAX_VALUE;
+        double[] offs = new double[ends.length];
+        double[] angles = new double[ends.length];
         for (int road = 0; road < ends.length; road++) {
             double[] end = ends[road];
             if (end == null) {
                 continue;
             }
-            // A road end lies on the plan exactly where the train will run through it, so the
-            // passage to compare against is the one nearest this switch's own mileage - not merely
-            // the first one ahead, which on a loop would be the other passage.
+            double roadOff = Double.MAX_VALUE;
+            // The nearest passage is the one being asked about: a loop meets the same road twice
+            // and the two passages are different mileages on the same line.
             for (AutoPilot.Fix fix : pilot.locateAll(end[0], end[1], ROAD_REACH)) {
-                double gap = Math.abs(fix.along() - at);
-                if (gap < bestGap) {
-                    bestGap = gap;
-                    best = road;
+                if (fix.off() < roadOff) {
+                    roadOff = fix.off();
                 }
             }
+            if (roadOff == Double.MAX_VALUE) {
+                // No part of this road's far end is near the plan: the plan does not take it.
+                continue;
+            }
+            offs[road] = roadOff;
+            angles[road] = angleOffPlan(pilot, centre, end, dirX, dirZ);
+            if (roadOff < bestOff) {
+                secondOff = bestOff;
+                bestOff = roadOff;
+                best = road;
+            } else if (roadOff < secondOff) {
+                secondOff = roadOff;
+            }
         }
-        return best;
+        if (best < 0 || bestOff > ROAD_ON_LINE) {
+            return -1;
+        }
+        if (secondOff - bestOff >= ROAD_MARGIN) {
+            return best;
+        }
+        // Two roads lie about as close to the line as each other. On a long edge that cannot happen
+        // with two real branches, so the pair is either the same node in two slots or a pair of short
+        // branches: the angle from the turnout to each far end against the plan's own direction
+        // separates them, because a branch leaves at six to twelve degrees and the plan stays on its
+        // own road. Only when the angles are also close is the answer withheld.
+        int sharpest = -1;
+        double least = Double.MAX_VALUE;
+        double nextLeast = Double.MAX_VALUE;
+        for (int road = 0; road < ends.length; road++) {
+            if (offs[road] <= 0 || angles[road] < 0) {
+                continue;
+            }
+            if (angles[road] < least) {
+                nextLeast = least;
+                least = angles[road];
+                sharpest = road;
+            } else if (angles[road] < nextLeast) {
+                nextLeast = angles[road];
+            }
+        }
+        if (sharpest < 0 || least > ROAD_ANGLE_SURE || nextLeast - least < ROAD_ANGLE_MARGIN) {
+            return -1;
+        }
+        return sharpest;
+    }
+
+    /**
+     * How far a road leaves the plan's own direction, in degrees; -1 when it cannot be measured.
+     *
+     * <p><b>From the turnout, not from the switch block.</b> The centre is the midpoint of the node
+     * pair the turnout was laid between, which is the point the three roads actually diverge from;
+     * the block stands beside the sleepers, several blocks out, and measuring a six-degree branch
+     * from there produced more error than signal. The plan's direction is read at that same centre,
+     * so both vectors start at the same place.
+     */
+    private static double angleOffPlan(AutoPilot pilot, double[] centre, double[] end,
+                                       double dirX, double dirZ) {
+        if (centre == null || end == null) {
+            return -1;
+        }
+        double planLength = Math.sqrt(dirX * dirX + dirZ * dirZ);
+        double dx = end[0] - centre[0];
+        double dz = end[1] - centre[1];
+        double roadLength = Math.sqrt(dx * dx + dz * dz);
+        if (planLength < 1e-6 || roadLength < 1e-6) {
+            return -1;
+        }
+        double cos = (dx * dirX + dz * dirZ) / (roadLength * planLength);
+        cos = Math.max(-1.0, Math.min(1.0, cos));
+        return Math.toDegrees(Math.acos(cos));
+    }
+
+    /**
+     * Whether the plan runs over a switch's own points at all, regardless of which road it takes.
+     *
+     * <p>The turnout is a position - the midpoint of the node pair it was laid between - and a plan
+     * that is not within {@link #TURNOUT_REACH} of it does not cross it. Asked separately from
+     * {@link #roadOnPlan} because the two answers are used differently: "not my switch" is a machine
+     * the controller ignores, while "my switch, road unknown" is one it has to hold the train for.
+     */
+    public static boolean switchOnPlan(Level level, BlockPos point, AutoPilot pilot) {
+        if (level == null || point == null || pilot == null) {
+            return false;
+        }
+        double[] centre = SimuRailBridge.switchCentre(level, point);
+        if (centre == null) {
+            return false;
+        }
+        return pilot.locate(centre[0], centre[1]).off() <= TURNOUT_REACH;
     }
 
     /**
@@ -602,6 +753,23 @@ public final class PointMachineIndex {
             // actually run through. It is not this train's switch and is not counted; the turnouts
             // sweep is what names a turnout the plan does cross with nobody driving it.
             if (road < 0) {
+                // <b>Unless the plan does run over its points.</b> Then the switch is this train's
+                // and the road could not be told: two branches too nearly alike to separate, or a
+                // node that could not be read. That is not a reason to call the road open - a train
+                // sent through points set for a branch nobody chose is the failure this whole layer
+                // exists to prevent - so it is counted against, with no road named, and the train
+                // stops at the turnout instead of guessing with it.
+                if (!switchOnPlan(level, machine.switchPos(), pilot)) {
+                    continue;
+                }
+                total++;
+                against++;
+                if (first == null) {
+                    first = sample.pos();
+                    firstAhead = sample.along() - from;
+                    firstTarget = -1;
+                    firstActual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+                }
                 continue;
             }
             total++;

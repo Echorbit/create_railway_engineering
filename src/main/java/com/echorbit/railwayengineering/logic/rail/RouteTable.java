@@ -229,8 +229,13 @@ public final class RouteTable {
             // and comparing against it would refuse a road that is free right now.
             for (Setting taken : next(entry.getValue().settings(), entry.getValue().along())
                     .values()) {
+                // A setting of -1 is "this route crosses the points and has no opinion"; it clears a
+                // lock rather than claiming a road, and cannot conflict with anybody's.
+                if (taken.target() < 0) {
+                    continue;
+                }
                 Setting mine = wanted.get(taken.machine());
-                if (mine != null && mine.target() != taken.target()) {
+                if (mine != null && mine.target() >= 0 && mine.target() != taken.target()) {
                     return true;
                 }
             }
@@ -256,7 +261,11 @@ public final class RouteTable {
                 continue;
             }
             Setting held = live.get(setting.machine());
-            if (held == null || setting.at() < held.at()) {
+            // A named road outranks "no opinion" for the same machine: a loop can cross a turnout
+            // once where the road is known and once where it is not, and clearing the lock because
+            // the second passage could not be resolved would throw away the first one's answer.
+            if (held == null || setting.at() < held.at()
+                    || (setting.target() >= 0 && held.target() < 0)) {
                 live.put(setting.machine(), setting);
             }
         }
@@ -302,6 +311,15 @@ public final class RouteTable {
             }
             int target = PointMachineIndex.roadOnPlan(level, point, pilot, sample.along());
             if (target < 0) {
+                // <b>This plan does run over these points and could not say which road it takes.</b>
+                // Two branches too nearly alike to separate, or a node that could not be read. The
+                // machine's old lock is cleared - a lock held for the last plan is the panel saying
+                // "this switch is working for right-hand road" while the route has no such opinion -
+                // and the running check counts the turnout against the train, which is what stops it
+                // at the switch instead of letting it take a branch nobody chose.
+                if (PointMachineIndex.switchOnPlan(level, point, pilot)) {
+                    out.add(new Setting(sample.pos(), -1, sample.along()));
+                }
                 continue;
             }
             out.add(new Setting(sample.pos(), target, sample.along()));
