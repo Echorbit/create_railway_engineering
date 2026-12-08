@@ -2097,7 +2097,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             // Renewed behind the block claims, so the whole route keeps the long lease rather than
             // only the stretch within braking distance. A lapsed route is taken again below.
             if (routeState == ROUTE_HELD
-                    && !RouteTable.renew(level, worldPosition, mine, pilot.along())) {
+                    && !RouteTable.renew(level, worldPosition, mine, pilot)) {
                 routeState = ROUTE_BLOCKED;
                 routeBlock = 0;
                 routeSections = 0;

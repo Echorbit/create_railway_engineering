@@ -170,36 +170,17 @@ public final class PointMachineIndex {
                 if (!seen.add(pos) || !level.isLoaded(pos) || Math.abs(pos.getY() - y) > TURNOUT_BAND) {
                     continue;
                 }
-                // The rails, not the box: the box is four blocks off its own track, and a plan is a
-                // line on the track.
-                double[] rails = SimuRailBridge.switchRails(level, pos);
-                double railX = rails == null ? pos.getX() + 0.5 : rails[0];
-                double railZ = rails == null ? pos.getZ() + 0.5 : rails[2];
-                if (rails != null) {
-                    AutoPilot.Fix first = pilot.locate(rails[0], rails[1]);
-                    AutoPilot.Fix second = pilot.locate(rails[2], rails[3]);
-                    if (second.off() < first.off()) {
-                        railX = rails[2];
-                        railZ = rails[3];
-                        first = second;
-                    }
-                    if (first.off() > TURNOUT_REACH) {
-                        continue;
-                    }
-                    if (first.along() < from || first.along() > to) {
-                        continue;
-                    }
-                    out.add(new Turnout(pos, first.along(), driven.contains(pos)));
+                // The whole stretch of track the turnout joins, not one point of it. A switch stands
+                // at the middle of an edge whose length is not fixed, and on a long or sharply
+                // curved edge the middle can stand well off a plan that only touches the rails at
+                // one end. Measured at the middle alone, such a turnout was "not on this plan" -
+                // while the sweep in the other method, reading an end, found it and said it was
+                // driven. The two answers have to be one answer: it is the same question.
+                double[] rail = trackOnPlan(level, pilot, pos, from, to);
+                if (rail == null) {
                     continue;
                 }
-                if (!level.isLoaded(pos) || !SimuRailBridge.isSwitchAt(level, pos)) {
-                    continue;
-                }
-                AutoPilot.Fix fix = pilot.locate(railX, railZ);
-                if (fix.off() > TURNOUT_REACH || fix.along() < from || fix.along() > to) {
-                    continue;
-                }
-                out.add(new Turnout(pos, fix.along(), driven.contains(pos)));
+                out.add(new Turnout(pos, rail[1], driven.contains(pos)));
             }
         }
         out.sort(java.util.Comparator.comparingDouble(Turnout::along));
@@ -479,8 +460,9 @@ public final class PointMachineIndex {
      * rather than taking a branch nobody chose.
      *
      * @param point the switch block
-     * @param at    mileage where the plan passes this switch; kept for the callers that name the
-     *              passage a loop meets the switch by, and no longer part of the answer
+     * @param at    mileage where the plan passes this switch; a loop meets a switch twice and the
+     *              two passages can take different roads, so the road is chosen for the passage
+     *              asked about rather than for whichever happens to be nearer
      */
     public static int roadOnPlan(Level level, BlockPos point, AutoPilot pilot, double at) {
         if (level == null || point == null || pilot == null) {
@@ -502,7 +484,18 @@ public final class PointMachineIndex {
         double[] centre = SimuRailBridge.switchCentre(level, point);
         double dirX = 0;
         double dirZ = 0;
-        if (centre != null) {
+        // <b>The direction of the passage being asked about, not of the nearest one.</b> A loop meets
+        // the same turnout at two mileages, and the two passages can want opposite roads. Reading the
+        // plan's direction at whatever point on the whole plan happens to be nearest the turnout
+        // answers for only one of them, so both passages were given the same road - the second one
+        // arrived at points set for the first, took the other branch, and the train was off its plan
+        // a few blocks on. The caller knows which passage it is asking about; this reads there.
+        if (Double.isFinite(at) && at >= 0) {
+            double[] here = pilot.tangent(at);
+            dirX = here[0];
+            dirZ = here[1];
+        }
+        if (dirX == 0 && dirZ == 0 && centre != null) {
             AutoPilot.Fix here = pilot.locate(centre[0], centre[1]);
             dirX = here.dirX();
             dirZ = here.dirZ();
@@ -518,10 +511,14 @@ public final class PointMachineIndex {
                 continue;
             }
             double roadOff = Double.MAX_VALUE;
-            // The nearest passage is the one being asked about: a loop meets the same road twice
-            // and the two passages are different mileages on the same line.
+            double passageGap = Double.MAX_VALUE;
+            // The passage being asked about: the one whose mileage is nearest {@code at}. A road end
+            // can be beside the plan twice - a loop's two passes - and taking the closer of the two
+            // would answer with the wrong pass just as readily.
             for (AutoPilot.Fix fix : pilot.locateAll(end[0], end[1], ROAD_REACH)) {
-                if (fix.off() < roadOff) {
+                double gap = Math.abs(fix.along() - at);
+                if (gap < passageGap) {
+                    passageGap = gap;
                     roadOff = fix.off();
                 }
             }
@@ -598,22 +595,103 @@ public final class PointMachineIndex {
     }
 
     /**
-     * Whether the plan runs over a switch's own points at all, regardless of which road it takes.
+     * How far the track a turnout joins stands from the plan, and where along the plan it is.
      *
-     * <p>The turnout is a position - the midpoint of the node pair it was laid between - and a plan
-     * that is not within {@link #TURNOUT_REACH} of it does not cross it. Asked separately from
-     * {@link #roadOnPlan} because the two answers are used differently: "not my switch" is a machine
-     * the controller ignores, while "my switch, road unknown" is one it has to hold the train for.
+     * <p><b>A turnout is a stretch of rails, not a coordinate.</b> The switch stands in the middle
+     * of an edge - a piece of track that can be eight blocks long, or forty, and on a curve its
+     * middle is off the chord by several blocks. Asking only about the middle therefore answers
+     * "not on this plan" for a turnout the plan runs straight over: the plan meets the rails at the
+     * near end of the edge and leaves at the curve, and the midpoint between them is not on either.
+     *
+     * <p>Every caller that has to decide "is this switch mine" reads this one answer: the running
+     * check, the route being granted, the sweep for undriven turnouts, and the audit. Two of them
+     * disagreeing is not a cosmetic problem - the sweep would find a turnout, call it driven, and
+     * say the road is open, while the running check filed the same switch under "not mine" and
+     * never asked whether its points were set. The train then went through points nobody had
+     * thrown, took whichever road they happened to lie in, and left its plan a few blocks later.
+     * One question, one answer.
+     *
+     * <p>Sampled along the edge rather than tested at its ends: a plan that clips the middle of a
+     * long edge is a turnout this train crosses, and neither end would see it. Nine samples is
+     * enough for a forty-block edge (reach is two and a half) and costs a walk of the plan each.
+     *
+     * @return {@code {distance off the plan, mileage on the plan}}, or null when the plan is
+     *         nowhere near and the switch cannot be asked about at all
+     */
+    public static double[] trackOnPlan(Level level, AutoPilot pilot, BlockPos point) {
+        return trackOnPlan(level, pilot, point, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * The same answer, restricted to the stretch of the plan the caller cares about.
+     *
+     * <p>A loop meets one turnout at two mileages, and both are genuinely on the plan. The sweep for
+     * undriven turnouts walks a window ahead of the train, so it has to be told about the passage in
+     * that window and not about the far one - a turnout two hundred blocks behind is not a reason to
+     * stop. Asking the whole plan and filtering afterwards would answer with whichever passage
+     * happened to be nearer, which on a tight loop can be the wrong one.
+     *
+     * @param from lowest mileage that counts, inclusive
+     * @param to   highest mileage that counts, inclusive
+     * @return {@code {distance off the plan, mileage on the plan}} for the nearest qualifying
+     *         passage, or null when no passage of these rails is within reach inside the window
+     */
+    public static double[] trackOnPlan(Level level, AutoPilot pilot, BlockPos point,
+                                       double from, double to) {
+        if (level == null || point == null || pilot == null) {
+            return null;
+        }
+        double[] rails = SimuRailBridge.switchRails(level, point);
+        if (rails != null) {
+            double bestOff = Double.MAX_VALUE;
+            double bestAlong = 0;
+            boolean found = false;
+            for (int i = 0; i <= TRACK_SAMPLES; i++) {
+                double t = i / (double) TRACK_SAMPLES;
+                double x = rails[0] + (rails[2] - rails[0]) * t;
+                double z = rails[1] + (rails[3] - rails[1]) * t;
+                // Every passage of this sample, then the window: a sample can lie beside the plan
+                // twice, and only the one the caller asked about may answer.
+                for (AutoPilot.Fix fix : pilot.locateAll(x, z, TURNOUT_REACH)) {
+                    if (fix.along() < from || fix.along() > to) {
+                        continue;
+                    }
+                    if (fix.off() < bestOff) {
+                        bestOff = fix.off();
+                        bestAlong = fix.along();
+                        found = true;
+                    }
+                }
+            }
+            return found ? new double[]{bestOff, bestAlong} : null;
+        }
+        // No rails readable: fall back to the middle of the pair, then to the block itself, so a
+        // switch whose node pair cannot be read still answers with something rather than vanishing.
+        double[] centre = SimuRailBridge.switchCentre(level, point);
+        double x = centre == null ? point.getX() + 0.5 : centre[0];
+        double z = centre == null ? point.getZ() + 0.5 : centre[1];
+        AutoPilot.Fix fix = pilot.locate(x, z);
+        if (fix.off() > TURNOUT_REACH || fix.along() < from || fix.along() > to) {
+            return null;
+        }
+        return new double[]{fix.off(), fix.along()};
+    }
+
+    /** Samples taken along a turnout's edge when asking how far it stands from the plan. */
+    private static final int TRACK_SAMPLES = 8;
+
+    /**
+     * Whether the plan runs over a switch's own rails at all, regardless of which road it takes.
+     *
+     * <p>The rails are the edge the turnout joins (see {@link #trackOnPlan}), and a plan that is
+     * not within {@link #TURNOUT_REACH} of them anywhere does not cross it. Asked separately from
+     * {@link #roadOnPlan} because the two answers are used differently: "not my switch" is a
+     * machine the controller ignores, while "my switch, road unknown" is one it has to hold the
+     * train for.
      */
     public static boolean switchOnPlan(Level level, BlockPos point, AutoPilot pilot) {
-        if (level == null || point == null || pilot == null) {
-            return false;
-        }
-        double[] centre = SimuRailBridge.switchCentre(level, point);
-        if (centre == null) {
-            return false;
-        }
-        return pilot.locate(centre[0], centre[1]).off() <= TURNOUT_REACH;
+        double[] rail = trackOnPlan(level, pilot, point);
+        return rail != null && rail[0] <= TURNOUT_REACH;
     }
 
     /**

@@ -155,21 +155,29 @@ public final class RouteTable {
      * track rebuilds the partition and renumbers it, and a route renewing yesterday's numbers would
      * be holding somebody else's block while its own went free.
      *
-     * <p>The points are driven again here as well, because at grant time a switch far down a long
-     * route is usually in a chunk nobody has loaded yet and cannot be told anything. Renewing is the
-     * pass that catches it as the train approaches - the machine skips a switch already in position,
-     * so this costs one block lookup per switch per renewal and writes nothing when there is nothing
-     * to write.
+     * <p><b>The switches are re-resolved too, and that is not an optimisation.</b> A route is
+     * granted in one pass over the machines that exist <i>at that moment</i>, and a switch two
+     * hundred blocks down the line usually stands in a chunk nobody has loaded: its block entity has
+     * never been created, so it is in no register, so it is in no setting. Freezing that list meant
+     * such a switch was never driven for the whole run - the train arrived at points that had never
+     * been thrown, took whichever road they happened to lie in, and was declared off its plan a few
+     * blocks later. The list has to be rebuilt as the train approaches, from the machines that are
+     * loaded now.
+     *
+     * <p><b>But a road once resolved is not thrown away for want of a reading.</b> Rebuilding can
+     * fail to name a road on a tick where the geometry is momentarily unreadable, and obeying that
+     * would release the lock on points the train is about to cross. So a fresh {@code -1} is filled
+     * in from the road this machine was already given for the same passage, and only a freshly
+     * resolved road replaces a resolved one. "No opinion" never overwrites an opinion.
      *
      * @param level the level the train is in
      * @param seat  the unit renewing
      * @param mine  every car of the train
-     * @param along where the train is on the plan, so a machine passed twice is driven for the
-     *              passage still ahead rather than for the one behind
+     * @param pilot the plan, read for geometry and for where the train has got to
      * @return whether the hold still exists; false once it has lapsed
      */
-    public static boolean renew(Level level, BlockPos seat, Set<UUID> mine, double along) {
-        if (level == null || seat == null) {
+    public static boolean renew(Level level, BlockPos seat, Set<UUID> mine, AutoPilot pilot) {
+        if (level == null || seat == null || pilot == null) {
             return false;
         }
         Map<BlockPos, Held> holds = HOLDS.get(level.dimension());
@@ -183,10 +191,65 @@ public final class RouteTable {
             return false;
         }
         BlockNetwork.hold(level, mine, BlockNetwork.sectionsOf(level, held.path()), LEASE);
-        apply(level, held.settings(), along);
-        holds.put(seat, new Held(held.path(), held.settings(), now + LEASE, along));
+        List<Setting> settings = settled(settings(level, pilot), held.settings(), pilot.along());
+        apply(level, settings, pilot.along());
+        holds.put(seat, new Held(held.path(), settings, now + LEASE, pilot.along()));
         return true;
     }
+
+    /**
+     * A freshly resolved list with last pass's answers kept wherever this pass had none.
+     *
+     * <p>The two lists are for the same plan, so a machine appearing in both is the same passage and
+     * the older answer is a reading that succeeded. A machine that is new takes the fresh answer,
+     * whatever it is - including "no opinion", which is how a turnout that cannot be resolved stops
+     * the train instead of being quietly absent.
+     *
+     * <p><b>And a machine this pass did not look at is not a machine that no longer matters.</b> The
+     * fresh list starts from the train's own mileage, so the switch it is standing on drops out of it
+     * the moment its centre is a fraction past - while the passage is still under the wheels and the
+     * points still have to be held. Those are carried over from the previous pass until the train has
+     * actually cleared them.
+     */
+    private static List<Setting> settled(List<Setting> fresh, List<Setting> previous, double along) {
+        if (previous.isEmpty()) {
+            return fresh;
+        }
+        List<Setting> out = new ArrayList<>(fresh.size() + previous.size());
+        java.util.Set<BlockPos> named = new java.util.HashSet<>();
+        for (Setting now : fresh) {
+            named.add(now.machine());
+            Setting older = samePassage(previous, now);
+            out.add(now.target() < 0 && older != null && older.target() >= 0
+                    ? new Setting(now.machine(), older.target(), now.at())
+                    : now);
+        }
+        for (Setting was : previous) {
+            if (named.contains(was.machine()) || was.at() + PASSED < along) {
+                continue;
+            }
+            out.add(was);
+        }
+        return List.copyOf(out);
+    }
+
+    /** The answer the previous pass gave this machine for the same passage, or null. */
+    private static Setting samePassage(List<Setting> previous, Setting now) {
+        for (Setting was : previous) {
+            if (was.machine().equals(now.machine()) && Math.abs(was.at() - now.at()) < SAME_PASSAGE) {
+                return was;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * How near in mileage two settings must be to be the same passage of the same machine, blocks.
+     *
+     * <p>A block: the plan is the same plan on every renewal, so the mileage of a switch moves only
+     * by the rounding of a projection, never by a switch's own length.
+     */
+    private static final double SAME_PASSAGE = 1.0;
 
     /**
      * Give the line back.
@@ -381,6 +444,29 @@ public final class RouteTable {
         Map<BlockPos, List<Integer>> out = new HashMap<>();
         for (Map.Entry<BlockPos, Held> entry : holds.entrySet()) {
             out.put(entry.getKey(), BlockNetwork.sectionsOf(level, entry.getValue().path()));
+        }
+        return out;
+    }
+
+    /**
+     * Every held route's switch settings, for the probe command; keyed by the seat that holds it.
+     *
+     * <p><b>The list is the thing to look at when a train takes the wrong road.</b> A switch that is
+     * missing from it was never driven - not "driven wrongly" - and the difference decides whether
+     * the fault is in the geometry or in who was loaded when the route was granted. It is also the
+     * only view of {@code -1} settings, which are a turnout the route crosses and cannot name: the
+     * machine is told nothing and the running check stops the train there.
+     */
+    public static Map<BlockPos, List<Setting>> points(Level level) {
+        Map<BlockPos, Held> holds = level == null ? null : HOLDS.get(level.dimension());
+        if (holds == null) {
+            return Map.of();
+        }
+        long now = level.getGameTime();
+        holds.entrySet().removeIf(entry -> entry.getValue().until() <= now);
+        Map<BlockPos, List<Setting>> out = new HashMap<>();
+        for (Map.Entry<BlockPos, Held> entry : holds.entrySet()) {
+            out.put(entry.getKey(), entry.getValue().settings());
         }
         return out;
     }

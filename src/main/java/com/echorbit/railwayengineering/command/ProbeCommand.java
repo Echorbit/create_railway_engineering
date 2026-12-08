@@ -387,6 +387,22 @@ public final class ProbeCommand {
             src.sendSuccess(() -> Component.literal(entry.getKey().toShortString() + " -> "
                     + (ids.isEmpty() ? "no blocks" : ids)), false);
         }
+        // And the switches this route was resolved to hold, in plan order. A switch missing from
+        // this list was never driven for the run at all - the failure behind a train taking a road
+        // nobody chose - while a "road=?" entry is one the route crosses and could not name, which
+        // stops the train at the points rather than letting it guess.
+        Map<BlockPos, List<RouteTable.Setting>> points = RouteTable.points(level);
+        for (Map.Entry<BlockPos, List<RouteTable.Setting>> entry : points.entrySet()) {
+            List<RouteTable.Setting> settings = new java.util.ArrayList<>(entry.getValue());
+            settings.sort(java.util.Comparator.comparingDouble(RouteTable.Setting::at));
+            src.sendSuccess(() -> Component.literal(entry.getKey().toShortString()
+                    + " switches: " + settings.size()), false);
+            for (RouteTable.Setting setting : settings) {
+                String line = String.format(Locale.ROOT, "  %s road=%s at=%6.1f",
+                        setting.machine().toShortString(), roadText(setting.target()), setting.at());
+                src.sendSuccess(() -> Component.literal(line), false);
+            }
+        }
         return held.isEmpty() ? 0 : 1;
     }
 
