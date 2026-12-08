@@ -425,6 +425,18 @@ public final class RouteTable {
     private static void apply(Level level, List<Setting> settings, AutoPilot pilot) {
         double along = pilot.along();
         for (Setting setting : next(settings, along).values()) {
+            // <b>"No opinion" is not an instruction to let go.</b> A machine keeps its latch, and a
+            // latch is what the whole chain reads: the cab, the lamp, the route's own verdict. A
+            // renewal that could not resolve this switch's road used to write the latch away, and
+            // the machine - correctly - stopped holding the points and stopped serving them. The
+            // next renewal resolved the road again and wrote it back, so the points were released
+            // and re-taken every few ticks, next to a train, and every release was a moment in which
+            // this turnout answered nothing. Points that were thrown for a road stay thrown for it
+            // until somebody asks for a different one - a signal box has never done otherwise - so
+            // the answer that has no road to give leaves the machine alone.
+            if (setting.target() < 0) {
+                continue;
+            }
             // <b>A road under the wheels is not changed.</b> Once the front has reached the points
             // the rest of the rake has still to cross them, and a machine switched in that window
             // sends the leading car down one road and the trailing car down the other - the coupler

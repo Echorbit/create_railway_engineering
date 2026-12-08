@@ -639,6 +639,22 @@ public final class PointMachineIndex {
         if (byPath >= 0) {
             return byPath;
         }
+        // <b>A plan that carries its chain is not guessed at.</b> Membership is the answer; when the
+        // chain names none of the three roads, the honest answer is "no road", not "the road that
+        // happens to pass nearest". The measurement below is kept for the one case it was written
+        // for - a plan decoded without a chain - and it is the case the field run found: the run of
+        // 01:29 had a plan that walks the right-hand road, and the geometry preferred the straight
+        // one, because the other track runs within a block of the line and the distance to it is as
+        // small as the distance to the road the plan takes. The route then wrote "straight" while
+        // the same run's own record printed {@code path=--R}, and the machine put the points where
+        // it was told: the train took the branch against its plan while every lamp was green.
+        //
+        // Falling back to a measurement on an ambiguity this mod has already seen is worse than
+        // admitting it cannot answer: "no road" holds the train at the points, and a train held at
+        // the points is a train that can be looked at. A train sent down the wrong branch is not.
+        if (!pilot.planPath().isEmpty()) {
+            return -1;
+        }
         double[] centre = SimuRailBridge.switchCentre(level, point);
         double dirX = 0;
         double dirZ = 0;

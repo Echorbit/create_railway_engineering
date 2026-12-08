@@ -47,6 +47,20 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     private static final String TAG_EXPLICIT = "switchChosen";
     private static final String TAG_TARGET = "target";
 
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+
+    /**
+     * A road value no look has produced yet, kept apart from {@link #TARGET_NONE}.
+     *
+     * <p>Both are numbers no switch has, and they answer different questions: one is "what have I
+     * seen on the points", the other "what have I been told to hold". A machine that started out
+     * believing it had seen the straight road would report the first road it saw as a change.
+     */
+    private static final int NEVER_SEEN = -2;
+
+    /** How long a machine keeps quiet about the same fault, in ticks: five seconds. */
+    private static final int TOLD_AGAIN = 100;
+
     /**
      * How far from the machine a switch may stand and still be adopted, in blocks.
      *
@@ -99,6 +113,20 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     private boolean explicit;
 
     private int target = TARGET_NONE;
+
+    /**
+     * The road last read off the points, and the switch it was read from.
+     *
+     * <p>Kept so that a set of points which moves without this machine writing to it can be named.
+     * Not saved: a reloaded world has no "before", and a change across a save is not a change a
+     * running train can be told apart from.
+     */
+    private int seenRoad = NEVER_SEEN;
+
+    private BlockPos seenSwitch;
+
+    /** Last tick at which a diagnostic about this switch was written; 0 for "not lately". */
+    private long toldAt;
 
     private int timer;
 
@@ -213,6 +241,16 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             case 1 -> "create_railway_engineering.point_machine.road.left";
             case 2 -> "create_railway_engineering.point_machine.road.right";
             default -> "create_railway_engineering.point_machine.road.none";
+        };
+    }
+
+    /** The same road as a bare word, for a log line the server console has to be readable in. */
+    private static String roadName(int road) {
+        return switch (road) {
+            case 0 -> "straight";
+            case 1 -> "left";
+            case 2 -> "right";
+            default -> "none";
         };
     }
 
@@ -486,10 +524,44 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             return;
         }
         int actual = SimuRailBridge.readSwitchState(level, switchPos);
+        // <b>The points can move without this mod writing to them.</b> SimuRail works out a
+        // switch's three roads from the curvature of the edges leaving its throat, and works them
+        // out again whenever Create gives the edge point a location - which every graph rebuild
+        // does. The same three nodes can come back in different slots (left and right trade places
+        // when the pair is re-attached the other way round, and `validateState` then quietly
+        // rewrites a state whose exit no longer exists), so the blades move while every latch, lamp
+        // and route in this mod still reads "set for the plan". A line here is what separates that
+        // from this mod's own writes, which are logged by the route that made them: without it, a
+        // rake coming apart at a turnout has no entry in the log at all, and the reading of the
+        // record has to guess which of the two had moved the points.
+        if (!switchPos.equals(seenSwitch)) {
+            seenSwitch = switchPos;
+            seenRoad = NEVER_SEEN;
+        }
+        if (seenRoad != NEVER_SEEN && actual != seenRoad && actual != target
+                && level.getGameTime() - toldAt >= TOLD_AGAIN) {
+            toldAt = level.getGameTime();
+            LOGGER.info("[create_railway_engineering] switch {} moved to {} by itself; its roads"
+                            + " were resolved again under it, the latch did not change",
+                    switchPos.toShortString(), roadName(actual));
+        }
+        seenRoad = actual;
         if (actual != target) {
             if (!SimuRailBridge.switchHasExit(level, switchPos, target)) {
-                // The road asked for was never laid. Driving the switch would be corrected back
-                // anyway; saying so is the useful part.
+                // <b>Missing, not merely wrong.</b> The road asked for is not one this turnout has -
+                // either it was never laid, or the roads were resolved again and the same nodes came
+                // back as different roads, in which case a name that meant one branch now means
+                // another. Driving the points on a name that may have changed meaning is how a rake
+                // ends up on two roads, so the machine reports instead. Naming the three roads that
+                // do exist is what tells "this plan wants a branch this turnout has not got" apart
+                // from "the turnout changed its mind while a train was coming".
+                if (level.getGameTime() - toldAt >= TOLD_AGAIN) {
+                    toldAt = level.getGameTime();
+                    LOGGER.info("[create_railway_engineering] switch {} cannot hold {}: it has"
+                                    + " straight={} left={} right={}",
+                            switchPos.toShortString(), roadName(target),
+                            laid(level, 0), laid(level, 1), laid(level, 2));
+                }
                 setLamp(level, PointMachineBlock.LAMP_FAULT);
                 return;
             }
@@ -498,6 +570,11 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         }
         setLamp(level, actual == target ? PointMachineBlock.LAMP_CLEAR
                 : PointMachineBlock.LAMP_FAULT);
+    }
+
+    /** Whether this switch has the named road, as {@code yes}/{@code no}, for a diagnostic line. */
+    private String laid(Level level, int road) {
+        return SimuRailBridge.switchHasExit(level, switchPos, road) ? "yes" : "no";
     }
 
     /**
