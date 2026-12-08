@@ -1040,10 +1040,18 @@ public final class SimuRailBridge {
             }
             int waysFirst = graph.getConnectionsFrom(atFirst).size();
             int waysSecond = graph.getConnectionsFrom(atSecond).size();
-            // The one case turning the pair round fixes: the far end is a dead end of one way, the
-            // near end is the throat. Anything else is a switch off the middle of its edge, which no
-            // amount of reversing can help and which belongs to whoever laid it.
-            if (waysSecond >= 3 || waysFirst < 3) {
+            // <b>Turning helps when one end is a throat and the other is not.</b> Which of the two is
+            // the throat is decided by the node pair, and the pair is derived from the block's
+            // facing - so a turnout whose block faces the far end resolves nothing and hides from
+            // every train. Turning it puts the throat second and, because the position is mirrored
+            // with the pair, at the same time moves the point from {@code position} to
+            // {@code length - position} as seen from the new second node - which is the other half
+            // of the same failure and the reason one turn fixes both.
+            //
+            // When neither end has three ways there is no throat to turn onto: the turnout was laid
+            // between two joints, and no amount of turning makes a block beside plain line into a
+            // junction. That one is reported, not repaired.
+            if (waysSecond >= 3 || Math.max(waysFirst, waysSecond) < 3) {
                 return false;
             }
             net.createmod.catnip.data.Couple<com.simibubi.create.content.trains.graph.TrackNodeLocation>
@@ -1064,10 +1072,11 @@ public final class SimuRailBridge {
             locationSetter.invoke(point, turned, turnedPosition);
             noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
-            if (Boolean.TRUE.equals(pointActiveMethod.invoke(point))) {
+            if (switchResolves(level, pos)) {
                 settle(level, pos);
-                LOGGER.info("[create_railway_engineering] switch at {} had its roads resolved from a dead end;"
-                        + " turned the node pair round so the throat decides them", pos.toShortString());
+                LOGGER.info("[create_railway_engineering] switch at {} had its roads resolved from the"
+                        + " far end; turned the node pair round so the throat decides them",
+                        pos.toShortString());
                 return true;
             }
             locationSetter.invoke(point, pair, wasPosition);
@@ -1148,20 +1157,24 @@ public final class SimuRailBridge {
      * away the far end is.
      */
     /**
-     * Where a switch stands on its edge, and how far that is from the middle, in blocks.
+     * Where a switch stands on its edge, and how far that is from the end the rails walk out from.
      *
-     * <p><b>The one reason a switch can be inert and unfixable.</b> {@code updateExits} gives up on any
-     * edge point standing more than {@code 0.875} blocks from the middle of its edge, and no amount of
-     * turning the node pair round changes that distance - mirroring the position leaves the distance
-     * to the middle exactly as it was. A turnout in that state is a turnout laid across two pieces of
-     * track rather than at the join, and the repair belongs to whoever laid it. Reporting the two
-     * numbers is what tells that apart from every fault this mod can fix itself.
+     * <p><b>Not the middle of the edge.</b> {@code updateExits} returns early unless
+     * {@code |position - (length - 0.5)| <= 0.875} - that is, unless the edge point stands half a
+     * block from its <i>second</i> node, which is exactly where a block placed against a joint ends
+     * up. A reading of "half the edge length" produces a plausible number that is wrong on every
+     * edge longer than one block, and it says a perfectly good turnout is unfixable.
      *
-     * @return {@code {position, edge length, distance from the middle}}, or null when the edge the
-     *         pair names is not in the graph at all - the other reason {@code updateExits} gives up
+     * <p>Mirroring the position when the pair is turned keeps the physical point where it was, so
+     * this distance is not made better by turning: a switch that fails on it was laid away from the
+     * joint, and only relaying moves it.
+     *
+     * @return {@code {position, edge length, distance from the second end minus half a block}}, or
+     *         null when the edge the pair names is not in the graph at all - the other reason
+     *         {@code updateExits} gives up
      */
-    public static double[] switchMiddle(net.minecraft.world.level.Level level,
-                                        net.minecraft.core.BlockPos pos) {
+    public static double[] switchPlacement(net.minecraft.world.level.Level level,
+                                           net.minecraft.core.BlockPos pos) {
         if (!present() || level == null || pos == null) {
             return null;
         }
@@ -1177,22 +1190,35 @@ public final class SimuRailBridge {
             double position = ((Number) pointPositionField.get(found[0])).doubleValue();
             double length = ((com.simibubi.create.content.trains.graph.TrackEdge) found[2])
                     .getLength();
-            return new double[]{position, length, Math.abs(position - length * 0.5)};
+            return new double[]{position, length, Math.abs(position - (length - 0.5))};
         } catch (Throwable t) {
             lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
             return null;
         }
     }
 
-    /** One line of {@link #switchMiddle} for a record: {@code position/length@gap}, or {@code ?}. */
-    public static String middleText(net.minecraft.world.level.Level level,
-                                    net.minecraft.core.BlockPos pos) {
-        double[] middle = switchMiddle(level, pos);
-        if (middle == null) {
+    /** One line of {@link #switchPlacement} for a record: {@code position/length@from end}. */
+    public static String placementText(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        double[] place = switchPlacement(level, pos);
+        if (place == null) {
             return "?";
         }
         return String.format(java.util.Locale.ROOT, "%.1f/%.1f@%.2f",
-                middle[0], middle[1], middle[2]);
+                place[0], place[1], place[2]);
+    }
+
+    /**
+     * Whether {@code updateExits} would accept this switch's placement on its edge.
+     *
+     * <p><b>{@code 0.875} is the engine's own number.</b> Repeating it here is the point: the
+     * question "would the engine resolve this turnout" has to be answered with the engine's test,
+     * not with a similar-looking one.
+     */
+    public static boolean switchSited(net.minecraft.world.level.Level level,
+                                      net.minecraft.core.BlockPos pos) {
+        double[] place = switchPlacement(level, pos);
+        return place != null && place[2] <= 0.875;
     }
 
     public static double[][] exitPoints(net.minecraft.world.level.Level level,
@@ -1327,26 +1353,31 @@ public final class SimuRailBridge {
     }
 
     /**
-     * Whether this switch's pair is the way round the rails need it, asked of the rails.
+     * Whether {@code updateExits} would resolve three roads for this switch, in its present shape.
      *
-     * <p><b>Asked as "can it resolve at all", not as "is its second node further along".</b> The
-     * previous test projected the two nodes onto the direction of travel and required the second to
-     * be the further one. That is a guess about geometry, and on the turnout at {@code -60,-48,250}
-     * it guessed wrong in the one way that matters: with a pair of (throat, dead end) the dead end
-     * lies a few blocks down the line and projects as "ahead", so the test called the switch ready
-     * while SimuRail - which walks out from the <i>second</i> node and gives up unless that node has
-     * more than the one way of the edge itself - called it nothing at all.
+     * <p><b>Both of the engine's conditions, and nothing else.</b> {@code updateExits} returns early
+     * when the edge the pair names is not in the graph, when the point stands more than {@code 0.875}
+     * blocks from {@code length - 0.5}, and when its second node has one way or none after
+     * discounting the edge itself. All three are readable without writing anything, so this asks
+     * them in the same order and answers the same question the engine will.
      *
-     * <p><b>That disagreement is what tore a rake in two.</b> The route layer turned the pair round
-     * because the switch could not resolve it, and this test turned it straight back, five times a
-     * second, with the train arriving. Each turn cleared {@code active} and the three exits before
-     * re-resolving them, so every turn left the turnout invisible for a tick: bogeys before it fell
-     * back to Create's straightest road, bogeys after it took the latched one, and the cars ended up
-     * on two roads at once. One criterion, verified by the engine, is half the fix; {@link
-     * #flipAllowed} - no wheels on the points, no turning them over and over - is the other half.
+     * <p>An earlier version asked only the third - {@code ways(second) >= 3} - which is right for a
+     * switch at a joint and wrong for one laid mid-edge: it called that one ready, the machine threw
+     * the blades, and the turnout never took part in road selection. It also reported the placement
+     * distance from {@code length * 0.5} instead of {@code length - 0.5}, which showed every ordinary
+     * turnout as far off centre and hid the genuine case.
+     *
+     * <p><b>Which end is the throat is not a preference.</b> {@code updateExits} walks out from
+     * {@code node2} and the rails only consult the switch when a train leaves by {@code node2}
+     * ({@code isPrimary}); both facts are decided by the node pair. Turning the pair is therefore not
+     * a correction of taste but the only way to make a switch whose pair starts at the far end do
+     * anything at all - see {@link #alignSwitch}.
      */
-    public static boolean switchServesTravel(net.minecraft.world.level.Level level,
-                                             net.minecraft.core.BlockPos pos) {
+    public static boolean switchResolves(net.minecraft.world.level.Level level,
+                                         net.minecraft.core.BlockPos pos) {
+        if (!switchSited(level, pos)) {
+            return false;
+        }
         int[] ways = switchWays(level, pos);
         return ways != null && ways[1] >= 3;
     }
@@ -1368,18 +1399,19 @@ public final class SimuRailBridge {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * Switches whose node pair has been decided, and must not be touched again.
+     * Switches seen resolving their three roads, so the fact is said once in the log.
      *
-     * <p><b>Decided once, then left alone.</b> Which end of a switch is its throat is a fact about
-     * how the turnout was laid and how the graph renumbered it; it is not something that changes
-     * while a world runs, and a pair that is right cannot be made better. Every turn after the right
-     * one costs a tick in which the turnout answers nothing, and - since a turn is also what mirrors
-     * left and right - a road latch written before it means the other physical road after it. So the
-     * pair is settled on the first orientation that resolves, and the road it carries is then only
-     * ever changed by a route asking for a different one, which is the ordinary way a signal box
-     * works: the points stay where they were last thrown until something asks for them.
+     * <p><b>Not a lock, and it must not become one.</b> The node pair is not ours: Create rewrites
+     * it from the block's facing whenever it rebuilds the edge point - {@code createEdgePoint} turns
+     * the pair and mirrors the position according to the placement direction - so an orientation
+     * that was right can come back wrong through no action of the machine beside it. Treating the
+     * first success as final, as this set did for one version, meant that the one failure the mod can
+     * repair was repaired once and then refused: the turnout went inert again on the next rebuild and
+     * the train stood at the points with a fault lamp and no explanation.
      *
-     * <p>Keyed by dimension and position, so a turnout picked up and relaid is a new question.
+     * <p>So this only keeps the log honest. What stops the pair being turned back and forth is
+     * {@link #flipAllowed}: nothing on the wheels, five seconds between turns, three turns per two
+     * minutes, and a warning when even those run out.
      */
     private static final java.util.Set<Long> SETTLED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -1404,9 +1436,6 @@ public final class SimuRailBridge {
             return false;
         }
         long key = flipKey(level, pos);
-        if (SETTLED.contains(key)) {
-            return false;
-        }
         long now = level.getGameTime();
         Flips seen = FLIPS.get(key);
         if (seen == null || now - seen.since() > FLIP_WINDOW) {
@@ -1438,19 +1467,23 @@ public final class SimuRailBridge {
     }
 
     /**
-     * Mark a switch's pair as decided, and say so once.
+     * Note that a switch resolves its three roads from the end they are being resolved from.
      *
-     * <p>After this the pair is never turned again: the roads are resolved from the end they were
-     * resolved from, and a road latch is a name for the same physical road for the rest of the
-     * session. What changes the points from here on is a route asking for a different road - which
-     * is what happens when the next train comes and wants the other way.
+     * <p><b>A note, not a promise.</b> This says nothing about the future: Create derives the pair
+     * from the block's facing the next time it rebuilds the edge point, so the roads may be resolved
+     * from the other end again without this mod being involved. The note exists so the log has one
+     * line saying which orientation this turnout works in, and so a later failure reads as "it was
+     * right at 00:40 and the pair was rewritten" rather than as a mystery.
+     *
+     * <p>The road the points carry is a separate matter and is only ever changed by a route asking
+     * for a different one - which is what happens when the next train comes and wants the other way.
      */
     private static void settle(net.minecraft.world.level.Level level,
                                net.minecraft.core.BlockPos pos) {
         if (SETTLED.add(flipKey(level, pos))) {
-            LOGGER.info("[create_railway_engineering] switch at {} settled: its roads are resolved"
-                    + " from the throat and the pair will not be turned again. It stays where it is"
-                    + " thrown until another route asks for a different road", pos.toShortString());
+            LOGGER.info("[create_railway_engineering] switch at {} resolves its roads from the end"
+                    + " the rails walk out by. It stays where it is thrown until another route asks"
+                    + " for a different road", pos.toShortString());
         }
     }
 
@@ -1517,20 +1550,28 @@ public final class SimuRailBridge {
     private static final double RAKE_REACH = 12.0;
 
     /**
-     * Turn a switch's node pair round so that its throat is the end the rails walk out from, and say
-     * whether it now answers.
+     * Turn a switch's node pair round so that the rails walk out of its second node, and say whether
+     * it now resolves.
      *
-     * <p><b>Nothing on the railway moves.</b> The pair is bookkeeping: which of the two nodes is
-     * called "second" decides which end the three roads are resolved from and which direction the
-     * switch answers to, and the {@code position} is mirrored with it so the blades stay on the same
-     * sleepers. The three exits are recomputed from the other end of the same edge, so a road already
-     * latched still names the same physical road.
+     * <p><b>This is the only thing that can make a wrongly-laid pair work at all.</b> SimuRail walks
+     * out from {@code node2} to find the three roads and the rails only consult a switch when a train
+     * leaves by {@code node2}; both are decided by the pair. A pair that starts at the far end is not
+     * "slightly misaligned" - it resolves nothing, so the turnout is invisible to every train and
+     * Create's own choice of edge (the straightest) is taken instead.
      *
-     * <p><b>Only with nothing on the points.</b> Both the mirror and the re-resolution are visible to
-     * a bogey: {@code updateExits} clears {@code active} and the exits before it resolves them, so a
-     * turn taken between two bogeys of one rake sends the front down one road and the back down
-     * another. {@link #flipAllowed} holds the line - no wheels on the section, and no turning the
-     * same pair over and over.
+     * <p><b>Nothing on the railway moves.</b> The physical point on the edge is the same one: the
+     * couplers and the blades stay on the same sleepers because the position is mirrored with the
+     * pair. What changes is which of the two ends the three roads are counted from - and for a pair
+     * that resolved nothing there were no roads to lose.
+     *
+     * <p><b>Only with nothing on the points.</b> {@code updateExits} clears {@code active} and the
+     * exits before it resolves them, so a turn taken between two bogeys of one rake sends the front
+     * down one road and the back down another. {@link #flipAllowed} holds the line - no wheels within
+     * a rake length, five seconds between turns, three turns per two minutes.
+     *
+     * <p><b>It is not a one-off correction.</b> Create derives the pair from the block's facing every
+     * time it rebuilds the edge point, so the wrong orientation comes back by itself. This is called
+     * from the machine's look, every look, for as long as the switch stays inert.
      *
      * <p><b>Restored on failure.</b> The swap is undone if it does not take, because a switch turned
      * round and then broken cannot be told apart from one that was never touched, and the next
@@ -1543,9 +1584,8 @@ public final class SimuRailBridge {
         if (!present() || level == null || pos == null) {
             return false;
         }
-        if (switchServesTravel(level, pos)) {
-            // Already the way round the rails need: settle it so that nothing - this layer or the
-            // machine beside the points - turns it later.
+        if (switchResolves(level, pos)) {
+            // Already the way round the rails need. Note it for the log; do not lock it.
             settle(level, pos);
             return true;
         }
@@ -1574,7 +1614,7 @@ public final class SimuRailBridge {
             locationSetter.invoke(point, swapped, Math.max(0, Math.min(length, length - was)));
             noteFlip(level, pos);
             updateExitsMethod.invoke(point, graph);
-            if (switchServesTravel(level, pos)) {
+            if (switchResolves(level, pos)) {
                 settle(level, pos);
                 return true;
             }
@@ -1760,6 +1800,61 @@ public final class SimuRailBridge {
     }
 
     /**
+     * Whether the rails will ask this switch anything for a train heading a given way.
+     *
+     * <p><b>{@code isPrimary} has a direction, and it is not symmetric.</b> SimuRail's travelling
+     * point walks the edge points of the edge the bogie is on, in the order it meets them, and keeps
+     * the first that answers {@code isPrimary(forward ? edge.node2 : edge.node1)}. Create's
+     * {@code isPrimary(node)} is {@code edgeLocation.getSecond().equals(node.getLocation())}, so the
+     * switch is asked only when the node the train is <i>leaving by</i> is the pair's second - that
+     * is, only when the train runs into the turnout from its first node.
+     *
+     * <p><b>Not refused: not seen.</b> A train crossing the same turnout the other way is not slowed
+     * and not stopped; the switch simply does not enter its choice of edge, so Create's own answer -
+     * the straightest continuation - is taken, and every lamp and latch in this mod still reads
+     * "set". No controller can fix that direction: the turnout has to be laid the other way round, or
+     * the block turned to face the other way, which is a job for the builder.
+     *
+     * <p>Both node positions projected onto the heading answer exactly this question, because a pair
+     * names the two ends of one edge: the second is the one the train is leaving by precisely when it
+     * lies further along the way the train is going.
+     *
+     * @param dirX the direction of travel across the turnout, east
+     * @param dirZ the same, south
+     */
+    public static boolean switchAnswersHeading(net.minecraft.world.level.Level level,
+                                               net.minecraft.core.BlockPos pos,
+                                               double dirX, double dirZ) {
+        if (!present() || level == null || pos == null || (dirX == 0 && dirZ == 0)) {
+            return false;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return false;
+        }
+        try {
+            net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+            if (be == null || !isSwitchAt(level, pos)) {
+                return false;
+            }
+            Object edgePoint = getTrackSwitch.invoke(be);
+            Object raw = edgePoint == null ? null : edgeLocationField.get(edgePoint);
+            if (!(raw instanceof net.createmod.catnip.data.Couple<?> couple)) {
+                return false;
+            }
+            double[] first = nodeXZ(couple.getFirst());
+            double[] second = nodeXZ(couple.getSecond());
+            if (first == null || second == null) {
+                return false;
+            }
+            return second[0] * dirX + second[1] * dirZ >= first[0] * dirX + first[1] * dirZ;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
      * What this bridge can read of one switch, as one short set of columns.
      *
      * <p>Added because "the point machine does nothing" has three causes that look identical from
@@ -1797,7 +1892,7 @@ public final class SimuRailBridge {
                 + (ends != null && ends[2] != null ? "R" : "-")
                 + " active=" + (switchActive(level, pos) ? "yes" : "NO")
                 + " ways=" + waysText(level, pos)
-                + " mid=" + middleText(level, pos);
+                + " place=" + placementText(level, pos);
     }
 
     /** The two ends' way counts, as {@code first/second} or {@code ?} when the pair cannot be read. */

@@ -1,7 +1,6 @@
 package com.echorbit.railwayengineering.logic.rail;
 
 import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
-import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -451,19 +450,13 @@ public final class RouteTable {
             }
             BlockEntity block = level.getBlockEntity(setting.machine());
             if (block instanceof PointMachineBlockEntity machine && !machine.isRemoved()) {
-                // <b>A switch whose pair runs the wrong way round is turned before it is written.</b>
-                // Its node pair decides which end the three roads are resolved from and which
-                // direction the rails ask it in; a pair that starts at a dead end makes the turnout
-                // resolve nothing, and the train then takes Create's default road while every lamp in
-                // this mod is green. The turn is bookkeeping - the blades do not move - but it is only
-                // made here, outside the window in which this route may write at all, and with no
-                // wheels on the points: a switch that starts answering halfway through a rake is a
-                // switch that splits it. Which end counts as the throat is asked of the engine, not
-                // guessed from geometry.
-                BlockPos point = machine.switchPos();
-                if (point != null) {
-                    SimuRailBridge.alignSwitch(level, point);
-                }
+                // <b>The route does not touch a switch's orientation.</b> It used to turn the node
+                // pair here, and the machine beside the points turned it back: two writers, two
+                // criteria, five turns a second on an arriving rake. Which end the rails walk out of
+                // is a property of the turnout, not of this train's plan, and the one box that
+                // stands beside it is the only thing entitled to correct it. A route that cannot
+                // resolve a road for an inert switch reports against and holds the train; the
+                // machine fixes the switch in its own time, with nothing on the wheels.
                 // <b>Say it out loud when the road is changed next to a train.</b> A switch rewritten
                 // while the rake is on it is the one failure whose symptom - cars sent down two roads
                 // - leaves no trace of its cause: every latch reads correct afterwards, and the run

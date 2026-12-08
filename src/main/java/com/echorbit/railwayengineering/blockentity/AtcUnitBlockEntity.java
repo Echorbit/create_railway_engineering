@@ -2309,7 +2309,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                         audit.point() == null ? "?"
                                 : SimuRailBridge.waysText(level, audit.point()),
                         audit.point() == null ? "?"
-                                : SimuRailBridge.middleText(level, audit.point())));
+                                : SimuRailBridge.placementText(level, audit.point())));
             }
             // And the turnouts themselves, asked of the rails. A plan through a turnout with no
             // machine on it is the one failure that leaves no other trace: every count above is
