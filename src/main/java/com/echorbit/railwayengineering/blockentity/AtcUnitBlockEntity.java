@@ -2415,7 +2415,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             lastVerified = pilot.verified();
         }
         if (roadOpen != lastRoad) {
-            runLog.note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame());
+            runLog.note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame(level));
             lastRoad = roadOpen;
         }
         if (switchReport.against() > 0) {
@@ -2502,7 +2502,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         return unmanned == 0;
     }
 
-    private String blame() {
+    private String blame(Level level) {
         if (unmannedTurnouts > 0) {
             return "turnouts=" + unmannedTurnouts + " unmanned on the plan  switches="
                     + switchReport.total();
@@ -2510,11 +2510,28 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (switchReport.first() == null) {
             return "switches=" + switchReport.total();
         }
+        // <b>"No road" has two causes and they are miles apart in what to do about them.</b> A
+        // switch the engine is still consulting is one whose three roads could not be told apart; a
+        // switch it has let go is one whose flag was cleared by a graph rebuild and will come back
+        // on its own. The record used to print the same four numbers for both.
         return String.format(Locale.ROOT,
-                "switch %s ahead=%.1f target=%d actual=%d  (%d of %d against)",
+                "switch %s ahead=%.1f target=%d actual=%d active=%s  (%d of %d against)",
                 switchReport.first().toShortString(), switchReport.firstAhead(),
                 switchReport.firstTarget(), switchReport.firstActual(),
+                activeText(level, switchReport.first()),
                 switchReport.against(), switchReport.total());
+    }
+
+    /** Whether the machine at a position drives a switch that is taking part, for {@link #blame}. */
+    private static String activeText(Level level, BlockPos machinePos) {
+        if (level == null || machinePos == null) {
+            return "?";
+        }
+        BlockEntity block = level.getBlockEntity(machinePos);
+        if (!(block instanceof PointMachineBlockEntity machine) || machine.switchPos() == null) {
+            return "?";
+        }
+        return SimuRailBridge.switchActive(level, machine.switchPos()) ? "yes" : "NO";
     }
 
     private static String fmt(double value) {

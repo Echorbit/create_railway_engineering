@@ -64,6 +64,16 @@ public final class PointMachineIndex {
      */
     public static final double HORIZON = 384.0;
 
+    /**
+     * How far past the front a turnout may stand and still be counted as one the train still has to
+     * cross, in blocks.
+     *
+     * <p>Half a block: the mileage at which a bogey's axle reaches the gap, give or take the rounding
+     * of a plan's sampling. Beyond it the points cannot be thrown in time to matter, and the only
+     * thing a closed road achieves is stopping the train on top of the turnout.
+     */
+    private static final double PASSED_GAP = 0.5;
+
     /** How far behind the train a machine is still described, so one just passed is not lost. */
     private static final double BEHIND = 32.0;
 
@@ -404,6 +414,18 @@ public final class PointMachineIndex {
                 if (fix.along() < from || fix.along() > to) {
                     continue;
                 }
+                // <b>Near the plan is not on the plan.</b> The search radius has to be wide, because
+                // a switch's rails are read from its edge and an edge end can stand a few blocks
+                // from the turnout's own block; the acceptance radius must not be. A turnout nine
+                // blocks behind the start of the plan projects onto the plan's first point, and so
+                // arrives here with a mileage of zero - the same mileage as a turnout under the
+                // train. That is how a switch on a parallel siding, whose best projection was the
+                // end of the line, was counted as the next switch ahead at every step of a run.
+                // The reach used by {@link #switchOnPlan} is the same question asked later; asking
+                // it here keeps the two from disagreeing about which switches the plan has.
+                if (fix.off() > TURNOUT_REACH) {
+                    continue;
+                }
                 found.add(new Sample(pos, fix.dirX(), fix.dirZ(), fix.along()));
             }
         }
@@ -606,15 +628,17 @@ public final class PointMachineIndex {
         // `TravellingPoint` filters on `isActive()`, and that flag is false whenever `updateExits`
         // gave up. Writing a road to such a switch changes its latch, its lamp and this mod's own
         // verdict, and changes nothing about where the train goes: it takes Create's default road
-        // and leaves the plan. Answering "no road" makes the route stop at the points instead of
-        // claiming them prepared, which is the only honest thing a controller can do here.
-        if (!SimuRailBridge.switchActive(level, point)) {
-            return -1;
-        }
+        // and leaves the plan.
+        //
+        // <b>But "not consulted" has a definite meaning, and it is not "unknown".</b> Create's
+        // default is the straightest edge leaving the node, which on a turnout is the straight road
+        // - so a switch that stands straight and is asked for the straight road is one the train
+        // will take exactly as planned, with or without SimuRail's help. Refusing that case held
+        // trains at their starting signal for a turnout they were about to cross correctly. What is
+        // still refused is the case this layer exists for: an inert switch at points set for a
+        // branch, which the train will not take.
+        boolean active = SimuRailBridge.switchActive(level, point);
         double[][] ends = SimuRailBridge.exitPoints(level, point);
-        if (ends == null) {
-            return -1;
-        }
         // <b>The plan has to run over the points themselves.</b> A switch's three roads all leave
         // from its own position, so if the plan is not there it is not taking any of them - however
         // close one of the far ends happens to pass. Without this test a turnout on a siding seven
@@ -637,7 +661,7 @@ public final class PointMachineIndex {
         // choose between them; the mileage of the passage can, and the code below does that.
         int byPath = roadByPath(level, point, pilot, at);
         if (byPath >= 0) {
-            return byPath;
+            return inertAllows(level, point, active, byPath);
         }
         // <b>A plan that carries its chain is not guessed at.</b> Membership is the answer; when the
         // chain names none of the three roads, the honest answer is "no road", not "the road that
@@ -653,6 +677,9 @@ public final class PointMachineIndex {
         // admitting it cannot answer: "no road" holds the train at the points, and a train held at
         // the points is a train that can be looked at. A train sent down the wrong branch is not.
         if (!pilot.planPath().isEmpty()) {
+            return -1;
+        }
+        if (ends == null) {
             return -1;
         }
         double[] centre = SimuRailBridge.switchCentre(level, point);
@@ -714,7 +741,7 @@ public final class PointMachineIndex {
             return -1;
         }
         if (secondOff - bestOff >= ROAD_MARGIN) {
-            return best;
+            return inertAllows(level, point, active, best);
         }
         // Two roads lie about as close to the line as each other. On a long edge that cannot happen
         // with two real branches, so the pair is either the same node in two slots or a pair of short
@@ -739,7 +766,37 @@ public final class PointMachineIndex {
         if (sharpest < 0 || least > ROAD_ANGLE_SURE || nextLeast - least < ROAD_ANGLE_MARGIN) {
             return -1;
         }
-        return sharpest;
+        return inertAllows(level, point, active, sharpest);
+    }
+
+    /**
+     * What a plan may be told about a switch that is not taking part in road selection just now.
+     *
+     * <p><b>Not consulted is not the same as unknown.</b> SimuRail only substitutes a switch's answer
+     * for an {@code active} edge point; for a switch it has let go, Create decides, and Create's rule
+     * is the straightest edge leaving the node. On a turnout that is the straight road. So a switch
+     * standing straight, asked for the straight road, is one the train will cross exactly as the
+     * plan says - and refusing that case held a train at its starting signal, four blocks into a
+     * run, for a turnout it was about to cross correctly. That was the record's
+     * {@code road closed switch -61,-48,250 ahead=0.0} with the points standing at straight.
+     *
+     * <p><b>What is still refused is the case this layer exists for.</b> An inert switch whose
+     * points stand on a branch will send the train down Create's default, which is the other road,
+     * and the plan will be left at the turnout. No amount of reasoning about the plan changes where
+     * those rails go, so the answer is "no road" and the train stops at the points.
+     *
+     * @param active what {@link SimuRailBridge#switchActive} said for this switch
+     * @param road   the road the plan walks, as worked out above
+     * @return the road when the train can be trusted to take it, or -1
+     */
+    private static int inertAllows(Level level, BlockPos point, boolean active, int road) {
+        if (active) {
+            return road;
+        }
+        if (road == 0 && SimuRailBridge.readSwitchState(level, point) == 0) {
+            return 0;
+        }
+        return -1;
     }
 
     /**
@@ -992,6 +1049,16 @@ public final class PointMachineIndex {
         // by mileage, so the first appearance is the passage being approached now.
         java.util.Set<BlockPos> seen = new java.util.HashSet<>();
         for (Sample sample : samples) {
+            // <b>A switch already under the leading wheel is behind the decision.</b> The list starts
+            // at the train's own mileage, which is the point where the front reaches the gap in the
+            // rail - the moment the bogey has committed and the points can no longer be thrown for
+            // it. Counting such a switch as "against" brakes the train on top of the turnout, which
+            // is both useless and the worst place to stand: the record of 01:49 shows a train held
+            // at along=4.00 with the offending switch at ahead=0.0. Skipped before the machine is
+            // marked as seen, so that a later passage of the same turnout (a loop) still counts.
+            if (sample.along() - from <= PASSED_GAP) {
+                continue;
+            }
             if (!seen.add(sample.pos())) {
                 continue;
             }
