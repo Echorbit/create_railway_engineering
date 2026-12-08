@@ -80,7 +80,15 @@ public enum CabControl {
      * written to every desk of the consist like any other shared rating. Dragging the slider turns
      * it off, because a hand on the slider is a driver saying what the plate should read.
      */
-    MAX_SPEED_AUTO(21);
+    MAX_SPEED_AUTO(21),
+    /**
+     * Press engine key {@code index}: 0 run, 1 idle, 2 stop.
+     *
+     * <p>One control with three positions rather than three controls, because the keys share one
+     * address: what the console has to do is latch one and release the others, and that cannot be
+     * expressed as "set switch 7 on".
+     */
+    ENGINE_KEY(22);
 
     private final int id;
 

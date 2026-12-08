@@ -102,6 +102,14 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     private static final int SPEED_PERIOD = 5;
     /** Two frequency items per cap, keyed {@code swFreq0} .. {@code swFreq11}. */
     private static final String TAG_SW_FREQ = "swFreq";
+    /** Which engine key is latched: 0 run, 1 idle, 2 stop. */
+    private static final String TAG_ENGINE = "engKey";
+    /** The engine group's label, so the panel's cell and page read the same on both sides. */
+    private static final String TAG_ENGINE_NAME = "engName";
+    /** The engine group's two address wells, keyed {@code engFreq0} and {@code engFreq1}. */
+    private static final String TAG_ENGINE_FREQ = "engFreq";
+    /** Whether the engine group ignores the link range. */
+    private static final String TAG_ENGINE_FAR = "engFar";
     /** AFN's device id for this console; the six endpoints derive their own from it. */
     private static final String TAG_DEVICE = "device";
     private static final String TAG_AUTH = "auth";
@@ -262,6 +270,33 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** One AFN endpoint per cap, created on the server and closed when the console goes away. */
     private final ChannelPort[] switchPort = new ChannelPort[CabPanel.SWITCHES];
+
+    /**
+     * Which engine key is latched: run, idle or stop.
+     *
+     * <p><b>Stored, and defaulted to stop.</b> The three keys are one control - exactly one of them
+     * is down at a time - and the latched key is what the shared address transmits. The default is
+     * stop rather than run because a console that has just been wired up must not hand a parked
+     * locomotive full power the moment a receiver is placed next to the engine; the driver presses
+     * run when he means it. A world written before the keys existed reads this default too, which
+     * is the safe half of the same coin.
+     */
+    private int engineKey = CabPanel.ENGINE_STOP;
+
+    /** The engine group's player-given name, or empty for "call it the diesel". */
+    private String engineName = "";
+
+    /** The two frequency items of the engine group's address, in slot order. Never null. */
+    private final ItemStack[] engineFreq = {ItemStack.EMPTY, ItemStack.EMPTY};
+
+    /** Whether the engine group ignores the link range, as a cap can. */
+    private boolean engineFar;
+
+    /** One link for the engine group, or null until the console is loaded on a server. */
+    private SwitchLink engineLink;
+
+    /** One AFN endpoint for the engine group, closed when the console goes away. */
+    private ChannelPort enginePort;
 
     /** AFN's device id, allocated on first use and kept so a reload is not a new device. */
     private UUID deviceId;
@@ -839,6 +874,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** The locomotive number, {@code L000001}; empty until allocated. */
     /** The player's name for switch {@code index}, or empty. */
     public String switchName(int index) {
+        if (index == CabPanel.ENGINE_CAP) {
+            return engineName == null ? "" : engineName;
+        }
         if (index < 0 || index >= switchName.length) {
             return "";
         }
@@ -898,6 +936,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (lock != null) {
             return lock;
         }
+        if (index == CabPanel.ENGINE_CAP) {
+            engineName = NameRules.clean(raw);
+            notifyUpdate();
+            sendData();
+            return null;
+        }
         if (index < 0 || index >= switchName.length) {
             return "create_railway_engineering.cab.refused.gone";
         }
@@ -911,8 +955,17 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** The two frequency items of cap {@code index}, in slot order. Never null, may be empty. */
     public ItemStack switchFrequency(int index, int slot) {
+        if (slot < 0 || slot > 1) {
+            return ItemStack.EMPTY;
+        }
+        // The engine group is the panel's seventh "cap": it carries one address shared by its three
+        // keys, and routing the call here is what lets the page, the wells and the stamping code be
+        // the cap's own rather than a second copy of it.
+        if (index == CabPanel.ENGINE_CAP) {
+            return engineFreq[slot] == null ? ItemStack.EMPTY : engineFreq[slot];
+        }
         int at = index * 2 + slot;
-        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1
+        if (index < 0 || index >= CabPanel.SWITCHES
                 || at < 0 || at >= switchFreq.length) {
             return ItemStack.EMPTY;
         }
@@ -926,6 +979,9 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** Whether cap {@code index} reaches the whole level instead of only the link range. */
     public boolean switchFar(int index) {
+        if (index == CabPanel.ENGINE_CAP) {
+            return engineFar;
+        }
         return index >= 0 && index < switchFar.length && switchFar[index];
     }
 
@@ -939,6 +995,19 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         String lock = settingsLock(actor);
         if (lock != null) {
             return lock;
+        }
+        if (index == CabPanel.ENGINE_CAP) {
+            if (engineFar == far) {
+                return null;
+            }
+            engineFar = far;
+            if (engineLink != null) {
+                engineLink.setFar(far);
+                engineLink.signal();
+            }
+            notifyUpdate();
+            sendData();
+            return null;
         }
         if (index < 0 || index >= switchFar.length) {
             return "create_railway_engineering.cab.refused.gone";
@@ -975,8 +1044,21 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * of sixty-four in the slot would only invite the player to lose it.
      */
     public void setSwitchFrequency(int index, int slot, ItemStack stack, Player actor) {
+        if (slot < 0 || slot > 1) {
+            return;
+        }
+        if (index == CabPanel.ENGINE_CAP) {
+            if (settingsLock(actor) != null) {
+                return;
+            }
+            engineFreq[slot] = stack == null || stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+            rekeySwitch(index);
+            notifyUpdate();
+            sendData();
+            return;
+        }
         int at = index * 2 + slot;
-        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1
+        if (index < 0 || index >= CabPanel.SWITCHES
                 || at < 0 || at >= switchFreq.length) {
             return;
         }
@@ -1007,7 +1089,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (lock != null) {
             return lock;
         }
-        if (index < 0 || index >= CabPanel.SWITCHES || slot < 0 || slot > 1) {
+        if (index < 0 || index > CabPanel.ENGINE_CAP || slot < 0 || slot > 1) {
             return "create_railway_engineering.cab.refused.gone";
         }
         ItemStack held = actor.getMainHandItem();
@@ -1030,7 +1112,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * strength back down for whoever was listening to it.
      */
     private void rekeySwitch(int index) {
-        SwitchLink link = switchLink[index];
+        SwitchLink link = index == CabPanel.ENGINE_CAP ? engineLink : switchLink[index];
         if (link != null) {
             link.leave();
             if (switchWired(index)) {
@@ -1051,12 +1133,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * identity salt. That row is gone; the addresses open the endpoint.
      */
     private void syncPort(int index) {
-        ChannelPort port = switchPort[index];
+        ChannelPort port = portOf(index);
         if (!ChannelPorts.available() || !switchWired(index)) {
             if (port != null && port.active()) {
                 port.shutdown();
             }
-            switchPort[index] = ChannelPort.NONE;
+            setPort(index, ChannelPort.NONE);
             return;
         }
         if (port == null || !port.active()) {
@@ -1067,8 +1149,29 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         port.send(signalOf(index));
     }
 
-    /** What cap {@code index} is transmitting: 15 while it is switched on, 0 otherwise. */
+    /** The AFN endpoint of one cap, or the engine group's when the index says so. */
+    private ChannelPort portOf(int index) {
+        return index == CabPanel.ENGINE_CAP ? enginePort : switchPort[index];
+    }
+
+    private void setPort(int index, ChannelPort port) {
+        if (index == CabPanel.ENGINE_CAP) {
+            enginePort = port;
+        } else {
+            switchPort[index] = port;
+        }
+    }
+
+    /**
+     * What cap {@code index} is transmitting: 15 while it is switched on, 0 otherwise.
+     *
+     * <p>The engine group answers with the strength of the latched key instead, because its three
+     * keys are one control at three levels rather than one switch that is over or not.
+     */
     private int signalOf(int index) {
+        if (index == CabPanel.ENGINE_CAP) {
+            return engineLevel();
+        }
         return index >= 0 && index < switchOn.length && switchOn[index] ? 15 : 0;
     }
 
@@ -1079,11 +1182,11 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * cannot drift apart. Both calls are cheap and both are no-ops when the cap is unwired.
      */
     private void notifySwitch(int index) {
-        SwitchLink link = switchLink[index];
+        SwitchLink link = index == CabPanel.ENGINE_CAP ? engineLink : switchLink[index];
         if (link != null) {
             link.signal();
         }
-        ChannelPort port = switchPort[index];
+        ChannelPort port = portOf(index);
         if (port != null && port.active()) {
             port.send(signalOf(index));
         }
@@ -1100,20 +1203,20 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** AFN endpoint of one cap, opened once and then only re-addressed. Server side only. */
     private void rebuildPort(int index) {
-        ChannelPort old = switchPort[index];
+        ChannelPort old = portOf(index);
         if (old != null) {
             old.shutdown();
         }
         if (!(getLevel() instanceof net.minecraft.server.level.ServerLevel server)
                 || !ChannelPorts.available() || !switchWired(index)) {
-            switchPort[index] = ChannelPort.NONE;
+            setPort(index, ChannelPort.NONE);
             return;
         }
         ChannelPort port = ChannelPorts.sender(PORT_ID);
         port.attach(server, worldPosition, switchDevice(index));
         port.setFrequencies(switchFrequency(index, 0), switchFrequency(index, 1));
         port.send(signalOf(index));
-        switchPort[index] = port;
+        setPort(index, port);
     }
 
     /**
@@ -1208,9 +1311,23 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide) {
             return;
         }
-        for (int i = 0; i < CabPanel.SWITCHES; i++) {
+        for (int i = 0; i < CabPanel.CAPS; i++) {
+            int cap = i;
+            if (i == CabPanel.ENGINE_CAP) {
+                if (engineLink == null) {
+                    engineLink = new SwitchLink(level, worldPosition,
+                            () -> signalOf(cap), () -> switchKey(cap));
+                }
+                engineLink.setFar(engineFar);
+                engineLink.leave();
+                if (switchWired(i)) {
+                    engineLink.join();
+                    engineLink.signal();
+                }
+                rebuildPort(i);
+                continue;
+            }
             if (switchLink[i] == null) {
-                int cap = i;
                 switchLink[i] = new SwitchLink(level, worldPosition,
                         () -> signalOf(cap), () -> switchKey(cap));
             }
@@ -1260,6 +1377,11 @@ public class DriverCabBlockEntity extends SmartBlockEntity
                 switchLink[i].broadcast();
             }
         }
+        // The engine group carries a level rather than an on/off, so it repeats whenever it is
+        // unlimited - an engine that is stopped transmits 15, and 15 is as worth repeating as any.
+        if (engineFar && engineLink != null && switchWired(CabPanel.ENGINE_CAP)) {
+            engineLink.broadcast();
+        }
     }
 
     /** Unhook both networks: the console is going away, and nothing should keep transmitting. */
@@ -1273,6 +1395,79 @@ public class DriverCabBlockEntity extends SmartBlockEntity
                 switchPort[i] = ChannelPort.NONE;
             }
         }
+        if (engineLink != null) {
+            engineLink.leave();
+        }
+        if (enginePort != null) {
+            enginePort.shutdown();
+            enginePort = ChannelPort.NONE;
+        }
+    }
+
+    // ---------------------------------------------------------------- engine keys
+
+    /** Which engine key is latched: {@link CabPanel#ENGINE_RUN}, IDLE or STOP. */
+    public int engineKey() {
+        return engineKey;
+    }
+
+    /**
+     * The strength the latched key puts on the shared address, 0..15.
+     *
+     * <p>One level, not an on/off: see {@link CabPanel#ENGINE_LEVEL} for why the engine's scale runs
+     * from "no signal is full power" to "15 is stopped".
+     */
+    public int engineLevel() {
+        if (engineKey < 0 || engineKey >= CabPanel.ENGINE_LEVEL.length) {
+            return 0;
+        }
+        return CabPanel.ENGINE_LEVEL[engineKey];
+    }
+
+    /** Whether the engine group carries an address at all. */
+    public boolean engineWired() {
+        return switchWired(CabPanel.ENGINE_CAP);
+    }
+
+    /**
+     * Press one of the three engine keys.
+     *
+     * <p><b>One at a time, and the key that is already down does nothing new.</b> Three keys sharing
+     * one address would otherwise be three transmitters on one network: pressing run while stop is
+     * latched would put 0 and 15 on the wire at once, the network reports the highest, and the
+     * engine would stay stopped while the driver watched the run key light up. Latching one key and
+     * releasing the others is what makes the three of them a single control.
+     *
+     * <p>Pressing the key that is already down is not a no-op on the wire: the strength is pushed
+     * again, which is how a driver clears a receiver that was placed after the last press.
+     */
+    public String pressEngineKey(int key, Player actor) {
+        String lock = drivingLock(actor);
+        if (lock != null) {
+            return lock;
+        }
+        if (key < 0 || key >= CabPanel.ENGINE_KEYS) {
+            return "create_railway_engineering.cab.refused.gone";
+        }
+        if (!engineWired()) {
+            return "create_railway_engineering.cab.refused.freq";
+        }
+        engineKey = key;
+        notifySwitch(CabPanel.ENGINE_CAP);
+        notifyUpdate();
+        sendData();
+        click(1.0f);
+        return null;
+    }
+
+    /**
+     * The player's name for this engine group, or empty for "call it the diesel".
+     *
+     * <p>A label and nothing more: nothing dispatches on it, so renaming the group cannot break a
+     * wiring. It exists because three keys on a desk are not self-explanatory three months later.
+     */
+    public String engineName() {
+        return engineName == null ? "" : engineName;
     }
 
     /**
@@ -2125,6 +2320,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             // SWITCH_CHANNEL is retired: AFN addresses a cap by the boards in its two wells.
             case UNUSED_CHANNEL -> null;
             case SWITCH_RANGE -> setSwitchFar(index, value > 0.5f, actor);
+            case ENGINE_KEY -> pressEngineKey(index, actor);
             // Opening a page is a property of the panel, not of the console: nothing here to do.
             case SWITCH_OPEN -> null;
             // Kept so the ids stay put. Nothing sends it any more.
@@ -3394,6 +3590,15 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         tag.putInt(TAG_SHOWN_SIZE, shownConsistSize);
         tag.putBoolean(TAG_SHOWN_LINKED, shownLinked);
         tag.putFloat(TAG_ACTUAL, (float) actualMps());
+        // The engine keys travel on every packet, not just the save: the renderer lights the key
+        // that is down, and the panel's cell names the state the driver is looking at.
+        tag.putInt(TAG_ENGINE, engineKey);
+        tag.putString(TAG_ENGINE_NAME, engineName == null ? "" : engineName);
+        tag.putBoolean(TAG_ENGINE_FAR, engineFar);
+        if (!clientPacket) {
+            tag.put(TAG_ENGINE_FREQ + 0, engineFreq[0].saveOptional(registries));
+            tag.put(TAG_ENGINE_FREQ + 1, engineFreq[1].saveOptional(registries));
+        }
     }
 
     @Override
@@ -3454,6 +3659,19 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         shownConsistSize = Math.max(1, tag.getInt(TAG_SHOWN_SIZE));
         shownLinked = tag.getBoolean(TAG_SHOWN_LINKED);
         shownActual = tag.contains(TAG_ACTUAL) ? tag.getFloat(TAG_ACTUAL) : Float.NaN;
+        engineKey = tag.contains(TAG_ENGINE) ? tag.getInt(TAG_ENGINE) : CabPanel.ENGINE_STOP;
+        if (engineKey < 0 || engineKey >= CabPanel.ENGINE_KEYS) {
+            engineKey = CabPanel.ENGINE_STOP;
+        }
+        engineName = tag.getString(TAG_ENGINE_NAME);
+        engineFar = tag.getBoolean(TAG_ENGINE_FAR);
+        if (!clientPacket) {
+            for (int i = 0; i < engineFreq.length; i++) {
+                engineFreq[i] = tag.contains(TAG_ENGINE_FREQ + i)
+                        ? ItemStack.parseOptional(registries, tag.getCompound(TAG_ENGINE_FREQ + i))
+                        : ItemStack.EMPTY;
+            }
+        }
         if (!hasPower && !clientPacket && tag.contains(TAG_LEGACY_NOTCH)) {
             migrateLegacyHandle(tag.getInt(TAG_LEGACY_NOTCH));
         }

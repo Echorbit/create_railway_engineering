@@ -472,5 +472,13 @@
   "create_railway_engineering.atc.window.loco.note": "切除牵引的机车不再出力，但仍随本务制动；制动隔离后连制动也不参与，只在调车或回送时使用。本务机车只能从另一端切除。",
   "create_railway_engineering.atc.window.glass.number": "车次",
   "create_railway_engineering.atc.window.glass.text.hint": "留空则显示车次",
-  "create_railway_engineering.atc.window.stations.noroute": "没有找到到这里的路线。"
+  "create_railway_engineering.atc.window.stations.noroute": "没有找到到这里的路线。",
+  "create_railway_engineering.cab.engine.cell": "柴油机",
+  "create_railway_engineering.cab.engine.run": "运转",
+  "create_railway_engineering.cab.engine.idle": "怠速",
+  "create_railway_engineering.cab.engine.stop": "停机",
+  "create_railway_engineering.cab.engine.strength": "信号 %s",
+  "create_railway_engineering.cab.engine.hint": "点格进设置 · Shift 改名 · 三个键共用一个频段",
+  "create_railway_engineering.cab.engine.note": "柴油机的红石是反的：信号 15 熄火，0 满功率",
+  "create_railway_engineering.cab.engine.down": " · 已按下"
 }

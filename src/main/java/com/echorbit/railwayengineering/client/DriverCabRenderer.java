@@ -137,6 +137,28 @@ public class DriverCabRenderer implements BlockEntityRenderer<DriverCabBlockEnti
             }
         }
 
+        // -- engine lamps: one pilot per key, and the colour is what it does ------------------
+        // Green run, amber idle, red stop, because the three keys are read at a glance from the
+        // driver's seat and a single white lamp on the latched key would not say which one it was.
+        for (int i = 0; i < CabPanel.ENGINE_KEYS; i++) {
+            boolean lit = be.engineKey() == i;
+            float x0 = CabPanel.ENGINE_X[i] + 0.28f;
+            float x1 = CabPanel.ENGINE_X[i] + 0.72f;
+            float z0 = CabPanel.ENGINE_Z + 0.78f;
+            float z1 = CabPanel.ENGINE_Z + 0.98f;
+            float r = i == CabPanel.ENGINE_RUN ? 0.45f : i == CabPanel.ENGINE_IDLE ? 0.95f : 0.80f;
+            float g = i == CabPanel.ENGINE_RUN ? 0.92f : i == CabPanel.ENGINE_IDLE ? 0.78f : 0.20f;
+            float b = i == CabPanel.ENGINE_RUN ? 0.45f : i == CabPanel.ENGINE_IDLE ? 0.28f : 0.16f;
+            int light = lit ? LightTexture.FULL_BRIGHT : packedLight;
+            if (lit) {
+                quad(pose, glow, Face.UP, x0, CabPanel.ENGINE_Y1 + 0.02f, z0, x1,
+                        CabPanel.ENGINE_Y1 + 0.02f, z1, r, g, b, light);
+            } else {
+                quad(pose, glow, Face.UP, x0, CabPanel.ENGINE_Y1 + 0.02f, z0, x1,
+                        CabPanel.ENGINE_Y1 + 0.02f, z1, 0.16f, 0.18f, 0.16f, light);
+            }
+        }
+
         // -- instruments: two needles, the digital repeater, the load bar, the telltales --------
         instruments(pose, glow, be, eased, packedLight);
         pose.popPose();

@@ -121,6 +121,39 @@ public final class CabAimTooltip {
                     name("create_railway_engineering.cab.aim.key").append(" \u00b7 ").append(keyState(cab)));
             case ESTOP -> List.<Component>of(name("create_railway_engineering.cab.aim.estop"));
             case SWITCH -> List.<Component>of(switchTitle(cab, part.index()));
+            case BUTTON -> List.<Component>of(engineTitle(cab, part.index()));
+        };
+    }
+
+    /**
+     * One of the three engine keys: what it is called, what it does, and whether it is the one down.
+     *
+     * <p>A key with no address says only what it is. The strength it would transmit is a panel
+     * setting, not something a driver reading a highlighted cap needs; the panel's page spells the
+     * three numbers out.
+     */
+    private static Component engineTitle(DriverCabBlockEntity cab, int index) {
+        String group = cab.engineName();
+        MutableComponent title = group.isEmpty()
+                ? Component.translatable("create_railway_engineering.cab.engine.cell")
+                : Component.literal(group);
+        title = title.append(" \u00b7 ").append(Component.translatable(engineKey(index)));
+        if (!cab.engineWired()) {
+            return title;
+        }
+        return title.append(" \u00b7 ").append(Component.translatable("create_railway_engineering.cab.engine.strength",
+                String.valueOf(index >= 0 && index < CabPanel.ENGINE_LEVEL.length
+                        ? CabPanel.ENGINE_LEVEL[index] : 0)))
+                .append(cab.engineKey() == index
+                        ? Component.translatable("create_railway_engineering.cab.engine.down")
+                        : Component.empty());
+    }
+
+    private static String engineKey(int index) {
+        return switch (index) {
+            case CabPanel.ENGINE_RUN -> "create_railway_engineering.cab.engine.run";
+            case CabPanel.ENGINE_IDLE -> "create_railway_engineering.cab.engine.idle";
+            default -> "create_railway_engineering.cab.engine.stop";
         };
     }
 

@@ -418,6 +418,14 @@ SWITCH_X = (7.6, 8.9, 10.2, 7.6, 8.9, 10.2)
 SWITCH_Z = (2.9, 2.9, 2.9, 4.4, 4.4, 4.4)
 SWITCH_Y0, SWITCH_Y1 = 8.2, 8.85
 
+# The three engine keys, in the rank nearest the driver. One colour each, sampled from the button
+# atlas: green run, amber idle, red stop. The colours are the control - the renderer lights the
+# latched key and the caps are read in a glance from the seat.
+ENGINE_X = (7.6, 8.9, 10.2)
+ENGINE_Z = 1.55
+ENGINE_Y0, ENGINE_Y1 = 8.2, 8.85
+ENGINE_CAP_BLOCK = (3, 1, 2)
+
 REVERSER = (2.4, 8.6, 4.5)
 BRAKE = (12.5, 8.6, 4.5)
 STEM = 0.34
@@ -545,6 +553,13 @@ def build_model(handles: bool) -> dict:
     for i, x0 in enumerate(SWITCH_X):
         frm, to = (x0, SWITCH_Y0, SWITCH_Z[i]), (x0 + 1.0, SWITCH_Y1, SWITCH_Z[i] + 1.0)
         elements.append(box(frm, to, sides_only("buttons"), uvs=cap(0, frm, to)))
+
+    # -- engine keys: the rank in front of the switch clusters ---------------------------
+    # Same size and pitch as a switch cap, so the desk reads as one control panel; a different
+    # colour apiece, because these three are a selector and the switch rank above them is not.
+    for i, x0 in enumerate(ENGINE_X):
+        frm, to = (x0, ENGINE_Y0, ENGINE_Z), (x0 + 1.0, ENGINE_Y1, ENGINE_Z + 1.0)
+        elements.append(box(frm, to, sides_only("buttons"), uvs=cap(ENGINE_CAP_BLOCK[i], frm, to)))
 
     return {
         "textures": {

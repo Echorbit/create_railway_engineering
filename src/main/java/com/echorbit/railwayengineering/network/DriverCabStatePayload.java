@@ -51,7 +51,9 @@ public record DriverCabStatePayload(
         boolean activeEnd,
         boolean maxAuto,
         float ratedMps,
-        String locomotiveNumber) implements CustomPacketPayload {
+        String locomotiveNumber,
+        /** Which engine key is latched on the console: 0 run, 1 idle, 2 stop. */
+        int engineKey) implements CustomPacketPayload {
 
     public static final Type<DriverCabStatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(CreateRailwayEngineering.MODID, "driver_cab_state"));
@@ -84,6 +86,7 @@ public record DriverCabStatePayload(
                         buf.writeBoolean(p.maxAuto());
                         buf.writeFloat(p.ratedMps());
                         buf.writeUtf(p.locomotiveNumber());
+                        buf.writeVarInt(p.engineKey());
                     },
                     buf -> new DriverCabStatePayload(
                             buf.readVarInt(),
@@ -110,7 +113,8 @@ public record DriverCabStatePayload(
                             buf.readBoolean(),
                             buf.readBoolean(),
                             buf.readFloat(),
-                            buf.readUtf()));
+                            buf.readUtf(),
+                            buf.readVarInt()));
 
     @Override
     public Type<? extends CustomPacketPayload> type() {

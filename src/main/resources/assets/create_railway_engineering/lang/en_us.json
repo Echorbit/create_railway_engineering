@@ -472,5 +472,13 @@
   "create_railway_engineering.atc.window.loco.note": "A locomotive cut out of traction delivers nothing but still brakes with the train. Isolating its brake takes it out of the train pipe as well - for shunting and dead haulage. The lead can only be cut out from the other end.",
   "create_railway_engineering.atc.window.glass.number": "Number",
   "create_railway_engineering.atc.window.glass.text.hint": "Blank shows the number",
-  "create_railway_engineering.atc.window.stations.noroute": "No route to this station was found."
+  "create_railway_engineering.atc.window.stations.noroute": "No route to this station was found.",
+  "create_railway_engineering.cab.engine.cell": "Diesel",
+  "create_railway_engineering.cab.engine.run": "Run",
+  "create_railway_engineering.cab.engine.idle": "Idle",
+  "create_railway_engineering.cab.engine.stop": "Stop",
+  "create_railway_engineering.cab.engine.strength": "Signal %s",
+  "create_railway_engineering.cab.engine.hint": "Click a cell for its page, shift-click to rename; the three keys share one address",
+  "create_railway_engineering.cab.engine.note": "The engine's redstone is inverted: 15 shuts it down, 0 is full power",
+  "create_railway_engineering.cab.engine.down": " · down"
 }

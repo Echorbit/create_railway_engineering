@@ -124,6 +124,63 @@ public final class CabPanel {
     public static final float SWITCH_DEPTH = 1.0f;
     public static final float SWITCH_W = 1.0f;
 
+    // ---------------------------------------------------------------- engine keys
+    //
+    // Three keys for the locomotive's diesel, sharing one address between them: run, idle, stop.
+    //
+    // Why keys rather than another rank of switches. The engine answers redstone the other way
+    // round from everything else on this desk - a signal of 15 shuts it down and no signal at all is
+    // full power - so "switched on" and "engine running" are opposites, and a row of caps labelled
+    // the same way as the six above them would be read wrong every time. A rank of push buttons
+    // with one lamp apiece says "pick one of three", which is what the control is.
+    //
+    // Why they sit in front of the switch ranks. The keys are worked every time the engine is
+    // started or stopped, and those are the two moments a hand is on the desk already. The rank is
+    // closest to the driver, on the flat his hands rest on.
+
+    /** How many engine keys the desk carries. */
+    public static final int ENGINE_KEYS = 3;
+
+    /**
+     * The index space of the settings panel: the six caps, then the engine group at
+     * {@link #ENGINE_CAP}.
+     *
+     * <p>The engine group is one more "cap" as far as the panel is concerned - it has a name, two
+     * addresses and a reach, exactly as a cap does - so the page, the wells and the stamping code
+     * are shared rather than written twice.
+     */
+    public static final int CAPS = SWITCHES + 1;
+    /** The engine group's index in the panel's cap space. Not a cap on the model. */
+    public static final int ENGINE_CAP = SWITCHES;
+
+    public static final float ENGINE_Y0 = 8.2f;
+    public static final float ENGINE_Y1 = 8.85f;
+    /** Key x, left to right: run, idle, stop. */
+    public static final float[] ENGINE_X = {7.6f, 8.9f, 10.2f};
+    /** Key near edge z: the rank nearest the driver, ahead of the two switch ranks. */
+    public static final float ENGINE_Z = 1.55f;
+    public static final float ENGINE_DEPTH = 1.0f;
+    public static final float ENGINE_W = 1.0f;
+
+    /** Which key is which, in the order they stand. */
+    public static final int ENGINE_RUN = 0;
+    public static final int ENGINE_IDLE = 1;
+    public static final int ENGINE_STOP = 2;
+
+    /**
+     * The strength each key puts on the shared address.
+     *
+     * <p><b>The engine's curve is inverted, and this table is where that is written down.</b> A
+     * diesel in Create Diesel Generators reads its redstone as a throttle cut: {@code throttle =
+     * (15 - strength) / 15}, so 15 is a stopped engine, 0 is full power, and anything between is a
+     * fraction of it. Idle is therefore 14 - the smallest strength that still burns fuel - and not
+     * the 1 or 2 a player would guess from "a little bit of signal".
+     *
+     * <p>Zero rather than "no signal" for run: a link that has never transmitted reads as 0 at the
+     * receiver, which is exactly full power, so the cab and the engine agree from the first tick.
+     */
+    public static final int[] ENGINE_LEVEL = {0, 14, 15};
+
     // ---------------------------------------------------------------- instruments
     //
     // A console without instruments is a set of handles with no answer: the driver pulls, and has
@@ -223,7 +280,9 @@ public final class CabPanel {
         BRAKE,
         KEY,
         ESTOP,
-        SWITCH
+        SWITCH,
+        /** One of the three engine keys, {@code index} telling which. */
+        BUTTON
     }
 
     /** What a click landed on: a part, and which cap when the part is {@link Part#SWITCH}. */
@@ -265,7 +324,16 @@ public final class CabPanel {
             new Volume(Part.SWITCH, 4, SWITCH_X[4], SWITCH_Y0, SWITCH_Z[4],
                     SWITCH_X[4] + SWITCH_W, SWITCH_Y1, SWITCH_Z[4] + SWITCH_DEPTH),
             new Volume(Part.SWITCH, 5, SWITCH_X[5], SWITCH_Y0, SWITCH_Z[5],
-                    SWITCH_X[5] + SWITCH_W, SWITCH_Y1, SWITCH_Z[5] + SWITCH_DEPTH));
+                    SWITCH_X[5] + SWITCH_W, SWITCH_Y1, SWITCH_Z[5] + SWITCH_DEPTH),
+            // The engine keys stand ahead of the switch ranks, nearest the driver. Their boxes are
+            // listed last for the same reason the caps are: nothing tall overlaps them, and a miss
+            // that lands between two keys should reach the desk and say nothing.
+            new Volume(Part.BUTTON, 0, ENGINE_X[0], ENGINE_Y0, ENGINE_Z,
+                    ENGINE_X[0] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH),
+            new Volume(Part.BUTTON, 1, ENGINE_X[1], ENGINE_Y0, ENGINE_Z,
+                    ENGINE_X[1] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH),
+            new Volume(Part.BUTTON, 2, ENGINE_X[2], ENGINE_Y0, ENGINE_Z,
+                    ENGINE_X[2] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH));
 
     /**
      * A click in block space, turned back into model space.

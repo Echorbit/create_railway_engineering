@@ -275,6 +275,7 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             case KEY -> cab.takeKey(player);
             case ESTOP -> cab.emergencyZero(player);
             case SWITCH -> cab.toggleSwitch(part.index(), player);
+            case BUTTON -> cab.pressEngineKey(part.index(), player);
             case BASE, MASS -> null;
         };
     }
@@ -335,6 +336,10 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             buffer.writeVarInt(cab.endIndex());
             buffer.writeVarInt(cab.endCount());
             buffer.writeBoolean(cab.isActiveEnd());
+            // The engine group: which key is down, and what the player calls it. The address itself
+            // arrives with the page (see CabSwitchKeyPayload), the same way a cap's does.
+            buffer.writeVarInt(cab.engineKey());
+            buffer.writeUtf(cab.engineName());
         });
     }
 

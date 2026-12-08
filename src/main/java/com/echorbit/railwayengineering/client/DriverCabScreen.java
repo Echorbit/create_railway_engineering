@@ -110,6 +110,22 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
     private static final int PAGE_NOTE_Y = 174;
     private static final int PAGE_NOTE_ROW = 11;
 
+    /**
+     * The engine group's three key rows on its page.
+     *
+     * <p>Below the reach keys, because the page is read top to bottom in the order the settings are
+     * made: what it is called, what it is wired to, how far that reaches, and then what it is asked
+     * to do. The rows are full width and carry the strength each key transmits, so the panel says
+     * out loud that run is 0 and stop is 15 - the numbers a player would otherwise have to work out
+     * from the engine's behaviour.
+     */
+    private static final int PAGE_ENGINE_Y = 160;
+    private static final int PAGE_ENGINE_ROW = 13;
+    private static final int PAGE_ENGINE_H = 12;
+    private static int pageEngineW() {
+        return DriverCabMenu.WIDTH - 2 * DriverCabMenu.MARGIN;
+    }
+
     public DriverCabScreen(DriverCabMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = DriverCabMenu.WIDTH;
@@ -230,6 +246,16 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                 greyKey(graphics, x, y, DriverCabMenu.SWITCH_CELL_W,
                         DriverCabMenu.SWITCH_CELL_H, over);
             }
+        }
+        int ex = ax(engineCellX());
+        int ey = ay(engineCellY());
+        boolean engineOver = isOver(ex, ey, DriverCabMenu.SWITCH_CELL_W,
+                DriverCabMenu.SWITCH_CELL_H, mouseX, mouseY);
+        if (!permitted) {
+            sunkKey(graphics, ex, ey, DriverCabMenu.SWITCH_CELL_W, DriverCabMenu.SWITCH_CELL_H);
+        } else {
+            greyKey(graphics, ex, ey, DriverCabMenu.SWITCH_CELL_W, DriverCabMenu.SWITCH_CELL_H,
+                    engineOver);
         }
     }
 
@@ -456,6 +482,43 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                         x + 4 + this.font.width(label), ty, live ? LIT : QUIET, false);
             }
         }
+
+        // -- the engine group, on the section's own caption row ------------------------------
+        // It is not a seventh switch and does not get a seventh cell in the grid: its three keys
+        // are one control, and drawing it as one more cap in the rank would invite a player to
+        // read it as one more lamp. It sits on the caption row, which had the room.
+        if (this.editingKind != 2 + CabPanel.ENGINE_CAP) {
+            String named = this.menu.switchName(CabPanel.ENGINE_CAP);
+            Component label = named.isEmpty()
+                    ? Component.translatable("create_railway_engineering.cab.engine.cell")
+                    : Component.literal(named);
+            Component state = Component.translatable(engineKeyLabel(this.menu.engineKey()));
+            int x = engineCellX();
+            int ty = engineCellY() + 2;
+            int room = DriverCabMenu.SWITCH_CELL_W - 8 - 3 - this.font.width(state);
+            label = Component.literal(fit(label.getString(), room));
+            graphics.drawString(this.font, label, x + 4, ty, live ? TEXT : QUIET, false);
+            graphics.drawString(this.font, Component.literal(" \u00b7 ").append(state),
+                    x + 4 + this.font.width(label), ty, live ? LIT : QUIET, false);
+        }
+    }
+
+    /** The engine cell's place: the right-hand end of the switch section's caption row. */
+    private static int engineCellX() {
+        return DriverCabMenu.WIDTH - DriverCabMenu.MARGIN - DriverCabMenu.SWITCH_CELL_W;
+    }
+
+    private static int engineCellY() {
+        return DriverCabMenu.ROW_SWITCH_Y - 2;
+    }
+
+    /** The name of one engine key's state, as the panel and the tooltips write it. */
+    private static String engineKeyLabel(int key) {
+        return switch (key) {
+            case CabPanel.ENGINE_RUN -> "create_railway_engineering.cab.engine.run";
+            case CabPanel.ENGINE_IDLE -> "create_railway_engineering.cab.engine.idle";
+            default -> "create_railway_engineering.cab.engine.stop";
+        };
     }
 
     /** Cuts a label down to a cell, marking the cut so a long name is not mistaken for a short one. */
@@ -695,6 +758,19 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
             }
             return true;
         }
+        if (isOver(ax(engineCellX()), ay(engineCellY()), DriverCabMenu.SWITCH_CELL_W,
+                DriverCabMenu.SWITCH_CELL_H, mx, my)) {
+            if (this.menu.permitted()) {
+                if (hasShiftDown()) {
+                    beginEdit(2 + CabPanel.ENGINE_CAP, ax(engineCellX()), ay(engineCellY()),
+                            DriverCabMenu.SWITCH_CELL_W,
+                            this.menu.switchName(CabPanel.ENGINE_CAP));
+                } else {
+                    this.menu.requestOpenSwitch(CabPanel.ENGINE_CAP);
+                }
+            }
+            return true;
+        }
         if (isOver(ax(authRelX()), ay(DriverCabMenu.ROW_KEY_Y - 1),
                 this.font.width(authLabel()), 11, mx, my)) {
             this.menu.requestAuth(!this.menu.authEnabled());
@@ -752,6 +828,19 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                     mx, my);
             return;
         }
+        if (!pageOpen() && isOver(ax(engineCellX()), ay(engineCellY()),
+                DriverCabMenu.SWITCH_CELL_W, DriverCabMenu.SWITCH_CELL_H, mx, my)) {
+            String named = this.menu.switchName(CabPanel.ENGINE_CAP);
+            Component title = named.isEmpty()
+                    ? Component.translatable("create_railway_engineering.cab.engine.cell")
+                    : Component.literal(named);
+            graphics.renderComponentTooltip(this.font, java.util.List.of(
+                    title,
+                    Component.translatable(engineKeyLabel(this.menu.engineKey())),
+                    Component.translatable("create_railway_engineering.cab.engine.hint")),
+                    mx, my);
+            return;
+        }
     }
 
     // ---------------------------------------------------------------- the switch page
@@ -805,6 +894,19 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                 ax(DriverCabMenu.WIDTH - DriverCabMenu.MARGIN), ay(PAGE_RULE_Y) + 1, SHADOW);
         graphics.fill(ax(DriverCabMenu.MARGIN), ay(PAGE_RULE_Y) + 1,
                 ax(DriverCabMenu.WIDTH - DriverCabMenu.MARGIN), ay(PAGE_RULE_Y) + 2, HIGHLIGHT);
+
+        if (cap == CabPanel.ENGINE_CAP) {
+            for (int i = 0; i < CabPanel.ENGINE_KEYS; i++) {
+                int x = ax(DriverCabMenu.MARGIN);
+                int y = ay(PAGE_ENGINE_Y + i * PAGE_ENGINE_ROW);
+                boolean over = permitted && isOver(x, y, pageEngineW(), PAGE_ENGINE_H, mouseX, mouseY);
+                if (over) {
+                    greyKey(graphics, x, y, pageEngineW(), PAGE_ENGINE_H, true);
+                } else {
+                    sunkKey(graphics, x, y, pageEngineW(), PAGE_ENGINE_H);
+                }
+            }
+        }
     }
 
     /**
@@ -817,10 +919,15 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
     private void switchPage(GuiGraphics graphics, int mouseX, int mouseY) {
         int cap = this.menu.openCap();
         String named = this.menu.switchName(cap);
-        Component title = named.isEmpty()
-                ? Component.translatable("create_railway_engineering.cab.switch.cell",
-                        String.valueOf(cap + 1))
-                : Component.literal(named);
+        Component title;
+        if (named.isEmpty()) {
+            title = cap == CabPanel.ENGINE_CAP
+                    ? Component.translatable("create_railway_engineering.cab.engine.cell")
+                    : Component.translatable("create_railway_engineering.cab.switch.cell",
+                            String.valueOf(cap + 1));
+        } else {
+            title = Component.literal(named);
+        }
         graphics.drawString(this.font, title, DriverCabMenu.MARGIN, PAGE_CAP_Y, TEXT, false);
         action(graphics, "create_railway_engineering.cab.switch.back", PAGE_CAP_Y, mouseX,
                 mouseY, true);
@@ -865,6 +972,10 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
         }
 
         // -- three lines of footnotes --------------------------------------------------------
+        if (cap == CabPanel.ENGINE_CAP) {
+            engineLevels(graphics);
+            return;
+        }
         Component note = Component.translatable(
                 "create_railway_engineering.cab.switch.freq.strength");
         graphics.drawString(this.font, note, DriverCabMenu.MARGIN, PAGE_NOTE_Y, QUIET, false);
@@ -878,6 +989,40 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                 : "create_railway_engineering.cab.switch.afn.absent");
         graphics.drawString(this.font, afn, DriverCabMenu.MARGIN,
                 PAGE_NOTE_Y + PAGE_NOTE_ROW * 2, QUIET, false);
+    }
+
+    /**
+     * The three key rows, and the two lines that explain the numbers on them.
+     *
+     * <p>The strengths are shown because they are the one thing about this control that cannot be
+     * guessed: the engine's redstone is inverted against every other block on the desk, so "stop is
+     * 15" has to be written down somewhere a player will read it.
+     */
+    private void engineLevels(GuiGraphics graphics) {
+        boolean live = this.menu.permitted();
+        int latched = this.menu.engineKey();
+        for (int i = 0; i < CabPanel.ENGINE_KEYS; i++) {
+            int y = PAGE_ENGINE_Y + i * PAGE_ENGINE_ROW + 2;
+            boolean on = latched == i;
+            Component label = Component.translatable(engineKeyLabel(i));
+            graphics.drawString(this.font, label, DriverCabMenu.MARGIN + 5, y,
+                    !live ? QUIET : on ? LIT : TEXT, false);
+            Component strength = Component.translatable(
+                    "create_railway_engineering.cab.engine.strength",
+                    String.valueOf(CabPanel.ENGINE_LEVEL[i]));
+            graphics.drawString(this.font, strength,
+                    DriverCabMenu.WIDTH - DriverCabMenu.MARGIN - 5 - this.font.width(strength),
+                    y, QUIET, false);
+        }
+        Component note = Component.translatable("create_railway_engineering.cab.engine.note");
+        graphics.drawString(this.font, note, DriverCabMenu.MARGIN,
+                PAGE_ENGINE_Y + CabPanel.ENGINE_KEYS * PAGE_ENGINE_ROW + 4, QUIET, false);
+        Component hint = Component.translatable(ChannelPorts.available()
+                ? "create_railway_engineering.cab.switch.afn.hint"
+                : "create_railway_engineering.cab.switch.afn.absent");
+        graphics.drawString(this.font, hint, DriverCabMenu.MARGIN,
+                PAGE_ENGINE_Y + CabPanel.ENGINE_KEYS * PAGE_ENGINE_ROW + 4 + PAGE_NOTE_ROW,
+                QUIET, false);
     }
 
     /**
@@ -916,6 +1061,15 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                 if (isOver(ax(PAGE_RANGE_KEY_X[i]), ay(PAGE_RANGE_KEY_Y), PAGE_RANGE_KEY_W,
                         PAGE_RANGE_KEY_H, mx, my)) {
                     this.menu.requestSwitchFar(cap, i == 1);
+                    return true;
+                }
+            }
+        }
+        if (cap == CabPanel.ENGINE_CAP) {
+            for (int i = 0; i < CabPanel.ENGINE_KEYS; i++) {
+                if (isOver(ax(DriverCabMenu.MARGIN), ay(PAGE_ENGINE_Y + i * PAGE_ENGINE_ROW),
+                        pageEngineW(), PAGE_ENGINE_H, mx, my)) {
+                    this.menu.requestEngineKey(i);
                     return true;
                 }
             }
