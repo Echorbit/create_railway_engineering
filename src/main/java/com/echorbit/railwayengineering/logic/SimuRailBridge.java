@@ -57,6 +57,10 @@ public final class SimuRailBridge {
     private static Field straightExitField;
     private static Field leftExitField;
     private static Field rightExitField;
+    /** The same three roads on the edge point, which is the copy Create's graph reads. */
+    private static Field pointStraightExit;
+    private static Field pointLeftExit;
+    private static Field pointRightExit;
     /** The switch's own node pair, on {@code TrackEdgePoint} - inherited, so not a declared field. */
     private static Field edgeLocationField;
     /** {@code TrackNodeLocation.getLocation()}: the exact node position, not its floored corner. */
@@ -393,21 +397,30 @@ public final class SimuRailBridge {
         // hasLeftExit() says a road was laid, not where it goes, and a route that has to be locked
         // needs the direction. Both names live on the switch block entity in 0.1.4; a version that
         // renames them simply leaves the directions unknown, which is reported by the null return.
+        //
+        // The edge point's copy is read first. `TrackSwitch` keeps the same three fields and is what
+        // Create's graph actually asks for a road, so it is the authority; the block entity's copy is
+        // a mirror that is filled on load and on sync, and a mirror that has not been filled yet is
+        // three nulls. Falling back to it keeps a version that moves the fields on the block entity
+        // working, and reading the point first keeps a stale mirror from deciding a route.
+        Class<?> edgePointClass = getTrackSwitch == null ? null : getTrackSwitch.getReturnType();
+        pointStraightExit = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "straightExit");
+        pointLeftExit = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "leftExit");
+        pointRightExit = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "rightExit");
         straightExitField = fieldOrNull(be, "straightExit");
         leftExitField = fieldOrNull(be, "leftExit");
         rightExitField = fieldOrNull(be, "rightExit");
-        getCurrentExit = null;
-        try {
-            Class<?> edgePoint = Class.forName(
-                    "com.crystaelix.simurail.content.track_switch.TrackSwitch");
-            getCurrentExit = methodOrNull(edgePoint, "getCurrentExit");
-        } catch (Throwable ignored) {
-            // No edge point class means no direction to report; reading the position still works.
-        }
+        getCurrentExit = edgePointClass == null
+                ? null : methodOrNull(edgePointClass, "getCurrentExit");
         // The rails the switch actually joins. `TrackEdgePoint.edgeLocation` is the pair of nodes
-        // Create joined at the turnout, and it is declared on the superclass - so it has to be found
-        // by walking up, not by `getDeclaredField` on the switch block entity.
-        edgeLocationField = fieldAnywhere(be, "edgeLocation");
+        // Create joined at the turnout, and it is a field of the *edge point* - the block entity
+        // holds a `TrackTargetingBehaviour` and has no field of that name at all, so looking for it
+        // on the block entity found nothing, `switchRails` answered null for every switch in the
+        // world, and every question about a turnout was answered from its box instead of its rails.
+        edgeLocationField = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "edgeLocation");
+        if (edgeLocationField == null) {
+            edgeLocationField = fieldAnywhere(be, "edgeLocation");
+        }
         nodeLocation = null;
         try {
             nodeLocation = methodOrNull(
@@ -680,19 +693,37 @@ public final class SimuRailBridge {
         if (be == null || !isSwitchAt(level, pos)) {
             return null;
         }
+        Object point = null;
+        if (getTrackSwitch != null) {
+            try {
+                point = getTrackSwitch.invoke(be);
+            } catch (Throwable ignored) {
+                // No point: the block entity's mirror is read instead.
+            }
+        }
         return new double[][]{
-                exitPoint(be, straightExitField),
-                exitPoint(be, leftExitField),
-                exitPoint(be, rightExitField)};
+                exitPoint(point, pointStraightExit, be, straightExitField),
+                exitPoint(point, pointLeftExit, be, leftExitField),
+                exitPoint(point, pointRightExit, be, rightExitField)};
     }
 
     /** One road's far end, in world blocks, or null when that road has no far end recorded. */
-    private static double[] exitPoint(Object be, Field field) {
-        if (field == null) {
+    private static double[] exitPoint(Object point, Field onPoint, Object be, Field onBe) {
+        if (point != null && onPoint != null) {
+            try {
+                double[] at = nodeXZ(onPoint.get(point));
+                if (at != null) {
+                    return at;
+                }
+            } catch (Throwable ignored) {
+                // fall through to the mirror
+            }
+        }
+        if (onBe == null) {
             return null;
         }
         try {
-            return nodeXZ(field.get(be));
+            return nodeXZ(onBe.get(be));
         } catch (Throwable t) {
             return null;
         }
