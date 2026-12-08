@@ -169,6 +169,57 @@ def check_models(rep: Report):
                         rep.err(f"{rel}: face texture file does not exist {t}")
 
 
+def check_shared_shell(rep: Report):
+    """
+    The console and the ATC unit are one cabinet split into two blocks, placed edge to edge.
+
+    Their shared furniture - plinth, cabinet, desk, instrument panel, hood - has to fill the cell
+    from x 0 to x 16 in both models. A piece inset by half a unit leaves a seam where the two
+    blocks meet, and two different insets leave a gap wide enough to see the floor through. That
+    fault cannot be seen in a screenshot of a single block, and it has been reintroduced once
+    already by regenerating the console's model from a generator whose geometry had drifted away
+    from the model in the repository, so it is checked here: at five heights, the outer profile
+    of each block's shell must reach both side faces.
+
+    Only the outward shell is judged. Fittings inside it - dials, screen, frame, louvres, keys -
+    are expected to be inset, and are not looked at.
+    """
+    probes = {"plinth": 1.0, "cabinet": 4.0, "desk": 7.9, "panel": 11.0, "hood": 14.9}
+    models = {name: ASSETS / "models" / f"{name}.json"
+              for name in ("block/driver_cab", "block/atc_unit")}
+
+    profiles = {}
+    for name, p in models.items():
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as e:
+            rep.err(f"{name}: JSON parse failed {e}")
+            continue
+        elements = d.get("elements") or []
+        prof = {}
+        for part, y in probes.items():
+            covering = [el for el in elements
+                        if el["from"][1] <= y <= el["to"][1]]
+            if not covering:
+                rep.err(f"{name}: nothing stands at y {y} ({part}), so the block has a hole there")
+                continue
+            x0 = min(el["from"][0] for el in covering)
+            x1 = max(el["to"][0] for el in covering)
+            prof[part] = (x0, x1)
+            if x0 > 1e-6 or x1 < 16 - 1e-6:
+                rep.err(
+                    f"{name}: at y {y} the {part} runs x {x0}..{x1}, not 0..16 - it will not meet "
+                    f"the block beside it; the shell of both blocks has to fill the cell")
+        profiles[name] = prof
+
+    a, b = profiles.get("block/driver_cab", {}), profiles.get("block/atc_unit", {})
+    for part in probes:
+        if part in a and part in b and a[part] != b[part]:
+            rep.err(
+                f"{part}: console x {a[part][0]}..{a[part][1]} but ATC unit x {b[part][0]}.."
+                f"{b[part][1]} - the two shells have different widths at the same height")
+
+
 def check_lang(rep: Report):
     lang = ASSETS / "lang"
     keys = {}
@@ -682,6 +733,7 @@ def main() -> int:
         ("blockstate -> model", check_blockstates),
         ("model -> parent -> face texture", check_models),
         ("model face UV ratio", check_uv_stretch),
+        ("console and ATC unit shells meet", check_shared_shell),
         ("track block property names", check_track_props),
         ("language file key alignment", check_lang),
         ("language keys referenced from code", check_command_lang),

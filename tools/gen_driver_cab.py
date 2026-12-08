@@ -454,15 +454,26 @@ def build_model(handles: bool) -> dict:
     elements = []
 
     # -- chassis -----------------------------------------------------------
-    elements.append(box((0.5, 0, 1.5), (15.5, 2, 15.2), sides_only("body")))
-    elements.append(box((1.0, 2, 1.9), (15.0, 7.4, 14.6), sides_only("body")))
-    # Desk surface, overhanging the cabinet by half a unit all round.
-    elements.append(box((0.4, 7.4, 1.2), (15.6, 8.2, 14.8), solid("desk")))
+    # Full width, 0 to 16, on every piece of shared furniture: plinth, cabinet, desk, brass lip,
+    # panel, ledge and hood.
+    #
+    # This is not a matter of taste. The console is placed against an ATC unit, and the two are
+    # the same cabinet seen from different sides; a piece inset by half a unit leaves a visible
+    # seam where the two blocks should meet, and an inset of two units (plinth against a cabinet
+    # inset by one) leaves a gap you can see the floor through. The collision shape was full width
+    # all along, so an inset model also disagreed with what the player can lean on.
+    #
+    # Side faces end up coplanar with the neighbouring block's side faces. Facing sides are
+    # back-faces to each other and culled, so filling the cell does not produce z-fighting.
+    elements.append(box((0, 0, 1.5), (16, 2, 15.2), sides_only("body")))
+    elements.append(box((0, 2, 1.9), (16, 7.4, 14.6), sides_only("body")))
+    # Desk surface: edge to edge, so the two desks read as one run of worktop.
+    elements.append(box((0, 7.4, 1.2), (16, 8.2, 14.8), solid("desk")))
     # Brass lip along the driver's edge: the only bright line on the desk.
-    elements.append(box((0.4, 7.55, 1.05), (15.6, 7.95, 1.5), solid("brass")))
+    elements.append(box((0, 7.55, 1.05), (16, 7.95, 1.5), solid("brass")))
 
     # -- instrument panel -------------------------------------------------
-    elements.append(box((0.6, 8.2, 12.8), (15.4, 14.4, 14.6), sides_only("panel")))
+    elements.append(box((0, 8.2, 12.8), (16, 14.4, 14.6), sides_only("panel")))
     # Steel frame around the instrument cluster. This is the line that turns a flat black wall into
     # a panel with the instruments recessed into it, and it is drawn as geometry rather than as
     # texture because at one texel per unit a painted line would be a unit wide.
@@ -474,7 +485,7 @@ def build_model(handles: bool) -> dict:
     elements.append(box((1.10, 12.55, 12.72), (14.90, 12.95, 12.82), sides_only("body")))
     # Ledge under the panel's lower strip, where the key and the red button stand. Without it those
     # two fittings float on the wall.
-    elements.append(box((0.9, 8.2, 12.32), (15.1, 8.40, 12.88), sides_only("body")))
+    elements.append(box((0, 8.2, 12.32), (16, 8.40, 12.88), sides_only("body")))
     # The back of the panel: louvres and a door seam, so the cabinet is not one blank slab when the
     # driver walks round it. Dark, thin, and proud - a slot that is painted would be a unit wide.
     for y in (9.6, 10.7, 11.8, 12.9):
@@ -491,7 +502,7 @@ def build_model(handles: bool) -> dict:
     # all: from the back, at eye level, the underside is in plain sight. Left open it is a hole
     # through the block - the inside of the hood is not drawn, so the sky shows through the gap and
     # the console looks like it has lost a face.
-    elements.append(box((0.4, 14.4, 12.45), (15.6, 15.3, 15.5), solid("body")))
+    elements.append(box((0, 14.4, 12.45), (16, 15.3, 15.5), solid("body")))
 
     # Two dials, each a brass bezel standing proud of the panel.
     for x0 in (1.7, 10.7):
