@@ -226,6 +226,50 @@ public final class PointMachineIndex {
     }
 
     /**
+     * Which machine drives a switch, when more than one box is bound to it.
+     *
+     * <p><b>One switch, one driver.</b> A box copied by a blueprint arrives carrying the original's
+     * switch position, and a box a player pointed at a turnout and then walked away from keeps it
+     * too. Both boxes then hold a latched road of their own and both write it on their own timer:
+     * the points are rewritten every few ticks, and a train crossing them sends its first bogey down
+     * one road and its second down the other - the cars are pulled apart at the coupler. Nothing in
+     * either box's own state shows this: each reads back the road it wrote, sometimes.
+     *
+     * <p>So ownership is decided, not assumed. The nearest box owns the points; ties go to the lower
+     * position so that the answer is the same on every tick. A box that is not the owner is still a
+     * machine on the panel - it simply has no business writing somebody else's points.
+     *
+     * @param point the switch's block, as the machine recorded it
+     * @param self  the machine asking
+     * @return the owning machine, which is {@code self} when it is the only one bound to the points
+     */
+    public static PointMachineBlockEntity owner(Level level, BlockPos point,
+                                                PointMachineBlockEntity self) {
+        if (level == null || point == null) {
+            return self;
+        }
+        Map<BlockPos, PointMachineBlockEntity> machines = BY_LEVEL.get(level.dimension());
+        if (machines == null || machines.size() <= 1) {
+            return self;
+        }
+        PointMachineBlockEntity best = null;
+        double bestGap = Double.MAX_VALUE;
+        for (PointMachineBlockEntity machine : machines.values()) {
+            if (machine == null || machine.isRemoved() || !point.equals(machine.switchPos())) {
+                continue;
+            }
+            BlockPos at = machine.getBlockPos();
+            double gap = at.distSqr(point);
+            if (best == null || gap < bestGap
+                    || (gap == bestGap && at.compareTo(best.getBlockPos()) < 0)) {
+                best = machine;
+                bestGap = gap;
+            }
+        }
+        return best == null ? self : best;
+    }
+
+    /**
      * Put this machine back in the register if it is not there.
      *
      * <p><b>Announcing once is not enough.</b> A machine registers from {@code onLoad}, and that

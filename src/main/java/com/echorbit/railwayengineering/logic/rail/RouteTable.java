@@ -225,7 +225,7 @@ public final class RouteTable {
                     : now);
         }
         for (Setting was : previous) {
-            if (named.contains(was.machine()) || was.at() + PASSED < along) {
+            if (named.contains(was.machine()) || was.at() + CLEARED < along) {
                 continue;
             }
             out.add(was);
@@ -320,7 +320,7 @@ public final class RouteTable {
     private static Map<BlockPos, Setting> next(List<Setting> settings, double along) {
         Map<BlockPos, Setting> live = new HashMap<>();
         for (Setting setting : settings) {
-            if (setting.at() + PASSED < along) {
+            if (setting.at() + CLEARED < along) {
                 continue;
             }
             Setting held = live.get(setting.machine());
@@ -358,7 +358,16 @@ public final class RouteTable {
             return List.of();
         }
         double from = pilot.along();
-        List<Setting> out = new ArrayList<>();
+        // <b>One turnout, one answer.</b> The road is a property of the points, not of the box beside
+        // them, and a plan can meet the same points more than once - a loop, or a run that comes back
+        // past its own siding - while the projection of one turnout onto the plan can land on two
+        // stretches of it, because the rails stand between two roads four blocks apart. Resolved per
+        // machine and per projection, one turnout yielded two settings with different roads, and as
+        // the train advanced the second took over while the cars were still crossing: the points were
+        // thrown under the rake and the coupler folded. Collected by the points instead, keeping the
+        // passage nearest the train.
+        Map<BlockPos, Setting> chosen = new HashMap<>();
+        Map<BlockPos, Double> cost = new HashMap<>();
         for (PointMachineIndex.Sample sample
                 : PointMachineIndex.onPlan(level, pilot, from, from + pilot.remaining())) {
             if (!level.isLoaded(sample.pos())) {
@@ -372,21 +381,31 @@ public final class RouteTable {
             if (point == null) {
                 continue;
             }
-            int target = PointMachineIndex.roadOnPlan(level, point, pilot, sample.along());
-            if (target < 0) {
-                // <b>This plan does run over these points and could not say which road it takes.</b>
-                // Two branches too nearly alike to separate, or a node that could not be read. The
-                // machine's old lock is cleared - a lock held for the last plan is the panel saying
-                // "this switch is working for right-hand road" while the route has no such opinion -
-                // and the running check counts the turnout against the train, which is what stops it
-                // at the switch instead of letting it take a branch nobody chose.
-                if (PointMachineIndex.switchOnPlan(level, point, pilot)) {
-                    out.add(new Setting(sample.pos(), -1, sample.along()));
-                }
+            // A box that does not own these points is asking about rails it does not drive: it may
+            // stand eleven blocks away, carrying a switch position copied from somewhere else. It
+            // does not get a say in which road the plan takes here - the owner is the one that will
+            // write it, and the two answers would otherwise disagree every few ticks.
+            if (PointMachineIndex.owner(level, point, machine) != machine) {
                 continue;
             }
-            out.add(new Setting(sample.pos(), target, sample.along()));
+            int target = PointMachineIndex.roadOnPlan(level, point, pilot, sample.along());
+            if (target < 0 && !PointMachineIndex.switchOnPlan(level, point, pilot)) {
+                continue;
+            }
+            // The passage under the wheels outranks any other: while the front is within a rake's
+            // length of the points the road it entered on is the road that stays.
+            double gap = sample.along() - from;
+            double weight = Math.abs(gap) <= CLEARED ? Math.abs(gap)
+                    : gap >= 0 ? gap : gap + LOST;
+            Double was = cost.get(point);
+            if (was != null && was <= weight) {
+                continue;
+            }
+            cost.put(point, weight);
+            chosen.put(point, new Setting(sample.pos(), target, sample.along()));
         }
+        List<Setting> out = new ArrayList<>(chosen.values());
+        out.sort(java.util.Comparator.comparingDouble(Setting::at));
         return List.copyOf(out);
     }
 
@@ -405,24 +424,73 @@ public final class RouteTable {
      */
     private static void apply(Level level, List<Setting> settings, double along) {
         for (Setting setting : next(settings, along).values()) {
+            // <b>A road under the wheels is not changed.</b> Once the front has reached the points
+            // the rest of the rake has still to cross them, and a machine switched in that window
+            // sends the leading car down one road and the trailing car down the other - the coupler
+            // folds and the train is stuck across the turnout. The latched road stays until the last
+            // car is clear; only a passage still ahead is free to be set. This is the one write that
+            // no amount of geometry on the plan can make safe, because it is not about the plan.
+            if (along > setting.at() - HELD && along < setting.at() + CLEARED) {
+                continue;
+            }
             if (!level.isLoaded(setting.machine())) {
                 continue;
             }
             BlockEntity block = level.getBlockEntity(setting.machine());
             if (block instanceof PointMachineBlockEntity machine && !machine.isRemoved()) {
+                // <b>Say it out loud when the road is changed next to a train.</b> A switch rewritten
+                // while the rake is on it is the one failure whose symptom - cars sent down two roads
+                // - leaves no trace of its cause: every latch reads correct afterwards, and the run
+                // record only knows the train left its plan. One line here, naming the old road, the
+                // new one and the distance, is what turns that into one question with one answer.
+                if (machine.target() != setting.target()
+                        && Math.abs(setting.at() - along) <= NEAR_LOG) {
+                    LOGGER.info("[create_railway_engineering] switch {} road {} -> {} with the train "
+                                    + "{} blocks away",
+                            setting.machine().toShortString(), machine.target(), setting.target(),
+                            String.format(java.util.Locale.ROOT, "%.1f", setting.at() - along));
+                }
                 machine.setTarget(setting.target());
             }
         }
     }
 
     /**
-     * How far past a passage the machine may still be driven for it, blocks.
+     * How far past a passage the points stay locked for it, blocks.
      *
-     * <p>The train is a rake, not a point: its centre reaching the passage is not the same as the
-     * last car clearing it, and a machine switched under the wheels is a derailment in the model.
-     * One block behind the centre is a car length's worth of margin on the shortest stock.
+     * <p><b>A rake, not a point.</b> The train's front reaching the points is not the last car
+     * clearing them. One block of margin was enough for the shortest stock and nothing else: on a
+     * two-car train the front has crossed the turnout and is a dozen blocks down the line while the
+     * rear bogey is still on the blades, and any decision taken in that window is taken about a
+     * switch that is partly under the train. Twelve blocks is a two-car rake with the couplers.
+     *
+     * <p>This is also the window in which a plan that meets the same points twice keeps answering
+     * for the passage the train is crossing rather than for the next one.
      */
-    private static final double PASSED = 1.0;
+    private static final double CLEARED = 12.0;
+
+    /**
+     * How near the points the front must be for the road to count as committed, blocks.
+     *
+     * <p>Only the near side counts: a front still short of the points may have its road changed,
+     * because the write reaches the rails before the wheels do. Once the front is past them the
+     * cars behind are the ones that matter, and their road is decided.
+     */
+    private static final double HELD = 0.05;
+
+    /** A cost large enough that a passage already behind the train never outranks one ahead. */
+    private static final double LOST = 1.0e6;
+
+    /**
+     * How near a train a road change is worth a log line, blocks.
+     *
+     * <p>Forty-eight is three rakes: far enough that a change here cannot touch the train, near
+     * enough that anything the driver could see is recorded. Outside it a rewrite is ordinary route
+     * work and would only fill the log.
+     */
+    private static final double NEAR_LOG = 48.0;
+
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
     /** One line about the route table, for the probe command. */
     public static String summary(Level level) {

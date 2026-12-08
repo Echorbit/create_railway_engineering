@@ -324,6 +324,15 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (switchPos == null || switchPos.equals(repairTried)) {
             return false;
         }
+        // <b>Never while a route is using these names.</b> The repair turns the node pair round,
+        // and the three roads' exits are then resolved from the other end: left and right swap. A
+        // route holding "right-hand road" against the old meaning would, after the repair, be
+        // holding the other physical road - and a train crossing at that moment would put its
+        // leading car down one and its trailing car down the other. The latch has already been
+        // dropped by {@link #serve} before this is called; a machine that still has one waits.
+        if (target != TARGET_NONE) {
+            return false;
+        }
         if (SimuRailBridge.switchActive(level, switchPos)) {
             // Nothing to repair: the switch is already being asked for a road.
             repairTried = switchPos;
@@ -458,11 +467,39 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             setLamp(level, PointMachineBlock.LAMP_OFF);
             return;
         }
+        // <b>A switch has one driver.</b> Two boxes bound to the same points - one copied by a
+        // blueprint, one pointed at a turnout from further off - each hold their own latched road and
+        // each write it on their own timer. The points then flip every few ticks, and a train
+        // straddling them has one bogey sent down each road: the rake is pulled apart at the coupler,
+        // and neither box can see anything wrong, because each reads back what it wrote. The nearest
+        // box owns the points; a box that is not the owner gives up its latch rather than argue over
+        // somebody else's rails. Written to the field, not through setTarget, which would re-enter
+        // here.
+        if (PointMachineIndex.owner(level, switchPos, this) != this) {
+            if (target != TARGET_NONE) {
+                target = TARGET_NONE;
+                setChanged();
+                notifyClient();
+            }
+            setLamp(level, PointMachineBlock.LAMP_FAULT);
+            return;
+        }
         // <b>A switch that is not in service cannot be put in position.</b> SimuRail only consults a
         // switch whose roads were resolved; writing a road to one that was never resolved changes
         // this box's latch and lamp and nothing on the rails, so a clear lamp here would be the
         // panel saying "ready" about points no train will follow. The fault lamp is the truth.
         if (!SimuRailBridge.switchActive(level, switchPos)) {
+            // <b>The latch goes first, the topology second.</b> A switch that takes no part in road
+            // selection cannot be put in position, and holding a latch for it is the panel claiming
+            // a road the rails will not take. The latch is dropped so the one repair that can help -
+            // turning a node pair recorded from the far end round, which mirrors left and right -
+            // is not done while a route is relying on the meaning of those two names. The lamp stays
+            // on fault meanwhile, so the box does not look idle.
+            if (target != TARGET_NONE) {
+                target = TARGET_NONE;
+                setChanged();
+                notifyClient();
+            }
             repairOnce(level);
             if (!SimuRailBridge.switchActive(level, switchPos)) {
                 setLamp(level, PointMachineBlock.LAMP_FAULT);

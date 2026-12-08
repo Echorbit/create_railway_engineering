@@ -487,7 +487,7 @@ public final class ProbeCommand {
             }
             String line = String.format(Locale.ROOT,
                     "  %s -> point %s d=%5.1f chosen=%s ahead=%6.1f off=%5.1f bound=%s listed=%s"
-                            + " target=%d actual=%d road=%s agrees=%s %s",
+                            + " target=%d actual=%d road=%s agrees=%s %s %s",
                     audit.machine().toShortString(),
                     audit.point() == null ? "none" : audit.point().toShortString(),
                     audit.point() == null ? -1.0 : Math.sqrt(
@@ -497,6 +497,7 @@ public final class ProbeCommand {
                     audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                     audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
                     roadText(audit.road()), audit.verdict(),
+                    sharing(level, audit),
                     audit.point() == null ? "" : SimuRailBridge.describeSwitch(level, audit.point()));
             src.sendSuccess(() -> Component.literal(line), false);
         }
@@ -538,6 +539,33 @@ public final class ProbeCommand {
     private static Boolean chosenAt(Level level, BlockPos pos) {
         BlockEntity be = level.getBlockEntity(pos);
         return be instanceof PointMachineBlockEntity machine ? machine.chosen() : null;
+    }
+
+    /**
+     * How many boxes claim a switch, and whether this one is the box that drives it.
+     *
+     * <p><b>Two boxes on one switch is the shape of a broken rake.</b> Both hold a latched road and
+     * both write it on their own timer, so the points are rewritten every few ticks; a train crossing
+     * them sends its leading car down one road and its trailing car down the other, and the coupler
+     * folds. Neither box reports anything wrong - each reads back what it wrote. This is the one
+     * column that makes that arrangement visible before a train is run: {@code boxes=2 owner=NO}
+     * against a box eleven blocks from its points is a box that should not be writing at all.
+     */
+    private static String sharing(Level level, PointMachineIndex.Audit audit) {
+        BlockPos point = audit.point();
+        if (point == null || level == null) {
+            return "boxes=-";
+        }
+        int count = 0;
+        for (PointMachineBlockEntity machine : PointMachineIndex.all(level).values()) {
+            if (machine != null && point.equals(machine.switchPos())) {
+                count++;
+            }
+        }
+        BlockEntity be = level.getBlockEntity(audit.machine());
+        boolean mine = be instanceof PointMachineBlockEntity self
+                && PointMachineIndex.owner(level, point, self) == self;
+        return "boxes=" + count + " owner=" + (mine ? "yes" : "NO");
     }
 
     /**
