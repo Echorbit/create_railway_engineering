@@ -1440,6 +1440,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 measured ? headingX() : 0, measured ? headingZ() : 0, WAYS);
         route = ways.isEmpty() ? TrackRoute.NONE : ways.get(0);
         resetPlan();
+        // A plan is the train being sent somewhere, so the diesel comes up out of the idle the last
+        // run left it in - the stack and the fan answer this plan from the moment it is drawn rather
+        // than from the first handle movement. Only when there is a way: a destination with no route
+        // through is not a reason to wake anything.
+        if (!route.empty() && !route.refused()) {
+            wakeEngine();
+        }
         return ways;
     }
 
@@ -1466,7 +1473,37 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         route = pick;
         resetPlan();
+        // Same reason as {@link #planRoutes}: a way chosen is a train going somewhere, and an engine
+        // left idling from the last run would answer the new plan with the old journey's smoke.
+        wakeEngine();
         return route;
+    }
+
+    /**
+     * Bring the locomotive up out of the idle a finished run left it in, now that a plan exists.
+     *
+     * <p><b>Done here, on the ATC side, because the plan is the ATC's.</b> {@code settleEngine} leaves
+     * a finished run's diesel idling so the next job does not have to start it, and that is right for
+     * a train between turns. A dispatcher who has just named a destination or taken another of the
+     * ways has said this train is going somewhere, and the stop key was not the last word on the
+     * matter - so the engine comes up when the plan does, not when the run is finally accepted. The
+     * stack and the fan then answer the plan that is drawn instead of the journey that is over.
+     *
+     * <p><b>Only idle wakes.</b> A stopped engine stays stopped: starting a machine is a person's
+     * decision, and a fresh plan is not a run - {@link #startAuto} is where a shut-down diesel is
+     * asked to turn. Waking it here would have the ATC start a machine nobody started, on the
+     * strength of a destination somebody typed.
+     *
+     * <p>Written through the console rather than into a field, so the whole consist hears it: the
+     * engine key is the train's, and a helper still idling under a lead that is turning is a dead axle
+     * being dragged. A console with no engine address records the key and transmits nothing, which is
+     * exactly the behaviour an electric locomotive wants.
+     */
+    private void wakeEngine() {
+        DriverCabBlockEntity cab = cab();
+        if (cab != null && cab.engineKey() == CabPanel.ENGINE_IDLE) {
+            cab.followEngine(CabPanel.ENGINE_RUN);
+        }
     }
 
     /** The ways this unit last offered, best first; empty when nothing has been planned. */

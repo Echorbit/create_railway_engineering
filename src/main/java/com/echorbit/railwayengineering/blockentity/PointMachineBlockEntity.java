@@ -289,6 +289,25 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * point of looking on a timer rather than on every tick.
      */
     private void bind(Level level) {
+        // <b>A chosen switch out of reach is re-aimed, not kept.</b> The choice survives the reach
+        // test on purpose - a player may point at a turnout twenty blocks up the line and walk the
+        // box to it - but it must not survive a real turnout standing beside the box. That is what a
+        // mis-aimed click and a box copied by blueprint both look like: a switch position eleven
+        // blocks away, still reported "bound", and the turnout one block from the machine driven by
+        // nobody. The train then meets a turnout on its plan that no machine claims while a machine
+        // two blocks away drives the last one. A local switch is the stronger evidence about what
+        // this box was put down next to, so it wins and the choice is spent.
+        if (switchPos != null && explicit && !near(switchPos)) {
+            BlockPos local = findSwitch(level);
+            if (local != null && !local.equals(switchPos)) {
+                switchPos = local.immutable();
+                explicit = false;
+                setChanged();
+                notifyClient();
+                serve(level);
+                return;
+            }
+        }
         // The stored switch has to be re-checked for reach, not only for existence. A machine copied
         // with a blueprint arrives carrying the original's position, and that switch still exists -
         // it is simply on the other side of the map. Without the reach test two machines would drive
