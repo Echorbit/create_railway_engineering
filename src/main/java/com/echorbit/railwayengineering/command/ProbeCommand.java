@@ -10,6 +10,7 @@ import com.echorbit.railwayengineering.blockentity.AtcUnitBlockEntity;
 import com.echorbit.railwayengineering.blockentity.ControlledRetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
 import com.echorbit.railwayengineering.blockentity.PointMachineBlockEntity;
+import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.blockentity.RetarderPotBlockEntity;
 import com.echorbit.railwayengineering.blockentity.RetarderTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity;
@@ -460,12 +461,13 @@ public final class ProbeCommand {
             }
             String line = String.format(Locale.ROOT,
                     "  %s -> point %s ahead=%6.1f off=%5.1f bound=%s listed=%s target=%d"
-                            + " actual=%d agrees=%s",
+                            + " actual=%d agrees=%s %s",
                     audit.machine().toShortString(),
                     audit.point() == null ? "none" : audit.point().toShortString(),
                     audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                     audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
-                    audit.open() ? "yes" : "no");
+                    audit.open() ? "yes" : "no",
+                    audit.point() == null ? "" : SimuRailBridge.describeSwitch(level, audit.point()));
             src.sendSuccess(() -> Component.literal(line), false);
         }
         // And the turnouts, asked of the rails: a plan through a turnout with no machine on it

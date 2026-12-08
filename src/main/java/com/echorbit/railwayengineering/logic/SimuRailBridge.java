@@ -63,6 +63,8 @@ public final class SimuRailBridge {
     private static Field pointRightExit;
     /** The switch's own node pair, on {@code TrackEdgePoint} - inherited, so not a declared field. */
     private static Field edgeLocationField;
+    /** The latched road, on the edge point: what the graph asks for a road, and what a write changes. */
+    private static Field pointStateField;
     /** {@code TrackNodeLocation.getLocation()}: the exact node position, not its floored corner. */
     private static Method nodeLocation;
 
@@ -421,6 +423,12 @@ public final class SimuRailBridge {
         if (edgeLocationField == null) {
             edgeLocationField = fieldAnywhere(be, "edgeLocation");
         }
+        // The road that is actually chosen. `trySetState` writes this field on the edge point and
+        // nothing else; the block entity's own `state` is a mirror that `updateSync` refills on its
+        // next tick. Reading the mirror therefore answers with the previous road for a tick after a
+        // write - which is the whole width of a false "not in position", and it is exactly what the
+        // controller asks about half a second apart.
+        pointStateField = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "state");
         nodeLocation = null;
         try {
             nodeLocation = methodOrNull(
@@ -512,13 +520,21 @@ public final class SimuRailBridge {
     /**
      * Read the switch's actual position: 0 = straight, 1 = left, 2 = right, -1 = unreadable.
      * The switch "indication" should come from here rather than from our own memory.
+     *
+     * <p><b>Read where the write lands.</b> The road is latched on the edge point, because that is
+     * the object Create's graph asks for a road when a train chooses one - {@code getCurrentExit}
+     * answers from it and {@code selectTarget} matches a track node against it. The block entity's
+     * {@code state} is a copy that {@code updateSync} refreshes on its own tick, so a read taken
+     * immediately after a write sees the previous road and reports the switch out of position. The
+     * mirror is still the fallback: it is what a version of SimuRail that keeps the latched road on
+     * the block entity would have, and it is what answers when the edge point is not there.
      */
     public static int readSwitchState(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
         if (!present() || pos == null || level == null) {
             return -1;
         }
         resolveSwitch();
-        if (readSwitch == null) {
+        if (readSwitch == null && pointStateField == null) {
             return -1;
         }
         net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
@@ -526,7 +542,7 @@ public final class SimuRailBridge {
             return -1;
         }
         try {
-            Object value = readSwitch.invoke(be);
+            Object value = latchedRoad(be);
             if (!(value instanceof Enum<?> state)) {
                 return -1;
             }
@@ -539,6 +555,20 @@ public final class SimuRailBridge {
         } catch (Throwable t) {
             return -1;
         }
+    }
+
+    /** The latched road, off the edge point when it can be read and off the block entity when not. */
+    private static Object latchedRoad(Object be) throws Exception {
+        if (pointStateField != null && getTrackSwitch != null) {
+            Object point = getTrackSwitch.invoke(be);
+            if (point != null) {
+                Object state = pointStateField.get(point);
+                if (state != null) {
+                    return state;
+                }
+            }
+        }
+        return readSwitch == null ? null : readSwitch.invoke(be);
     }
 
     /** Command the switch: with reverse=true, prefer the side that actually has an exit. */
@@ -775,6 +805,39 @@ public final class SimuRailBridge {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * What this bridge can read of one switch, as one short set of columns.
+     *
+     * <p>Added because "the point machine does nothing" has three causes that look identical from
+     * the cab and want opposite answers: the reflection not finding a field; the switch not having
+     * been through the graph yet, since its three far ends are filled once on the switch's first
+     * tick and never again; and the machine never being told which road to hold. This prints the
+     * two readings that separate them, in the order they become true.
+     */
+    public static String describeSwitch(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
+        if (!present()) {
+            return "simurail=absent";
+        }
+        if (pos == null || level == null || !isSwitchAt(level, pos)) {
+            return "not a switch";
+        }
+        double[] rails = switchRails(level, pos);
+        double[][] ends = exitPoints(level, pos);
+        int roads = 0;
+        if (ends != null) {
+            for (double[] end : ends) {
+                if (end != null) {
+                    roads++;
+                }
+            }
+        }
+        return "rails=" + (rails == null ? "none" : "ok") + " roads=" + roads
+                + " exits=" + (switchHasExit(level, pos, 0) ? "S" : "-")
+                + (switchHasExit(level, pos, 1) ? "L" : "-")
+                + (switchHasExit(level, pos, 2) ? "R" : "-");
     }
 
     /** One node's ground position, exactly when it can be read and from its corner when not. */
