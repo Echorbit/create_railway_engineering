@@ -62,6 +62,26 @@ public final class SimuRailBridge {
     private static Field edgeLocationField;
     /** The latched road, on the edge point: what the graph asks for a road, and what a write changes. */
     private static Field pointStateField;
+    /**
+     * Whether the switch takes part in a train's choice of road at all, on the edge point.
+     *
+     * <p><b>The gate nobody was looking at.</b> {@code TravellingPoint} asks the graph which edge to
+     * take, and SimuRail only substitutes a switch's answer after filtering the edge points by
+     * {@code isActive()}. {@code updateExits} sets that flag, and it returns early in three cases -
+     * no edge found for the node pair, the switch standing away from the middle of that edge, or
+     * fewer than two ways leaving the edge's second node - and every one of those leaves the flag
+     * false. A switch with the flag false is skipped, the train takes Create's own choice, and
+     * nothing anywhere says so: the machine reads its latch back as the road it wrote, the route
+     * reports the switch as set for it, and the train leaves the plan at the points. That is the
+     * shape of the field report, and this field is what tells it apart from a wrong road.
+     */
+    private static Method pointActiveMethod;
+    /** {@code position}: how far along the edge the switch stands, in blocks; writable. */
+    private static Field pointPositionField;
+    /** {@code setLocation(Couple, double)}: the one supported way to move an edge point. */
+    private static Method locationSetter;
+    /** {@code updateExits(TrackGraph)}: rebuilds the three roads from the graph, and the flag. */
+    private static Method updateExitsMethod;
     /** {@code TrackNodeLocation.getLocation()}: the exact node position, not its floored corner. */
     private static Method nodeLocation;
 
@@ -423,6 +443,18 @@ public final class SimuRailBridge {
         // write - which is the whole width of a false "not in position", and it is exactly what the
         // controller asks about half a second apart.
         pointStateField = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "state");
+        // The gate on the switch's participation, and the two handles needed to shut or open it.
+        // Bound separately from the rest so that a version without them still reads and writes
+        // roads - the gate then answers "unknown", which keeps a route from assuming it is open.
+        pointActiveMethod = edgePointClass == null ? null : methodOrNull(edgePointClass, "isActive");
+        pointPositionField = edgePointClass == null
+                ? null : fieldAnywhere(edgePointClass, "position");
+        locationSetter = edgePointClass == null
+                ? null : methodOrNull(edgePointClass, "setLocation",
+                        net.createmod.catnip.data.Couple.class, double.class);
+        updateExitsMethod = edgePointClass == null
+                ? null : methodOrNull(edgePointClass, "updateExits",
+                        com.simibubi.create.content.trains.graph.TrackGraph.class);
         nodeLocation = null;
         try {
             nodeLocation = methodOrNull(
@@ -678,6 +710,191 @@ public final class SimuRailBridge {
     }
 
     /**
+     * Whether this switch takes part in a train's choice of road, or is only a latch and a lamp.
+     *
+     * <p><b>A switch whose flag is false cannot be driven, however the panel reads.</b> Create asks
+     * the graph for the edges leaving a node and picks one; SimuRail replaces that answer only for
+     * an edge point that {@code isActive()}. The flag is set by {@code updateExits}, which returns
+     * early when it cannot find the edge, when the switch is not near the middle of it, or when
+     * fewer than two ways leave the edge's second node - and each of those leaves the flag false.
+     *
+     * <p>That is why a bad reading of position and a switch that does nothing look identical from
+     * the cab: the latch is written and reads back, the lamps agree, the route lists the switch as
+     * set for it, and the train takes Create's default road because the switch was never consulted.
+     * Every check this mod makes has to be told about it, or it reports a route that is prepared
+     * when nothing is prepared at all.
+     *
+     * @return true when the flag was read and is set, or when this version does not expose it - a
+     *         check that cannot be made must not stop every switch in the world from working; false
+     *         only when the flag was read and is clear
+     */
+    public static boolean switchActive(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return true;
+        }
+        resolveSwitch();
+        if (pointActiveMethod == null || getTrackSwitch == null) {
+            return true;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return false;
+        }
+        try {
+            Object point = getTrackSwitch.invoke(be);
+            if (point == null) {
+                return false;
+            }
+            return Boolean.TRUE.equals(pointActiveMethod.invoke(point));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Rebuild a switch whose roads were resolved at the wrong end of its edge, if that is what it is.
+     *
+     * <p><b>Why this can happen at all.</b> The three roads are found by walking out from the edge's
+     * <i>second</i> node, and the node pair is recorded in the order the turnout was laid in. If that
+     * order puts the far end second - a switch laid from the branch side, or one whose graph was
+     * rebuilt after the track under it was relaid - the walk leaves from a node with one way out of
+     * it, {@code updateExits} gives up, and the switch is inert for ever. Nothing in the mod can
+     * throw it: the points are physically joined, and a train should follow them.
+     *
+     * <p><b>So the pair is turned round and the roads are resolved again.</b> The switch stands in
+     * the middle of its edge, so its position becomes {@code length - position}, and the three exits
+     * then come from the throat - which is the node a train actually arrives at.
+     *
+     * <p><b>And if that does not work, it is put back exactly as it was.</b> Moving an edge point is
+     * a real change to somebody else's data; leaving one moved and still inert would be worse than
+     * finding it inert, because the next reader would trust a position that means something else.
+     *
+     * @return true when the switch was inert and is now taking part in road selection; false when
+     *         nothing was changed
+     */
+    public static boolean repairSwitch(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null || pointPositionField == null
+                || locationSetter == null || updateExitsMethod == null
+                || pointActiveMethod == null) {
+            return false;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return false;
+        }
+        try {
+            Object point = getTrackSwitch.invoke(be);
+            if (point == null || Boolean.TRUE.equals(pointActiveMethod.invoke(point))) {
+                return false;
+            }
+            Object raw = edgeLocationField.get(point);
+            if (!(raw instanceof net.createmod.catnip.data.Couple<?> pair)
+                    || !(pair.getFirst() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation first)
+                    || !(pair.getSecond() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
+                return false;
+            }
+            com.simibubi.create.content.trains.graph.TrackGraph graph =
+                    com.simibubi.create.Create.RAILWAYS.trackNetworks.values().stream()
+                            .filter(g -> g != null && !g.isEmpty())
+                            .filter(g -> g.locateNode(first) != null && g.locateNode(second) != null)
+                            .findFirst().orElse(null);
+            if (graph == null) {
+                return false;
+            }
+            com.simibubi.create.content.trains.graph.TrackNode atFirst = graph.locateNode(first);
+            com.simibubi.create.content.trains.graph.TrackNode atSecond = graph.locateNode(second);
+            if (atFirst == null || atSecond == null) {
+                return false;
+            }
+            int waysFirst = graph.getConnectionsFrom(atFirst).size();
+            int waysSecond = graph.getConnectionsFrom(atSecond).size();
+            // The one case turning the pair round fixes: the far end is a dead end of one way, the
+            // near end is the throat. Anything else is a switch off the middle of its edge, which no
+            // amount of reversing can help and which belongs to whoever laid it.
+            if (waysSecond >= 3 || waysFirst < 3) {
+                return false;
+            }
+            net.createmod.catnip.data.Couple<com.simibubi.create.content.trains.graph.TrackNodeLocation>
+                    turned = net.createmod.catnip.data.Couple.create(second, first);
+            com.simibubi.create.content.trains.graph.TrackEdge back =
+                    graph.getConnection(net.createmod.catnip.data.Couple.create(atSecond, atFirst));
+            if (back == null) {
+                return false;
+            }
+            double wasPosition = ((Number) pointPositionField.get(point)).doubleValue();
+            double turnedPosition = Math.max(0, Math.min(back.getLength(),
+                    back.getLength() - wasPosition));
+            locationSetter.invoke(point, turned, turnedPosition);
+            updateExitsMethod.invoke(point, graph);
+            if (Boolean.TRUE.equals(pointActiveMethod.invoke(point))) {
+                LOGGER.info("[create_railway_engineering] switch at {} had its roads resolved from a dead end;"
+                        + " turned the node pair round so the throat decides them", pos.toShortString());
+                return true;
+            }
+            locationSetter.invoke(point, pair, wasPosition);
+            updateExitsMethod.invoke(point, graph);
+            return false;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * How many ways leave each end of a switch's edge, as {@code {first, second}}, or null.
+     *
+     * <p>The count includes the edge itself, so a throat answers three - the way in and the two ways
+     * on - while a dead end answers one. {@code updateExits} gives up at fewer than two after
+     * discounting the edge, which is the same test as this one answering fewer than three.
+     */
+    public static int[] switchWays(net.minecraft.world.level.Level level,
+                                   net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return null;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        try {
+            Object point = getTrackSwitch.invoke(be);
+            Object raw = point == null ? null : edgeLocationField.get(point);
+            if (!(raw instanceof net.createmod.catnip.data.Couple<?> pair)
+                    || !(pair.getFirst() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation first)
+                    || !(pair.getSecond() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
+                return null;
+            }
+            for (com.simibubi.create.content.trains.graph.TrackGraph graph
+                    : com.simibubi.create.Create.RAILWAYS.trackNetworks.values()) {
+                if (graph == null || graph.isEmpty()) {
+                    continue;
+                }
+                com.simibubi.create.content.trains.graph.TrackNode a = graph.locateNode(first);
+                com.simibubi.create.content.trains.graph.TrackNode b = graph.locateNode(second);
+                if (a == null || b == null) {
+                    continue;
+                }
+                return new int[]{graph.getConnectionsFrom(a).size(),
+                        graph.getConnectionsFrom(b).size()};
+            }
+            return null;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /**
      * Where each of a switch's three roads ends, as world positions {@code {x, z}}, indexed
      * {@code 0} straight, {@code 1} left, {@code 2} right; a null entry means that road was never
      * laid.
@@ -874,7 +1091,16 @@ public final class SimuRailBridge {
         return "rails=" + (rails == null ? "none" : "ok") + " roads=" + roads
                 + " exits=" + (ends != null && ends[0] != null ? "S" : "-")
                 + (ends != null && ends[1] != null ? "L" : "-")
-                + (ends != null && ends[2] != null ? "R" : "-");
+                + (ends != null && ends[2] != null ? "R" : "-")
+                + " active=" + (switchActive(level, pos) ? "yes" : "NO")
+                + " ways=" + waysText(level, pos);
+    }
+
+    /** The two ends' way counts for {@link #describeSwitch}, as {@code first/second} or {@code ?}. */
+    private static String waysText(net.minecraft.world.level.Level level,
+                                   net.minecraft.core.BlockPos pos) {
+        int[] ways = switchWays(level, pos);
+        return ways == null ? "?" : ways[0] + "/" + ways[1];
     }
 
     /** One node's ground position, exactly when it can be read and from its corner when not. */

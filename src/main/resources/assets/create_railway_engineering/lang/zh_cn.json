@@ -413,6 +413,7 @@
   "create_railway_engineering.goggles.point_machine.actual": "道岔：%s",
   "create_railway_engineering.goggles.point_machine.unbound": "未绑定转辙器",
   "create_railway_engineering.goggles.point_machine.lost": "八格内没有 SimuRail 转辙器",
+  "create_railway_engineering.goggles.point_machine.inert": "这副道岔没有被 SimuRail 接管：列车不会按它选股道",
   "create_railway_engineering.goggles.point_machine.no_simurail": "未安装 SimuRail，道岔无法驱动",
   "create_railway_engineering.goggles.point_machine.switch": "道岔位于 %s, %s, %s",
   "create_railway_engineering.goggles.point_machine.unknown": "读不到",

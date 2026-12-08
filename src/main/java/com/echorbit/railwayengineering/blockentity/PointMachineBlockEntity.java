@@ -100,6 +100,13 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
 
     private int target = TARGET_NONE;
 
+    /**
+     * The switch this machine has already tried to bring into service, so that the one repairable
+     * fault is chased once per binding rather than every second. Not saved: a reloaded world is a
+     * rebuilt graph, and a repair that failed against the old one is worth trying against the new.
+     */
+    private BlockPos repairTried;
+
     private int timer;
 
     public PointMachineBlockEntity(BlockPos pos, BlockState state) {
@@ -247,6 +254,11 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (road < 0) {
             return false;
         }
+        // Points that take no part in a train's choice of road are not holding anything: the latch
+        // may say the right road, but the train will not be sent along it.
+        if (!SimuRailBridge.switchActive(level, switchPos)) {
+            return false;
+        }
         return SimuRailBridge.readSwitchState(level, switchPos) == road;
     }
 
@@ -280,6 +292,9 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // been placed should light up as soon as it is placed, not up to a second later.
         if (timer % LOOK_PERIOD == 1) {
             bind(level);
+            if (repairOnce(level)) {
+                serve(level);
+            }
         }
         if (timer % SERVE_PERIOD == 0) {
             // Say where we are again. A machine is registered from `onLoad`, and that hook can be
@@ -290,6 +305,36 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             PointMachineIndex.reassert(level, this);
             serve(level);
         }
+    }
+
+    /**
+     * Give a switch that takes no part in road selection one chance to be made to take part.
+     *
+     * <p><b>Tried once, not every second.</b> The one repairable case - the node pair recorded from
+     * the far end - is a fact about how the turnout was laid and does not change while the world
+     * runs. The other reasons a switch can be inert (off the middle of its edge, or not yet through
+     * the graph) are not this machine's to fix, and a box that rewrote somebody else's edge point
+     * four times a second would be worse than one that reports a fault and stays put.
+     *
+     * <p>Bound here rather than in the route layer because the repair belongs to the machine beside
+     * the points: it has the block, it knows which switch it is bound to, and it is already waking
+     * once a second to look at both.
+     */
+    private boolean repairOnce(Level level) {
+        if (switchPos == null || switchPos.equals(repairTried)) {
+            return false;
+        }
+        if (SimuRailBridge.switchActive(level, switchPos)) {
+            // Nothing to repair: the switch is already being asked for a road.
+            repairTried = switchPos;
+            return false;
+        }
+        repairTried = switchPos.immutable();
+        boolean fixed = SimuRailBridge.repairSwitch(level, switchPos);
+        if (fixed) {
+            notifyClient();
+        }
+        return fixed;
     }
 
     /**
@@ -413,6 +458,17 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             setLamp(level, PointMachineBlock.LAMP_OFF);
             return;
         }
+        // <b>A switch that is not in service cannot be put in position.</b> SimuRail only consults a
+        // switch whose roads were resolved; writing a road to one that was never resolved changes
+        // this box's latch and lamp and nothing on the rails, so a clear lamp here would be the
+        // panel saying "ready" about points no train will follow. The fault lamp is the truth.
+        if (!SimuRailBridge.switchActive(level, switchPos)) {
+            repairOnce(level);
+            if (!SimuRailBridge.switchActive(level, switchPos)) {
+                setLamp(level, PointMachineBlock.LAMP_FAULT);
+                return;
+            }
+        }
         int actual = SimuRailBridge.readSwitchState(level, switchPos);
         if (actual != target) {
             if (!SimuRailBridge.switchHasExit(level, switchPos, target)) {
@@ -464,6 +520,15 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
                         Component.translatable(roadKey(target)))
                 .withStyle(target == TARGET_NONE ? ChatFormatting.DARK_GRAY : ChatFormatting.RESET)));
         tooltip.add(GogglePanel.row(actualRow()));
+        Level panelLevel = getLevel();
+        if (panelLevel != null && switchPos != null
+                && !SimuRailBridge.switchActive(panelLevel, switchPos)) {
+            // Said plainly, because everything else on this panel will look correct while the train
+            // ignores it: the target is written, the latch reads back, and the points do nothing.
+            tooltip.add(GogglePanel.row(Component.translatable(
+                            "create_railway_engineering.goggles.point_machine.inert")
+                    .withStyle(ChatFormatting.RED)));
+        }
         tooltip.add(GogglePanel.row(switchRow()));
         return true;
     }

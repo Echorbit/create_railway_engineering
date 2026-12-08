@@ -413,6 +413,7 @@
   "create_railway_engineering.goggles.point_machine.actual": "Rails: %s",
   "create_railway_engineering.goggles.point_machine.unbound": "No track switch bound",
   "create_railway_engineering.goggles.point_machine.lost": "No SimuRail track switch within eight blocks",
+  "create_railway_engineering.goggles.point_machine.inert": "This switch is not in service: trains will not follow it",
   "create_railway_engineering.goggles.point_machine.no_simurail": "SimuRail is not installed; the points cannot be driven",
   "create_railway_engineering.goggles.point_machine.switch": "Switch at %s, %s, %s",
   "create_railway_engineering.goggles.point_machine.unknown": "unreadable",

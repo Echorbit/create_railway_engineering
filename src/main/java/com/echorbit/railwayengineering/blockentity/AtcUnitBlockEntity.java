@@ -2295,12 +2295,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 }
                 head.add(String.format(Locale.ROOT,
                         "machine %s point %s ahead=%.1f off=%.1f bound=%s listed=%s"
-                                + " target=%d actual=%d road=%s agrees=%s",
+                                + " target=%d actual=%d road=%s agrees=%s active=%s",
                         audit.machine().toShortString(),
                         audit.point() == null ? "none" : audit.point().toShortString(),
                         audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
                         audit.indexed() ? "yes" : "no", audit.target(), audit.actual(),
-                        roadText(audit.road()), audit.verdict()));
+                        roadText(audit.road()), audit.verdict(),
+                        audit.point() == null ? "?"
+                                : SimuRailBridge.switchActive(level, audit.point()) ? "yes" : "NO"));
             }
             // And the turnouts themselves, asked of the rails. A plan through a turnout with no
             // machine on it is the one failure that leaves no other trace: every count above is
@@ -2321,9 +2323,10 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 if (written++ >= MACHINE_LINES) {
                     break;
                 }
-                head.add(String.format(Locale.ROOT, "turnout %s along=%.1f machine=%s",
+                head.add(String.format(Locale.ROOT, "turnout %s along=%.1f machine=%s active=%s",
                         turnout.point().toShortString(), turnout.along(),
-                        turnout.driven() ? "yes" : "NO"));
+                        turnout.driven() ? "yes" : "NO",
+                        SimuRailBridge.switchActive(level, turnout.point()) ? "yes" : "NO"));
             }
         } catch (RuntimeException guarded) {
             head.add("machine (unreadable)");

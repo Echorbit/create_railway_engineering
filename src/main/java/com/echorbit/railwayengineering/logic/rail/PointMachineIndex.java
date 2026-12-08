@@ -468,6 +468,16 @@ public final class PointMachineIndex {
         if (level == null || point == null || pilot == null) {
             return -1;
         }
+        // <b>A switch that is not taking part cannot be told a road.</b> SimuRail substitutes its
+        // answer into a train's choice of edge only for an edge point whose roads were resolved -
+        // `TravellingPoint` filters on `isActive()`, and that flag is false whenever `updateExits`
+        // gave up. Writing a road to such a switch changes its latch, its lamp and this mod's own
+        // verdict, and changes nothing about where the train goes: it takes Create's default road
+        // and leaves the plan. Answering "no road" makes the route stop at the points instead of
+        // claiming them prepared, which is the only honest thing a controller can do here.
+        if (!SimuRailBridge.switchActive(level, point)) {
+            return -1;
+        }
         double[][] ends = SimuRailBridge.exitPoints(level, point);
         if (ends == null) {
             return -1;
