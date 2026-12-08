@@ -472,6 +472,95 @@ public final class PointMachineIndex {
     private static final double ROAD_ANGLE_MARGIN = 3.0;
 
     /**
+     * The switch's three roads as three characters, marking the ones the plan actually walks.
+     *
+     * <p>Diagnosis only: {@code S-L} reads "the plan leaves this turnout on its left-hand road",
+     * {@code ---} reads "not one of this switch's roads is in the plan", which is the shape of a
+     * turnout the plan passes beside rather than through, and {@code ?} means the graph could not be
+     * read at all. This is the one number that says whether the controller and the rails agree about
+     * which piece of track the train is on.
+     */
+    public static String roadsOnPath(Level level, BlockPos point, AutoPilot pilot) {
+        if (level == null || point == null || pilot == null) {
+            return "?";
+        }
+        long[] roads = SimuRailBridge.exitEdges(level, point);
+        if (roads == null) {
+            return "?";
+        }
+        java.util.List<Long> path = pilot.planPath();
+        StringBuilder text = new StringBuilder(3);
+        for (int road = 0; road < roads.length; road++) {
+            boolean on = roads[road] != 0L && !path.isEmpty() && path.contains(roads[road]);
+            text.append(on ? "SLR".charAt(road) : '-');
+        }
+        return text.toString();
+    }
+
+    /**
+     * Which road the plan walks, read from the plan's own chain of track pieces.
+     *
+     * <p><b>Membership, not measurement.</b> The three roads of a turnout are three pieces of track
+     * and the plan names the pieces it walks, so "does the plan take this road" is a lookup. This is
+     * exactly the test SimuRail itself makes when it picks an edge - it compares the exit node with
+     * the nodes it can reach - which is why agreeing with it here means agreeing with what the train
+     * will actually do, rather than with what the line looks like from a distance.
+     *
+     * @param at mileage of the passage being asked about, used only when the plan walks two of this
+     *           switch's roads - a loop that meets the turnout twice and takes a different road each
+     *           time; the two passages are far apart on the plan and the nearer end wins
+     * @return the road index, or -1 when no road of this switch is in the plan (which means this is
+     *         not the switch the plan crosses, or the route was decoded without its chain) or when
+     *         two roads are in it and the mileages cannot separate them
+     */
+    public static int roadByPath(Level level, BlockPos point, AutoPilot pilot, double at) {
+        if (level == null || point == null || pilot == null) {
+            return -1;
+        }
+        java.util.List<Long> path = pilot.planPath();
+        if (path.isEmpty()) {
+            return -1;
+        }
+        long[] roads = SimuRailBridge.exitEdges(level, point);
+        if (roads == null) {
+            return -1;
+        }
+        int found = -1;
+        int count = 0;
+        for (int road = 0; road < roads.length; road++) {
+            if (roads[road] != 0L && path.contains(roads[road])) {
+                found = road;
+                count++;
+            }
+        }
+        if (count == 1) {
+            return found;
+        }
+        if (count < 2) {
+            return -1;
+        }
+        double[][] ends = SimuRailBridge.exitPoints(level, point);
+        if (ends == null) {
+            return -1;
+        }
+        int best = -1;
+        double bestGap = Double.MAX_VALUE;
+        for (int road = 0; road < roads.length; road++) {
+            if (roads[road] == 0L || !path.contains(roads[road]) || ends[road] == null) {
+                continue;
+            }
+            for (AutoPilot.Fix fix : pilot.locateAll(ends[road][0], ends[road][1], ROAD_REACH)) {
+                double gap = Math.abs(fix.along() - at);
+                if (gap < bestGap) {
+                    bestGap = gap;
+                    best = road;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
      * Which of a switch's three roads the plan runs through where the train meets the switch, or -1
      * when the plan runs through none of them, or through two of them so nearly alike that telling
      * them apart would be a guess.
@@ -534,6 +623,21 @@ public final class PointMachineIndex {
         // was never going to cross. That was the six-second hold in the record.
         if (!switchOnPlan(level, point, pilot)) {
             return -1;
+        }
+        // <b>The answer the plan already knows.</b> Each of the three roads is a piece of track, and
+        // the plan is a list of the pieces it walks. Asking whether that piece is in that list needs
+        // no distance, no angle and no threshold: a curve that diverges by four degrees is still a
+        // different piece of track, while a far end rounded to a whole block is not a different
+        // place. Every earlier version of this method measured the picture instead, and on a gentle
+        // turnout beside a long edge the picture is genuinely ambiguous - the run of 00:25 was sent
+        // through a curve with its points latched, its lamp green and every check in this mod
+        // agreeing, because the measurement preferred the road that went straight.
+        //
+        // A plan that uses this switch twice may walk two of the roads, and then the list cannot
+        // choose between them; the mileage of the passage can, and the code below does that.
+        int byPath = roadByPath(level, point, pilot, at);
+        if (byPath >= 0) {
+            return byPath;
         }
         double[] centre = SimuRailBridge.switchCentre(level, point);
         double dirX = 0;

@@ -231,6 +231,16 @@ public final class AutoPilot {
 
     private List<TrackRoute.Point> line = List.of();
 
+    /**
+     * The pieces of track the plan walks, in order, keyed the way the block partition keys them.
+     *
+     * <p><b>Kept because a picture cannot say which track it is.</b> The polyline is positions; two
+     * parallel tracks a block apart, a gentle curve and a straight through a turnout all look alike
+     * once rounded. The edge chain is the plan's own answer to "which track", which is the question a
+     * turnout has to be asked, and it is free - the route already carries it.
+     */
+    private List<Long> planPath = List.of();
+
     /** Distance along the plan at each of its points; {@code at[0]} is zero. */
     private double[] at = new double[0];
 
@@ -389,6 +399,16 @@ public final class AutoPilot {
         return along;
     }
 
+    /**
+     * The pieces of track this plan walks, as the keys the block partition gives them.
+     *
+     * <p>Empty for a route that never reached the graph - a decoded picture, or no plan at all - in
+     * which case callers fall back to measuring against the line.
+     */
+    public List<Long> planPath() {
+        return planPath;
+    }
+
     /** What the controller is doing. */
     public Mode mode() {
         return mode;
@@ -473,6 +493,7 @@ public final class AutoPilot {
      */
     public void begin(TrackRoute route, double x, double z, int hintSign) {
         line = route == null ? List.of() : route.line();
+        planPath = route == null ? List.of() : route.path();
         length = route == null ? 0 : route.length();
         at = new double[line.size()];
         double total = 0;

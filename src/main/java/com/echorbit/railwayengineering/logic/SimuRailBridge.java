@@ -938,6 +938,279 @@ public final class SimuRailBridge {
                 exitPoint(point, pointRightExit, be, rightExitField)};
     }
 
+    /**
+     * The piece of track each of a switch's three roads leaves on, as edge keys numbered the way a
+     * plan numbers its own chain; zero where a road was never laid or could not be resolved.
+     *
+     * <p><b>The discrete answer to a question that has been answered by geometry.</b> "Which road
+     * does the plan take here" has been decided by measuring distances and angles: the right road's
+     * far end lies on the plan and the other two diverge, which works only when the divergence is
+     * wide. A turnout on a gentle curve diverges by four degrees, and over the four blocks to the far
+     * node that is half a block - the same size as the error in a plan point rounded to a whole
+     * block. On the run of 00:25 that ambiguity chose a road whose points were in position, agreed
+     * with every latch and lamp in the system, and still sent the train straight through a curve.
+     *
+     * <p><b>Asked of the graph, not of the picture.</b> SimuRail resolves an edge by walking the
+     * neighbours of the switch's own node and taking the one whose location equals one of these three
+     * exits. So each road <i>is</i> an edge, and a plan already names the edges it walks. Comparing
+     * keys is exact: two roads are different pieces of track or they are not, and no threshold,
+     * no angle and no rounding takes part. Every key here is produced by
+     * {@link com.echorbit.railwayengineering.logic.rail.BlockNetwork#edgeKey}, the same function the
+     * search used, so the two numberings cannot drift apart.
+     *
+     * @return three keys, indexed as {@link #exitPoints} indexes its roads, or null when no graph or
+     *         no edge point could be read
+     */
+    public static long[] exitEdges(net.minecraft.world.level.Level level,
+                                   net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return null;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        try {
+            Object point = getTrackSwitch.invoke(be);
+            Object raw = point == null ? null : edgeLocationField.get(point);
+            if (!(raw instanceof net.createmod.catnip.data.Couple<?> pair)
+                    || !(pair.getFirst() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation first)
+                    || !(pair.getSecond() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
+                return null;
+            }
+            com.simibubi.create.content.trains.graph.TrackGraph graph = null;
+            com.simibubi.create.content.trains.graph.TrackNode atFirst = null;
+            com.simibubi.create.content.trains.graph.TrackNode atSecond = null;
+            for (com.simibubi.create.content.trains.graph.TrackGraph candidate
+                    : com.simibubi.create.Create.RAILWAYS.trackNetworks.values()) {
+                if (candidate == null || candidate.isEmpty()) {
+                    continue;
+                }
+                atFirst = candidate.locateNode(first);
+                atSecond = candidate.locateNode(second);
+                if (atFirst != null && atSecond != null) {
+                    graph = candidate;
+                    break;
+                }
+            }
+            if (graph == null) {
+                return null;
+            }
+            long[] keys = new long[3];
+            Field[] fields = {pointStraightExit, pointLeftExit, pointRightExit};
+            for (int road = 0; road < fields.length; road++) {
+                if (fields[road] == null) {
+                    continue;
+                }
+                Object exit = fields[road].get(point);
+                if (!(exit instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation location)) {
+                    continue;
+                }
+                // By location, not by identity: the graph keeps one node object per position, but a
+                // node read back through locateNode need not be the very instance the neighbour map
+                // holds, and a map miss here would silently answer "this road was never laid".
+                keys[road] = roadEdgeKey(graph, atFirst, atSecond, location);
+            }
+            return keys;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /** The key of the edge joining one of the switch's two nodes to a road's far node, or zero. */
+    private static long roadEdgeKey(
+            com.simibubi.create.content.trains.graph.TrackGraph graph,
+            com.simibubi.create.content.trains.graph.TrackNode first,
+            com.simibubi.create.content.trains.graph.TrackNode second,
+            com.simibubi.create.content.trains.graph.TrackNodeLocation exit) {
+        for (com.simibubi.create.content.trains.graph.TrackNode side : new com.simibubi.create.content.trains.graph.TrackNode[]{first, second}) {
+            if (side == null) {
+                continue;
+            }
+            for (java.util.Map.Entry<com.simibubi.create.content.trains.graph.TrackNode,
+                    com.simibubi.create.content.trains.graph.TrackEdge> entry
+                    : graph.getConnectionsFrom(side).entrySet()) {
+                if (entry.getKey() != null && exit.equals(entry.getKey().getLocation())
+                        && entry.getValue() != null) {
+                    return com.echorbit.railwayengineering.logic.rail.BlockNetwork
+                            .edgeKey(entry.getValue());
+                }
+            }
+        }
+        return 0L;
+    }
+
+    /**
+     * Whether this switch is consulted at all by a train running in a given direction.
+     *
+     * <p><b>The gate underneath the gate.</b> SimuRail's edge_point mixin keeps the switches on the
+     * edge the bogie is traversing, in the order it will meet them, and asks each one
+     * {@code isPrimary(forward ? edge.node2 : edge.node1)}. Create's {@code isPrimary(node)} is
+     * literally {@code edgeLocation.getSecond().equals(node.getLocation())} - so the mechanism only
+     * answers when the node the train <i>leaves by</i> is the second of the switch's pair. A switch
+     * laid the other way round is not merely out of position: it is invisible to every train running
+     * that way, which falls back to Create's own choice of edge - the straightest one - and leaves
+     * the plan while the latch, the lamp, the audit and the road all read "in position".
+     *
+     * <p>That is not a controller error and cannot be found by reading the controller: everything it
+     * reads is right. It has to be asked of the point, with the direction of travel.
+     *
+     * @param dirX the plan's direction where it crosses the switch, east
+     * @param dirZ the same, south
+     */
+    public static boolean switchServesTravel(net.minecraft.world.level.Level level,
+                                             net.minecraft.core.BlockPos pos,
+                                             double dirX, double dirZ) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        if (dirX == 0 && dirZ == 0) {
+            return false;
+        }
+        resolveSwitch();
+        if (getTrackSwitch == null || edgeLocationField == null) {
+            return false;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return false;
+            }
+            net.createmod.catnip.data.Couple<?> pair = (net.createmod.catnip.data.Couple<?>) found[1];
+            double[] first = nodeXZ(pair.getFirst());
+            double[] second = nodeXZ(pair.getSecond());
+            if (first == null || second == null) {
+                return false;
+            }
+            // The node the train leaves by is the one ahead of the other along the direction of
+            // travel; the pair has to put that one second for the rails to ask the switch anything.
+            double aheadFirst = first[0] * dirX + first[1] * dirZ;
+            double aheadSecond = second[0] * dirX + second[1] * dirZ;
+            return aheadSecond >= aheadFirst;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * Turn a switch's node pair round so that it answers for a train running in a given direction,
+     * and say whether it now does.
+     *
+     * <p><b>Nothing on the railway moves.</b> The pair is bookkeeping: which of the two nodes is
+     * called "second" decides which direction the switch answers to, and the {@code position} is
+     * mirrored with it so the blades stay on the same sleepers. The three exits, and what each of
+     * them means, are recomputed from the same node of the same edge - so a road already latched
+     * still names the same physical road. Only the other direction loses the switch, and it had
+     * already lost it: this is the direction somebody is running.
+     *
+     * <p><b>Restored on failure.</b> The swap is undone if it does not take, because a switch turned
+     * round and then broken cannot be told apart from one that was never touched, and the next
+     * attempt would have nothing to build on.
+     *
+     * @return true when the switch now answers for travel in this direction
+     */
+    public static boolean alignSwitch(net.minecraft.world.level.Level level,
+                                      net.minecraft.core.BlockPos pos,
+                                      double dirX, double dirZ) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        if (switchServesTravel(level, pos, dirX, dirZ)) {
+            return true;
+        }
+        resolveSwitch();
+        if (locationSetter == null || updateExitsMethod == null || pointPositionField == null) {
+            return false;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return false;
+            }
+            Object point = found[0];
+            net.createmod.catnip.data.Couple<?> pair = (net.createmod.catnip.data.Couple<?>) found[1];
+            com.simibubi.create.content.trains.graph.TrackEdge edge =
+                    (com.simibubi.create.content.trains.graph.TrackEdge) found[2];
+            com.simibubi.create.content.trains.graph.TrackGraph graph =
+                    (com.simibubi.create.content.trains.graph.TrackGraph) found[3];
+            double was = ((Number) pointPositionField.get(point)).doubleValue();
+            double length = edge.getLength();
+            net.createmod.catnip.data.Couple<Object> swapped =
+                    net.createmod.catnip.data.Couple.create(pair.getSecond(), pair.getFirst());
+            locationSetter.invoke(point, swapped, Math.max(0, Math.min(length, length - was)));
+            updateExitsMethod.invoke(point, graph);
+            if (switchServesTravel(level, pos, dirX, dirZ)) {
+                return true;
+            }
+            locationSetter.invoke(point, pair, was);
+            updateExitsMethod.invoke(point, graph);
+            return false;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * The edge point, its node pair, the edge those nodes joined, and the graph it is in; null when
+     * any of them cannot be found.
+     *
+     * <p>Four things always wanted together: every question about a switch's rails is asked of the
+     * edge, and the edge is only reachable through the pair and the graph.
+     */
+    private static Object[] edgeAndPair(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
+        try {
+            return edgeAndPairUnchecked(level, pos);
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    private static Object[] edgeAndPairUnchecked(net.minecraft.world.level.Level level,
+                                                 net.minecraft.core.BlockPos pos)
+            throws Exception {
+        net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !isSwitchAt(level, pos)) {
+            return null;
+        }
+        Object point = getTrackSwitch.invoke(be);
+        if (point == null) {
+            return null;
+        }
+        Object raw = edgeLocationField.get(point);
+        if (!(raw instanceof net.createmod.catnip.data.Couple<?> pair)
+                || !(pair.getFirst() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation first)
+                || !(pair.getSecond() instanceof com.simibubi.create.content.trains.graph.TrackNodeLocation second)) {
+            return null;
+        }
+        for (com.simibubi.create.content.trains.graph.TrackGraph graph
+                : com.simibubi.create.Create.RAILWAYS.trackNetworks.values()) {
+            if (graph == null || graph.isEmpty()) {
+                continue;
+            }
+            com.simibubi.create.content.trains.graph.TrackNode a = graph.locateNode(first);
+            com.simibubi.create.content.trains.graph.TrackNode b = graph.locateNode(second);
+            if (a == null || b == null) {
+                continue;
+            }
+            com.simibubi.create.content.trains.graph.TrackEdge edge = graph.getConnection(
+                    net.createmod.catnip.data.Couple.create(a, b));
+            if (edge == null) {
+                continue;
+            }
+            return new Object[]{point, pair, edge, graph};
+        }
+        return null;
+    }
+
     /** One road's far end, in world blocks, or null when that road has no far end recorded. */
     private static double[] exitPoint(Object point, Field onPoint, Object be, Field onBe) {
         if (point != null && onPoint != null) {

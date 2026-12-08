@@ -143,7 +143,7 @@ public final class RouteTable {
         // Written first, then the machines: a switch driven for a route that then failed to take its
         // blocks would be a switch held for a train that is not coming.
         BlockNetwork.hold(level, mine, sections, LEASE);
-        apply(level, settings, pilot.along());
+        apply(level, settings, pilot);
         holds.put(seat.immutable(), new Held(path, settings, now + LEASE, pilot.along()));
         return new Answer(null, BlockNetwork.NONE, sections.size());
     }
@@ -192,7 +192,7 @@ public final class RouteTable {
         }
         BlockNetwork.hold(level, mine, BlockNetwork.sectionsOf(level, held.path()), LEASE);
         List<Setting> settings = settled(settings(level, pilot), held.settings(), pilot.along());
-        apply(level, settings, pilot.along());
+        apply(level, settings, pilot);
         holds.put(seat, new Held(held.path(), settings, now + LEASE, pilot.along()));
         return true;
     }
@@ -422,7 +422,8 @@ public final class RouteTable {
      *
      * @param along where the train is on the plan, blocks
      */
-    private static void apply(Level level, List<Setting> settings, double along) {
+    private static void apply(Level level, List<Setting> settings, AutoPilot pilot) {
+        double along = pilot.along();
         for (Setting setting : next(settings, along).values()) {
             // <b>A road under the wheels is not changed.</b> Once the front has reached the points
             // the rest of the rake has still to cross them, and a machine switched in that window
@@ -438,6 +439,21 @@ public final class RouteTable {
             }
             BlockEntity block = level.getBlockEntity(setting.machine());
             if (block instanceof PointMachineBlockEntity machine && !machine.isRemoved()) {
+                // <b>A switch that does not answer for this direction is turned round first.</b>
+                // Its node pair decides which way round it is asked, and a pair that runs against
+                // the train makes the rails ignore the switch completely: it takes Create's default
+                // road while every lamp in this mod is green. Turning the pair is bookkeeping - the
+                // blades do not move and the three roads keep their meaning - but it is done here,
+                // in the window where this route may write anyway, and never with a train standing
+                // on the points, because a switch that starts answering half way through a rake is
+                // a switch that splits it.
+                BlockPos point = machine.switchPos();
+                if (point != null) {
+                    double[] dir = pilot.tangent(setting.at());
+                    if (!SimuRailBridge.switchServesTravel(level, point, dir[0], dir[1])) {
+                        SimuRailBridge.alignSwitch(level, point, dir[0], dir[1]);
+                    }
+                }
                 // <b>Say it out loud when the road is changed next to a train.</b> A switch rewritten
                 // while the rake is on it is the one failure whose symptom - cars sent down two roads
                 // - leaves no trace of its cause: every latch reads correct afterwards, and the run
