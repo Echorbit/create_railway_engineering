@@ -76,6 +76,28 @@ public final class SimuRailBridge {
      * shape of the field report, and this field is what tells it apart from a wrong road.
      */
     private static Method pointActiveMethod;
+    /**
+     * The flag itself, so that a switch whose roads are still known can be put back in service.
+     *
+     * <p><b>Clearing the flag is not the same as forgetting the roads.</b> {@code invalidate()} - what
+     * Create calls on every edge point whenever the graph is rebuilt - writes {@code active = false}
+     * and does not touch the three exits. {@code updateExits} writes {@code active = true} only after
+     * all three are resolved, and {@code tick} calls it only while {@code initialized} is false. So a
+     * switch that was resolved once and then invalidated keeps three good roads and a cleared flag
+     * for ever: the train ignores it, the machine cannot drive it, and the route stops at it. Writing
+     * the flag back is what makes it answer again, and costs nothing on the rails.
+     */
+    private static Field pointActiveField;
+    /**
+     * Whether the roads have been resolved for the graph as it stands now, on the edge point.
+     *
+     * <p>{@code setLocation} clears it and {@code tick} resolves the roads when it is clear. Written
+     * together with {@link #pointActiveField} after a revival so that a tick cannot resolve them a
+     * second time and, if that attempt gives up, clear both the roads and the flag again.
+     */
+    private static Field pointInitializedField;
+    /** {@code updateRot(TrackGraph)}: the switch's drawn orientation, refreshed from the pair. */
+    private static Method updateRotMethod;
     /** {@code position}: how far along the edge the switch stands, in blocks; writable. */
     private static Field pointPositionField;
     /** {@code setLocation(Couple, double)}: the one supported way to move an edge point. */
@@ -447,6 +469,12 @@ public final class SimuRailBridge {
         // Bound separately from the rest so that a version without them still reads and writes
         // roads - the gate then answers "unknown", which keeps a route from assuming it is open.
         pointActiveMethod = edgePointClass == null ? null : methodOrNull(edgePointClass, "isActive");
+        pointActiveField = edgePointClass == null ? null : fieldAnywhere(edgePointClass, "active");
+        pointInitializedField = edgePointClass == null
+                ? null : fieldAnywhere(edgePointClass, "initialized");
+        updateRotMethod = edgePointClass == null
+                ? null : methodOrNull(edgePointClass, "updateRot",
+                        com.simibubi.create.content.trains.graph.TrackGraph.class);
         pointPositionField = edgePointClass == null
                 ? null : fieldAnywhere(edgePointClass, "position");
         locationSetter = edgePointClass == null
@@ -753,6 +781,180 @@ public final class SimuRailBridge {
     }
 
     /**
+     * Whether any of a switch's three roads can still be found in the graph as it stands.
+     *
+     * <p><b>What separates "switched off" from "never resolved".</b> Both read {@code active=false},
+     * and they want opposite answers. A switch that was resolved once and then invalidated still
+     * holds three nodes the graph knows; writing its flag back costs nothing and makes it answer
+     * again. A switch whose roads were never resolved holds three nulls (or three positions from a
+     * graph that no longer exists), and writing the flag would only make it answer "no road" - or,
+     * worse, a road from the old graph. Read through the same edge lookup a train uses: a key that
+     * comes back is a road whose far node is in this switch's own neighbour list.
+     */
+    public static boolean exitsResolved(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
+        long[] keys = exitEdges(level, pos);
+        if (keys == null) {
+            return false;
+        }
+        for (long key : keys) {
+            if (key != 0L) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Put a switch back in road selection without touching its roads, and say whether it took.
+     *
+     * <p><b>The cheap repair, and the common one.</b> {@code invalidate} clears {@code active} and
+     * leaves the exits alone, so everything a train needs is still there; the only thing wrong is one
+     * boolean. It is written back together with {@code initialized} so that the switch's own tick
+     * cannot resolve the roads again - an attempt that, by the very act of giving up, clears both the
+     * roads and the flag, which is how a switch repaired a second earlier went inert again.
+     */
+    public static boolean forceActive(net.minecraft.world.level.Level level,
+                                      net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        resolveSwitch();
+        if (pointActiveField == null || getTrackSwitch == null) {
+            return false;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return false;
+            }
+            Object point = found[0];
+            if (updateRotMethod != null) {
+                try {
+                    updateRotMethod.invoke(point, found[3]);
+                } catch (Throwable ignored) {
+                    // Orientation is drawing only; the roads are what a train reads.
+                }
+            }
+            pointActiveField.setBoolean(point, true);
+            if (pointInitializedField != null) {
+                pointInitializedField.setBoolean(point, true);
+            }
+            boolean awake = pointActiveMethod == null
+                    || Boolean.TRUE.equals(pointActiveMethod.invoke(point));
+            if (awake) {
+                LOGGER.info("[create_railway_engineering] switch at {} was switched off with its"
+                        + " roads intact; put it back in road selection", pos.toShortString());
+            }
+            return awake;
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * Resolve a switch's three roads again from the graph as it stands now.
+     *
+     * <p><b>For a switch that was rebuilt under, not one that was switched off.</b> Relaying track or
+     * moving a sub-level gives the turnout new nodes; the old three exits then point at places the
+     * graph has forgotten, and only a fresh walk from the throat can name the roads again.
+     */
+    public static boolean rebuildExits(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        resolveSwitch();
+        if (updateExitsMethod == null || getTrackSwitch == null) {
+            return false;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return false;
+            }
+            updateExitsMethod.invoke(found[0], found[3]);
+            return pointActiveMethod == null
+                    || Boolean.TRUE.equals(pointActiveMethod.invoke(found[0]));
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * Bring a switch back into road selection, by the cheapest means that can work, and say whether
+     * it is now answering.
+     *
+     * <p><b>Three different faults, three different answers, tried in the order of how little they
+     * change.</b> A cleared flag over intact roads is a boolean, so it is written back. A flag
+     * cleared by a rebuild needs the roads resolved again. A pair recorded from the far end needs
+     * turning round - and that is the only one of the three that changes somebody else's data, so it
+     * is tried last. A switch none of them fixes is one that stands off the middle of its edge, or
+     * whose throat has a single way out; nothing here can help it, and it must be reported rather
+     * than papered over.
+     *
+     * @return true when the switch was inert and now answers for a train; false when it was already
+     *         answering, or when nothing here could help it
+     */
+    public static boolean reviveSwitch(net.minecraft.world.level.Level level,
+                                       net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return false;
+        }
+        if (switchActive(level, pos)) {
+            return false;
+        }
+        resolveSwitch();
+        if (pointActiveField == null) {
+            return false;
+        }
+        if (exitsResolved(level, pos)) {
+            return forceActive(level, pos);
+        }
+        if (rebuildExits(level, pos) || repairSwitch(level, pos)) {
+            keepResolved(level, pos);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Tell the switch its roads have just been resolved, so its own tick does not resolve them again.
+     *
+     * <p><b>Why this is not redundant.</b> {@code setLocation} and {@code updateExits} are followed on
+     * the next tick by {@code updateRot} and a second {@code updateExits} - and that second attempt
+     * can fail where the first did not, because the graph is rebuilt in between. Failing is not
+     * harmless: {@code updateExits} clears the three roads before it looks at anything, so a second
+     * attempt that gives up leaves a switch with no roads at all. That is exactly the run in which a
+     * switch repaired at 00:40 stood inert again six seconds later, with {@code path=---} instead of
+     * the three roads it had just been given.
+     */
+    private static void keepResolved(net.minecraft.world.level.Level level,
+                                     net.minecraft.core.BlockPos pos) {
+        if (pointInitializedField == null) {
+            return;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return;
+            }
+            if (updateRotMethod != null) {
+                try {
+                    updateRotMethod.invoke(found[0], found[3]);
+                } catch (Throwable ignored) {
+                    // Drawing only.
+                }
+            }
+            pointInitializedField.setBoolean(found[0], true);
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+    }
+
+    /**
      * Rebuild a switch whose roads were resolved at the wrong end of its edge, if that is what it is.
      *
      * <p><b>Why this can happen at all.</b> The three roads are found by walking out from the edge's
@@ -914,6 +1116,54 @@ public final class SimuRailBridge {
      * branch for the other two, which needs no angle, no threshold and no assumption about how far
      * away the far end is.
      */
+    /**
+     * Where a switch stands on its edge, and how far that is from the middle, in blocks.
+     *
+     * <p><b>The one reason a switch can be inert and unfixable.</b> {@code updateExits} gives up on any
+     * edge point standing more than {@code 0.875} blocks from the middle of its edge, and no amount of
+     * turning the node pair round changes that distance - mirroring the position leaves the distance
+     * to the middle exactly as it was. A turnout in that state is a turnout laid across two pieces of
+     * track rather than at the join, and the repair belongs to whoever laid it. Reporting the two
+     * numbers is what tells that apart from every fault this mod can fix itself.
+     *
+     * @return {@code {position, edge length, distance from the middle}}, or null when the edge the
+     *         pair names is not in the graph at all - the other reason {@code updateExits} gives up
+     */
+    public static double[] switchMiddle(net.minecraft.world.level.Level level,
+                                        net.minecraft.core.BlockPos pos) {
+        if (!present() || level == null || pos == null) {
+            return null;
+        }
+        resolveSwitch();
+        if (pointPositionField == null) {
+            return null;
+        }
+        try {
+            Object[] found = edgeAndPair(level, pos);
+            if (found == null) {
+                return null;
+            }
+            double position = ((Number) pointPositionField.get(found[0])).doubleValue();
+            double length = ((com.simibubi.create.content.trains.graph.TrackEdge) found[2])
+                    .getLength();
+            return new double[]{position, length, Math.abs(position - length * 0.5)};
+        } catch (Throwable t) {
+            lastCallError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            return null;
+        }
+    }
+
+    /** One line of {@link #switchMiddle} for a record: {@code position/length@gap}, or {@code ?}. */
+    public static String middleText(net.minecraft.world.level.Level level,
+                                    net.minecraft.core.BlockPos pos) {
+        double[] middle = switchMiddle(level, pos);
+        if (middle == null) {
+            return "?";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f/%.1f@%.2f",
+                middle[0], middle[1], middle[2]);
+    }
+
     public static double[][] exitPoints(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos) {
         if (!present() || pos == null || level == null) {
@@ -1366,12 +1616,13 @@ public final class SimuRailBridge {
                 + (ends != null && ends[1] != null ? "L" : "-")
                 + (ends != null && ends[2] != null ? "R" : "-")
                 + " active=" + (switchActive(level, pos) ? "yes" : "NO")
-                + " ways=" + waysText(level, pos);
+                + " ways=" + waysText(level, pos)
+                + " mid=" + middleText(level, pos);
     }
 
-    /** The two ends' way counts for {@link #describeSwitch}, as {@code first/second} or {@code ?}. */
-    private static String waysText(net.minecraft.world.level.Level level,
-                                   net.minecraft.core.BlockPos pos) {
+    /** The two ends' way counts, as {@code first/second} or {@code ?} when the pair cannot be read. */
+    public static String waysText(net.minecraft.world.level.Level level,
+                                  net.minecraft.core.BlockPos pos) {
         int[] ways = switchWays(level, pos);
         return ways == null ? "?" : ways[0] + "/" + ways[1];
     }

@@ -100,13 +100,6 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
 
     private int target = TARGET_NONE;
 
-    /**
-     * The switch this machine has already tried to bring into service, so that the one repairable
-     * fault is chased once per binding rather than every second. Not saved: a reloaded world is a
-     * rebuilt graph, and a repair that failed against the old one is worth trying against the new.
-     */
-    private BlockPos repairTried;
-
     private int timer;
 
     public PointMachineBlockEntity(BlockPos pos, BlockState state) {
@@ -308,20 +301,22 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     /**
-     * Give a switch that takes no part in road selection one chance to be made to take part.
+     * Bring the switch this machine stands beside back into road selection, as often as it takes.
      *
-     * <p><b>Tried once, not every second.</b> The one repairable case - the node pair recorded from
-     * the far end - is a fact about how the turnout was laid and does not change while the world
-     * runs. The other reasons a switch can be inert (off the middle of its edge, or not yet through
-     * the graph) are not this machine's to fix, and a box that rewrote somebody else's edge point
-     * four times a second would be worse than one that reports a fault and stays put.
+     * <p><b>Every look, not once per binding.</b> Being switched off is not a fact about how the
+     * turnout was laid - it is what Create does to every edge point whenever it rebuilds the track
+     * graph, and a world with a train running in it rebuilds that graph whenever track is laid or a
+     * sub-level moves. A machine that repaired once and then marked the switch as already dealt with
+     * watched it go inert again a second later and never looked back: the route then refused the
+     * line for good and the train stood at the points with the lamp reporting a fault the box had
+     * already fixed once. A look a second is the right pace for something Create repeats.
      *
      * <p>Bound here rather than in the route layer because the repair belongs to the machine beside
      * the points: it has the block, it knows which switch it is bound to, and it is already waking
      * once a second to look at both.
      */
     private boolean repairOnce(Level level) {
-        if (switchPos == null || switchPos.equals(repairTried)) {
+        if (switchPos == null) {
             return false;
         }
         // <b>Never while a route is using these names.</b> The repair turns the node pair round,
@@ -333,17 +328,11 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (target != TARGET_NONE) {
             return false;
         }
-        if (SimuRailBridge.switchActive(level, switchPos)) {
-            // Nothing to repair: the switch is already being asked for a road.
-            repairTried = switchPos;
+        if (!SimuRailBridge.reviveSwitch(level, switchPos)) {
             return false;
         }
-        repairTried = switchPos.immutable();
-        boolean fixed = SimuRailBridge.repairSwitch(level, switchPos);
-        if (fixed) {
-            notifyClient();
-        }
-        return fixed;
+        notifyClient();
+        return true;
     }
 
     /**

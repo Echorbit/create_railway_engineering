@@ -2295,7 +2295,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 }
                 head.add(String.format(Locale.ROOT,
                         "machine %s point %s ahead=%.1f off=%.1f bound=%s listed=%s"
-                                + " target=%d actual=%d road=%s agrees=%s active=%s path=%s",
+                                + " target=%d actual=%d road=%s agrees=%s active=%s path=%s"
+                                + " ways=%s mid=%s",
                         audit.machine().toShortString(),
                         audit.point() == null ? "none" : audit.point().toShortString(),
                         audit.ahead(), audit.off(), audit.bound() ? "yes" : "no",
@@ -2304,7 +2305,11 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                         audit.point() == null ? "?"
                                 : SimuRailBridge.switchActive(level, audit.point()) ? "yes" : "NO",
                         audit.point() == null ? "?"
-                                : PointMachineIndex.roadsOnPath(level, audit.point(), pilot)));
+                                : PointMachineIndex.roadsOnPath(level, audit.point(), pilot),
+                        audit.point() == null ? "?"
+                                : SimuRailBridge.waysText(level, audit.point()),
+                        audit.point() == null ? "?"
+                                : SimuRailBridge.middleText(level, audit.point())));
             }
             // And the turnouts themselves, asked of the rails. A plan through a turnout with no
             // machine on it is the one failure that leaves no other trace: every count above is
