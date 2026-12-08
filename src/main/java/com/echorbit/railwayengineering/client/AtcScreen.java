@@ -250,8 +250,8 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * one of them was cut. The state column says what the car is doing and never changes meaning on
      * a click; the switch to its right says what a click would do and nothing else.
      */
-    private static final int CARS_NAME_RIGHT = 78;
-    private static final int CARS_LOAD_RIGHT = 102;
+    private static final int CARS_NAME_RIGHT = 72;
+    private static final int CARS_TYPE_RIGHT = 112;
     private static final int CARS_STATE_RIGHT = 154;
     private static final int CARS_SWITCH_LEFT = 156;
     private static final int CARS_SWITCH_W = 40;
@@ -529,12 +529,25 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             }
         }
 
-        grid(graphics);
-        track(graphics);
-        route(graphics);
-        marks(graphics);
-        stations(graphics);
-        train(graphics);
+        // The picture is not drawn at all while a page is open. The page is opaque and covers the
+        // whole window, so every line and every station name under it was work nobody could see -
+        // and, worse, some of it could be seen: the map's labels are batched into a text layer and
+        // the page's fills into another, and the layer order is not the call order. Train numbers
+        // ended up printed on top of the automatic page. Skipping the layers is both cheaper and
+        // the only order that cannot lose.
+        if (openMenu == MENU_NONE) {
+            grid(graphics);
+            track(graphics);
+            route(graphics);
+            marks(graphics);
+            stations(graphics);
+            train(graphics);
+            // Send the picture out now. Fills and text travel in different batches, and a batch
+            // drains in the order it was opened rather than the order things were called in: text
+            // buffered here would otherwise be printed over whatever is painted afterwards, which is
+            // how a station name ended up on the automatic page.
+            graphics.flush();
+        }
     }
 
     /** Pin the camera to the train, or hold it still where the reader dragged it. */
@@ -1096,23 +1109,31 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         chip(graphics, at2, row, SECTION_HELD,
                 "create_railway_engineering.atc.legend.section.held");
 
-        row += 20;
-        // The four waits, then the key to the controls. Both are read once and both are the answer to
-        // "why is this train not moving" and "what does this button do", which is what a reader opens
-        // this page for.
-        row = block(graphics, x, row, width / 2 - 10,
-                "create_railway_engineering.atc.help.holds");
-        block(graphics, x + width / 2, row - 20 + 20, width / 2 - 10,
+        // A rule between the two kinds of answer: what a mark on the picture means, and what the
+        // window does. Without it the page reads as one paragraph that changes subject halfway.
+        int rule = row + 16;
+        graphics.fill(x, rule, x + width, rule + 1, EDGE);
+        int blocks = rule + 12;
+        // The four waits, then the key to the controls: the answer to "why is this train not
+        // moving" and to "what does this button do", which is what a reader opens this page for.
+        //
+        // Side by side on one baseline. The second block used to start where the first one ended,
+        // which put the page's two halves on a diagonal: the reader read down the left column, then
+        // looked for the rest of the page in the empty middle and found it below and to the right.
+        int gutter = 16;
+        int column = Math.max(80, (width - gutter) / 2);
+        block(graphics, x, blocks, column, "create_railway_engineering.atc.help.holds");
+        block(graphics, x + column + gutter, blocks, column,
                 "create_railway_engineering.atc.help.columns");
     }
 
     /** A titled paragraph: a heading, then its body wrapped to the column. */
     private int block(GuiGraphics graphics, int x, int y, int width, String titleKey) {
         graphics.drawString(font, Component.translatable(titleKey).getString(), x, y, ACCENT, false);
-        int row = y + 12;
+        int row = y + 14;
         for (String line : wrap(Component.translatable(titleKey + ".body").getString(), width)) {
             graphics.drawString(font, line, x, row, QUIET, false);
-            row += 10;
+            row += 11;
         }
         return row;
     }
@@ -1237,7 +1258,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
         int n = 0;
         for (int i = 0; i < state.size(); i++) {
-            if (!state.isEngine(i)) {
+            if (!state.hasLoco(i)) {
                 continue;
             }
             int rowY = locoRowY(col, n);
@@ -1348,7 +1369,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         int[] col = locoColumn(pageRect());
         int n = 0;
         for (int i = 0; i < state.size(); i++) {
-            if (!state.isEngine(i)) {
+            if (!state.hasLoco(i)) {
                 continue;
             }
             int rowY = locoRowY(col, n);
@@ -1983,6 +2004,13 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             if (space > 0) {
                 cut = cut.substring(0, space);
             }
+            // A line may not open with a closing mark. Chinese wraps anywhere, so the last character
+            // of a sentence is exactly what lands at the head of the next line, and a lone "。" on a
+            // line of its own is the page looking broken rather than tight.
+            String tail = rest.substring(cut.length()).trim();
+            if (cut.length() > 1 && !tail.isEmpty() && CLOSERS.indexOf(tail.charAt(0)) >= 0) {
+                cut = cut.substring(0, cut.length() - 1);
+            }
             out.add(cut);
             rest = rest.substring(cut.length()).trim();
         }
@@ -1991,6 +2019,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         }
         return out;
     }
+
+    /** Marks that close what precedes them and never start a line. */
+    private static final String CLOSERS = "\u3002\uff0c\u3001\uff1b\uff1a\uff01\uff1f"
+            + "\uff09\u300d\u300f\u300b\u3009\u3015\u3011\u201d\u2019,\uff1b.";
 
     /**
      * The ways to the goal, when the server offered more than one.
@@ -2277,13 +2309,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * train with no engine pulling it and no console able to say why - the one control in this list
      * that is refused by the panel rather than by the server.
      *
-     * <p><b>The load column is a gauge, not a setting.</b> It is the stress the engine's own output
-     * network is carrying, as a percentage of what its source can supply - the same ratio Create
-     * turns red when a shaft is overstressed. An engine switched in at zero is the reading that
-     * matters most: it is on the train, it is not switched out, and it is nonetheless not pulling,
-     * which is either a locomotive being carried or a drive line that has come apart. Amber at
-     * ninety per cent rather than at a hundred, because a gauge that only warns once it has already
-     * failed is a decoration.
+     * <p><b>The type column says what the row is, not how hard it pulls.</b> A figure that reads
+     * zero on every engine that is cut out or carried, and is absent on every wagon, cannot answer
+     * the question this list is opened for. Two words do: a motor car has a locomotive in it, a
+     * trailer has not. What that locomotive is doing with it is one column to the right.
      */
     private void carsPanel(GuiGraphics graphics, int mouseX, int mouseY) {
         if (!carsOpen) {
@@ -2305,7 +2334,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         // One caption per column, each over the column it names. A single word pinned to the panel's
         // right edge named nothing: with four columns of figures, the reader has to be told which
         // figure is which, and the answer has to sit above it.
-        caption(graphics, "create_railway_engineering.atc.consist.load", x + CARS_LOAD_RIGHT, y + 4);
+        caption(graphics, "create_railway_engineering.atc.consist.type", x + CARS_TYPE_RIGHT, y + 4);
         caption(graphics, "create_railway_engineering.atc.consist.state",
                 x + CARS_STATE_RIGHT, y + 4);
         captionCentre(graphics, "create_railway_engineering.atc.consist.traction",
@@ -2330,9 +2359,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             }
             byte kind = state.kind(i);
             String name = state.name(i);
-            if (name.isEmpty()) {
-                name = Component.translatable(
-                        "create_railway_engineering.atc.consist.wagon").getString();
+            // A wagon carries no number. It used to be named "wagon" here; now that the type
+            // column says what it is, repeating that in the name column would print the same word
+            // twice on one row, so an unnamed car gets a dash.
+            boolean unnamed = name.isEmpty();
+            if (unnamed) {
+                name = "\u2014";
             }
             int colour = switch (kind) {
                 case AtcConsistCache.LEAD -> ACCENT;
@@ -2340,6 +2372,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 case AtcConsistCache.HELPER_DEAD -> QUIET;
                 default -> TEXT;
             };
+            if (unnamed) {
+                colour = QUIET;
+            }
             graphics.drawString(font, String.valueOf(i + 1), x + 4, rowY + 1, QUIET, false);
             // A joint drawn as two ends with a gap: the first row has no joint in front of it, so
             // the glyph is absent rather than present and dead.
@@ -2357,16 +2392,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             graphics.drawString(font,
                     font.plainSubstrByWidth(name, CARS_NAME_RIGHT - 28), x + 28, rowY + 1,
                     colour, false);
-            // Only on engines that could be pulling: a wagon has no gauge to read, and a switched
-            // out engine reads zero because it has been told so rather than because it is idle -
-            // printing that zero beside the switch would be one number saying two things.
-            if (kind == AtcConsistCache.LEAD || kind == AtcConsistCache.HELPER) {
-                int load = state.load(i);
-                String figure = Component.translatable(
-                        "create_railway_engineering.atc.consist.percent", load).getString();
-                graphics.drawString(font, figure, x + CARS_LOAD_RIGHT - font.width(figure),
-                        rowY + 1, load <= 0 ? QUIET : load >= 90 ? ISOLATED : ACCENT, false);
-            }
+            // What the car is, rather than how hard it is pulling. The figure that stood here read
+            // zero on every engine that was cut out or carried, and was blank on every wagon - the
+            // one question it never answered was the one the roster is read for: which of these
+            // rows has a locomotive in it.
+            boolean motor = kind != AtcConsistCache.WAGON;
+            String type = Component.translatable(motor
+                    ? "create_railway_engineering.atc.consist.type.motor"
+                    : "create_railway_engineering.atc.consist.wagon").getString();
+            graphics.drawString(font, type, x + CARS_TYPE_RIGHT - font.width(type),
+                    rowY + 1, motor ? TEXT : QUIET, false);
             // What the car is doing, in its own column and in its own colour.
             String stateKey = switch (kind) {
                 case AtcConsistCache.LEAD -> "create_railway_engineering.atc.consist.lead";

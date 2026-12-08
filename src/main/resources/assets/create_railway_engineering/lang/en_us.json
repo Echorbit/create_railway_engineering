@@ -480,5 +480,7 @@
   "create_railway_engineering.cab.engine.strength": "Signal %s",
   "create_railway_engineering.cab.engine.hint": "Click a cell for its page, shift-click to rename; the three keys share one address",
   "create_railway_engineering.cab.engine.note": "The engine's redstone is inverted: 15 shuts it down, 0 is full power",
-  "create_railway_engineering.cab.engine.down": " · down"
+  "create_railway_engineering.cab.engine.down": " · down",
+  "create_railway_engineering.atc.consist.type": "Type",
+  "create_railway_engineering.atc.consist.type.motor": "Power car"
 }

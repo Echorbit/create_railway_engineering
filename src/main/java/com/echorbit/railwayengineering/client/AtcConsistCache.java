@@ -65,6 +65,18 @@ public final class AtcConsistCache {
         }
 
         /**
+         * Whether this car carries a locomotive at all.
+         *
+         * <p>Wider than {@link #isEngine} on purpose: it also answers true for the lead, which has
+         * no traction switch of its own, and for a locomotive whose drive line is not there. Those
+         * two rows belong on the locomotive page - a rake with two engines in it that lists one is
+         * the roster telling the driver his train is shorter than it is.
+         */
+        public boolean hasLoco(int index) {
+            return kind(index) != WAGON;
+        }
+
+        /**
          * Whether this car is cut out of the train pipe.
          *
          * <p>A wagon answers false for the same reason it answers false to {@link #isEngine}: there

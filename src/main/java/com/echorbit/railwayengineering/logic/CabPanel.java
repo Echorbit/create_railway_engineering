@@ -192,11 +192,17 @@ public final class CabPanel {
     // dial whose ticks are painted at one sweep and a needle that swings through another reads as
     // broken at exactly the moment the driver is looking at it.
 
+    // The numbers below are read off the model, not chosen: a bezel runs y 9.3 .. 12.6 centered on
+    // 10.95, and the screen is the inset face at y 9.1 .. 12.6 between x 6.0 and 10.0. Every readout
+    // is placed inside the face it belongs to, because a needle whose hub sits at the bezel's top
+    // edge swings out of the dial and a three-digit reading printed above the glass is a number
+    // with nothing under it. Change the model here and these move with it.
+
     /** The speedometer's centre, in model units, on the bezel at the driver's right. */
     public static final float DIAL_L_X = 3.5f;
     /** The brake gauge's centre, on the bezel at his left. */
     public static final float DIAL_R_X = 12.5f;
-    public static final float DIAL_Y = 11.90f;
+    public static final float DIAL_Y = 10.95f;
     /** The bezel's north face is at z 12.45; the needle rides a hair in front of it. */
     public static final float DIAL_Z = 12.43f;
     /** Needle length from the hub, and how far either side of straight up it may swing. */
@@ -212,21 +218,28 @@ public final class CabPanel {
     public static final float DIGIT_T = 0.16f;
     public static final float DIGIT_PITCH = 1.06f;
     public static final float DIGIT_X0 = 6.51f;
-    public static final float DIGIT_Y0 = 11.35f;
+    public static final float DIGIT_Y0 = 10.45f;
 
     /** The load bar under the readout: ten segments, filling with the throttle. */
     public static final float BAR_X0 = 6.55f;
-    public static final float BAR_Y0 = 10.55f;
+    public static final float BAR_Y0 = 9.45f;
     public static final float BAR_W = 2.9f;
     public static final float BAR_H = 0.42f;
     public static final int BAR_SEGMENTS = 10;
 
-    /** Telltales on the panel strip: lead engine, brake applied, traction demanded. */
-    public static final float TELL_Y0 = 9.50f;
-    public static final float TELL_Y1 = 9.90f;
-    public static final float TELL_Z = 12.79f;
+    /**
+     * Telltales on the panel strip: lead engine, brake applied, traction demanded.
+     *
+     * <p>Under the screen rather than across it. They used to sit at y 9.5 on the panel's own face,
+     * which put two of the three behind the glass once the screen grew to y 9.1 - lit windows that
+     * could not be seen at all. The strip below the screen is free between the key and the e-stop,
+     * and a lamp that is missed by nobody is worth more there than a lamp in a smarter place.
+     */
+    public static final float TELL_Y0 = 8.52f;
+    public static final float TELL_Y1 = 8.94f;
+    public static final float TELL_Z = 12.78f;
     public static final float TELL_W = 0.85f;
-    public static final float[] TELL_X = {5.0f, 6.2f, 7.4f};
+    public static final float[] TELL_X = {6.2f, 7.4f, 8.6f};
 
     /** Slack on a control's box, in model units, so an edge-on click still counts as a hit. */
     private static final double EPS = 0.02;

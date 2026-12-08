@@ -480,5 +480,7 @@
   "create_railway_engineering.cab.engine.strength": "信号 %s",
   "create_railway_engineering.cab.engine.hint": "点格进设置 · Shift 改名 · 三个键共用一个频段",
   "create_railway_engineering.cab.engine.note": "柴油机的红石是反的：信号 15 熄火，0 满功率",
-  "create_railway_engineering.cab.engine.down": " · 已按下"
+  "create_railway_engineering.cab.engine.down": " · 已按下",
+  "create_railway_engineering.atc.consist.type": "类型",
+  "create_railway_engineering.atc.consist.type.motor": "动力车"
 }
