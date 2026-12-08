@@ -125,9 +125,34 @@ public final class ExhaustGovernor {
     /** Marks the radiator fan: the one stack whose exhaust is air. */
     private static final String FAN_ID = "diesel";
 
-    /** One block on this car that the governor drives, and what it turned out to be. */
-    private record Port(BlockPos pos, BooleanProperty enabled, boolean fan, int phase, String id,
-            boolean wired) {
+    /**
+     * What a block has to be called to be driven at all.
+     *
+     * <p><b>{@code enabled} is not a smokestack property; it is a boolean someone happened to
+     * name the same way.</b> Create's fluid valve carries one, and so does the fluid-logistics
+     * valve, so a test that only asked "does this state have an {@code enabled} boolean" would
+     * drive every valve on the locomotive at the exhaust's duty cycle - opening and closing it
+     * several times a second. That is not a cosmetic mistake: it is the valve the driver is
+     * watching.
+     */
+    private static final String ID_STACK = "smokestack";
+
+    /** See {@link #ID_STACK}. The plain name is what a non-Railways chimney would use. */
+    private static final String ID_CHIMNEY = "chimney";
+
+    /** The one word that turns a smokestack into the radiator fan rather than a chimney. */
+    private static final String ID_FAN = "radiator";
+
+    /**
+     * One block on this car that the governor drives, and what it turned out to be.
+     *
+     * <p>The block entity is kept, not just its position: a stack being driven may stand on a car
+     * other than the desk's - a booster with no desk of its own - and the position alone cannot tell
+     * which sub-level's plot it belongs to. Two cars can use the same plot coordinates, so a write
+     * through the wrong level lands on the wrong machine.
+     */
+    private record Port(BlockEntity block, BlockPos pos, BooleanProperty enabled, boolean fan,
+            int phase, String id, boolean wired) {
     }
 
     private final List<Port> ports = new ArrayList<>();
@@ -171,6 +196,9 @@ public final class ExhaustGovernor {
     /** Which engine key the last sample saw: {@code run}, {@code idle}, {@code stop} or {@code none}. */
     private String sampledEngine = "none";
 
+    /** Whether the engine group carried an address at the last sample. */
+    private boolean engineWired;
+
     /**
      * One tick: at most thirty boolean comparisons, and a block write only when a stack actually
      * changes state.
@@ -206,27 +234,110 @@ public final class ExhaustGovernor {
     private void scan(Level level, DriverCabBlockEntity cab) {
         ports.clear();
         Map<BlockPos, BlockEntity> blocks = SableBogeys.blocksOf(level, cab);
+        if (blocks.isEmpty()) {
+            note = "not on a car";
+            return;
+        }
+        // A car may carry two desks - the two ends of a double-headed engine - and both of them
+        // tick, both of them own a governor, and both of them would drive the whole car's stacks
+        // with a phase of their own. Two governors on one set of blocks is not redundancy: one
+        // writes on, the other writes off, and the stack ends up at whichever desk ticked last.
+        // One desk per car drives it, chosen by position so the answer does not depend on tick
+        // order, and the other end's governor stands down with a note that says where to look.
+        DriverCabBlockEntity driver = driverOf(blocks);
+        if (driver != null && driver != cab) {
+            note = "this car's exhaust is driven by the desk at " + driver.getBlockPos().toShortString();
+            return;
+        }
+        collect(blocks);
+        // Cars with no desk of their own - the diesel of a booster that is nothing but an engine -
+        // have nobody to drive their fan and their stack. The lead's engine group is what turns
+        // them, so the lead's governor drives them too, on the lead's curve.
+        if (cab.isLead()) {
+            java.util.Set<java.util.UUID> staffed = new java.util.HashSet<>(cab.consistInfo().cars().values());
+            Map<java.util.UUID, Map<BlockPos, BlockEntity>> byCar = SableBogeys.blocksBySubLevel(level);
+            for (java.util.UUID car : cab.consistInfo().subLevels()) {
+                if (staffed.contains(car)) {
+                    continue;
+                }
+                Map<BlockPos, BlockEntity> other = byCar.get(car);
+                if (other != null) {
+                    collect(other);
+                }
+            }
+        }
+        note = ports.isEmpty() ? "no stack on this car" : "";
+    }
+
+    /**
+     * Add every drivable stack in one car's block map.
+     *
+     * <p>The redstone query is made here rather than on every write: it is the expensive one, the
+     * answer only changes when a player moves a wire or a lever, and two seconds of lag is the
+     * right order of magnitude for a manual override.
+     */
+    private void collect(Map<BlockPos, BlockEntity> blocks) {
         for (Map.Entry<BlockPos, BlockEntity> entry : blocks.entrySet()) {
-            BlockState state = entry.getValue().getBlockState();
+            BlockEntity block = entry.getValue();
+            Level where = block.getLevel();
+            if (where == null) {
+                continue;
+            }
+            BlockState state = block.getBlockState();
             BooleanProperty enabled = enabledProperty(state);
             if (enabled == null) {
                 continue;
             }
             String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-            // Read the redstone here rather than on every write: this is the expensive query, the
-            // answer only changes when a player moves a wire or a lever, and two seconds of lag is
-            // the right order of magnitude for a manual override.
-            ports.add(new Port(entry.getKey().immutable(), enabled, id.contains(FAN_ID),
-                    entry.getKey().hashCode() & 0x7FFFFFFF, id,
-                    level.hasNeighborSignal(entry.getKey())));
+            boolean fan = isFan(id);
+            if (!fan && !isStack(id)) {
+                continue;
+            }
+            BlockPos pos = block.getBlockPos().immutable();
+            ports.add(new Port(block, pos, enabled, fan,
+                    pos.hashCode() & 0x7FFFFFFF, id,
+                    where.hasNeighborSignal(pos)));
         }
-        if (blocks.isEmpty()) {
-            note = "not on a car";
-        } else if (ports.isEmpty()) {
-            note = "no stack on this car";
-        } else {
-            note = "";
+    }
+
+    /** Whether that block id is a chimney the governor may drive. */
+    private static boolean isStack(String id) {
+        return id.contains(ID_STACK) || id.contains(ID_CHIMNEY);
+    }
+
+    /**
+     * Whether that block id is a radiator fan - a smokestack whose exhaust is air.
+     *
+     * <p>Railways names the fan's block {@code smokestack_diesel}, which is why the test is the
+     * pair rather than the diesel word alone: {@code createdieselgenerators:diesel_engine} is the
+     * engine, and would otherwise be mistaken for its own cooling.
+     */
+    private static boolean isFan(String id) {
+        return (id.contains(ID_STACK) && id.contains(FAN_ID)) || id.contains(ID_FAN);
+    }
+
+    /** The desk that drives this car's exhaust, or null when the map holds none. */
+    private static DriverCabBlockEntity driverOf(Map<BlockPos, BlockEntity> blocks) {
+        DriverCabBlockEntity first = null;
+        for (BlockEntity be : blocks.values()) {
+            if (!(be instanceof DriverCabBlockEntity cab) || cab.isRemoved()) {
+                continue;
+            }
+            if (first == null || cab.getBlockPos().asLong() < first.getBlockPos().asLong()) {
+                first = cab;
+            }
         }
+        return first;
+    }
+
+    /** Whether this car carries the radiator fan, which is the proof that it is a diesel. */
+    private boolean hasFan() {
+        for (Port port : ports) {
+            if (port.fan()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The {@code enabled} boolean of a state, or null when the block is not a controllable stack. */
@@ -269,7 +380,7 @@ public final class ExhaustGovernor {
         double accel = Double.isNaN(lastMps) ? 0 : (mps - lastMps) * 20.0;
         lastMps = mps;
 
-        double throttle = gearbox == null ? 0 : cab.power();
+        double throttle = cab.power();
         sampledThrottle = throttle;
         sampledMps = mps;
         sampledAccel = accel;
@@ -278,9 +389,16 @@ public final class ExhaustGovernor {
         double smokeTarget = 0;
         // The engine keys outrank the handles. A diesel shut down from the desk neither smokes nor
         // turns its fan, whatever the throttle says, and an idling one does both slightly: that is
-        // the only way the three keys are visible from outside the cab. A locomotive with no engine
-        // address has no diesel to ask about - steam and electric machines keep the curves below.
-        boolean diesel = cab.engineWired();
+        // the only way the three keys are visible from outside the cab. Steam and electric machines
+        // keep the curves below.
+        //
+        // A diesel is recognised by the radiator fan on the car, not by the engine group having an
+        // address. The address only says where the keys are transmitted; a booster whose receiver
+        // sits on the lead's frequency has a running engine and no address of its own, and judging
+        // it by the address alone left the one machine an observer is most likely to be watching
+        // with no fan and no smoke at all.
+        boolean diesel = cab.engineWired() || hasFan();
+        engineWired = cab.engineWired();
         int engine = cab.engineKey();
         if (diesel && engine == CabPanel.ENGINE_STOP) {
             smokeTarget = 0;
@@ -346,9 +464,9 @@ public final class ExhaustGovernor {
         }
         long now = level.getGameTime();
         for (Port port : ports) {
-            int on = port.fan ? fanOn : smokeOn;
-            boolean wanted = on >= WINDOW || (on > 0 && (now + port.phase) % WINDOW < on);
-            write(level, port, wanted);
+            int on = port.fan() ? fanOn : smokeOn;
+            boolean wanted = on >= WINDOW || (on > 0 && (now + port.phase()) % WINDOW < on);
+            write(port, wanted);
         }
     }
 
@@ -364,18 +482,26 @@ public final class ExhaustGovernor {
      * <p>A stack that has gained a redstone signal, or been replaced by a different block, is skipped:
      * the first is the player's override, the second is not ours to drive any more.
      */
-    private void write(Level level, Port port, boolean on) {
+    private void write(Port port, boolean on) {
         if (port.wired()) {
             return;
         }
-        BlockState state = level.getBlockState(port.pos);
-        if (!state.hasProperty(port.enabled)) {
+        BlockEntity block = port.block();
+        if (block.isRemoved()) {
             return;
         }
-        if (state.getValue(port.enabled) == on) {
+        Level where = block.getLevel();
+        if (where == null) {
             return;
         }
-        level.setBlock(port.pos, state.setValue(port.enabled, on), Block.UPDATE_CLIENTS);
+        BlockState state = where.getBlockState(port.pos());
+        if (!state.hasProperty(port.enabled())) {
+            return;
+        }
+        if (state.getValue(port.enabled()) == on) {
+            return;
+        }
+        where.setBlock(port.pos(), state.setValue(port.enabled(), on), Block.UPDATE_CLIENTS);
     }
 
     private static double follow(double value, double target, double up, double down) {
@@ -404,11 +530,11 @@ public final class ExhaustGovernor {
     public String describe() {
         long fans = fanCount();
         return String.format(Locale.ROOT,
-                "exhaust stacks=%d fans=%d engine=%s smoke=%d/%d fanDuty=%d/%d throttle=%.2f "
+                "exhaust stacks=%d fans=%d engine=%s wired=%s smoke=%d/%d fanDuty=%d/%d throttle=%.2f "
                         + "load=%d%% v=%.1f a=%+.2f tail=%d %s",
-                ports.size() - fans, fans, sampledEngine, smokeOn, WINDOW, fanOn, WINDOW,
-                sampledThrottle, sampledLoad, sampledMps, sampledAccel, tail,
-                note.isEmpty() ? "" : "(" + note + ")");
+                ports.size() - fans, fans, sampledEngine, engineWired ? "yes" : "no",
+                smokeOn, WINDOW, fanOn, WINDOW, sampledThrottle, sampledLoad, sampledMps, sampledAccel,
+                tail, note.isEmpty() ? "" : "(" + note + ")");
     }
 
     /**

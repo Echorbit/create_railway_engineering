@@ -1511,7 +1511,14 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Latch one engine key and push it onto the address, or do nothing.
+     * Latch one engine key, and push it onto the address when there is one.
+     *
+     * <p><b>The state is the train's; the address is the desk's.</b> The keys used to be ignored
+     * outright on a desk with no engine address, which meant a booster's diesel stayed "stopped"
+     * as far as everything visible was concerned even while the lead's group was turning it: the
+     * fan and the stack answered a key that had never been recorded. Recording the state
+     * everywhere and transmitting it only where a receiver can hear it keeps the two questions
+     * apart, and a desk that is wired up later inherits the state the train is already in.
      *
      * <p>Not the same as {@link #pressEngineKey}: that one re-signals the address even when the key
      * is already down, which is how a driver clears a receiver placed after the last press. Here a
@@ -1522,13 +1529,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (key < 0 || key >= CabPanel.ENGINE_KEYS || key == engineKey) {
             return;
         }
-        if (!engineWired()) {
-            return;
-        }
         engineKey = key;
-        notifySwitch(CabPanel.ENGINE_CAP);
         notifyUpdate();
         sendData();
+        if (engineWired()) {
+            notifySwitch(CabPanel.ENGINE_CAP);
+        }
     }
 
     /**
@@ -1591,6 +1597,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             return Consist.of(null, this);
         }
         return Consist.of(level, this);
+    }
+
+    /**
+     * The consist this desk belongs to, for callers that have to look past their own car.
+     *
+     * <p>The exhaust governor is the one: a booster that is nothing but an engine has no desk of its
+     * own, and the lead is the only desk that can drive its fan.
+     */
+    public Consist.Info consistInfo() {
+        return consist();
     }
 
     /** Whether this locomotive is the one driving its consist. */
@@ -3416,13 +3432,16 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             // Is the diesel running, idling or stopped: the whole train gives one answer, because a
             // helper on a different answer is either a dead axle being dragged or a second machine
             // pulling on its own. Set on the lead, by a key or by the automatic unit, and read here.
-            if (engineWired() && engineKey != lead.engineKey) {
+            // The state travels even to a desk with no address: that desk has no receiver to tell,
+            // but its car's fan and stack are driven from what the state says, and a booster whose
+            // engine is turning on the lead's frequency must not read as stopped.
+            if (engineKey != lead.engineKey) {
                 followEngine(lead.engineKey);
             }
         }
-        if (info.isLead(this) && engineWired()) {
+        if (info.isLead(this)) {
             for (DriverCabBlockEntity cab : info.cabs()) {
-                if (cab != this && cab.engineWired() && cab.engineKey != engineKey) {
+                if (cab != this && cab.engineKey != engineKey) {
                     cab.followEngine(engineKey);
                 }
             }
