@@ -99,6 +99,26 @@ public final class ExhaustGovernor {
     /** The acceleration that counts as a hard start, m/s². */
     private static final double HARD_ACCEL = 0.5;
 
+    /**
+     * What a running diesel smokes at with the throttle shut, 0..1.
+     *
+     * <p>The machine is still turning and still burning: an engine at the notch it was left in has
+     * exhaust even when the train is coasting, and that is the whole visible difference between a
+     * diesel that is running and one that is not. A steam engine has no such floor - no regulator,
+     * no exhaust beat - which is why this is added only where an engine address says there is a
+     * diesel.
+     */
+    private static final double RUN_SMOKE_FLOOR = 0.30;
+
+    /** Smoke and fan at idle: the engine is running, so both are present, and both are slight. */
+    private static final double IDLE_SMOKE = 0.16;
+
+    /** See {@link #IDLE_SMOKE}. */
+    private static final double IDLE_FAN = 0.25;
+
+    /** What a fan is doing while it coasts down after the engine is cut. */
+    private static final double FAN_COAST = 0.35;
+
     /** The property every controllable stack shares. */
     private static final String ENABLED = "enabled";
 
@@ -147,6 +167,9 @@ public final class ExhaustGovernor {
 
     /** Load the gearbox reported at the last sample, per cent. */
     private int sampledLoad;
+
+    /** Which engine key the last sample saw: {@code run}, {@code idle}, {@code stop} or {@code none}. */
+    private String sampledEngine = "none";
 
     /**
      * One tick: at most thirty boolean comparisons, and a block write only when a stack actually
@@ -253,22 +276,55 @@ public final class ExhaustGovernor {
         sampledLoad = load;
 
         double smokeTarget = 0;
-        if (throttle >= IDLE_THROTTLE) {
+        // The engine keys outrank the handles. A diesel shut down from the desk neither smokes nor
+        // turns its fan, whatever the throttle says, and an idling one does both slightly: that is
+        // the only way the three keys are visible from outside the cab. A locomotive with no engine
+        // address has no diesel to ask about - steam and electric machines keep the curves below.
+        boolean diesel = cab.engineWired();
+        int engine = cab.engineKey();
+        if (diesel && engine == CabPanel.ENGINE_STOP) {
+            smokeTarget = 0;
+        } else if (diesel && engine == CabPanel.ENGINE_IDLE) {
+            smokeTarget = IDLE_SMOKE;
+        } else if (diesel || throttle >= IDLE_THROTTLE) {
             double fast = Math.min(Math.abs(mps) / CHUFF_MPS, 1.0);
             double hard = Math.min(Math.abs(accel) / HARD_ACCEL, 1.0);
-            smokeTarget = clamp(0.25 + 0.35 * throttle + 0.25 * fast + 0.35 * hard * throttle);
+            double floor = diesel ? RUN_SMOKE_FLOOR : 0.25;
+            smokeTarget = clamp(floor + 0.35 * throttle + 0.25 * fast + 0.35 * hard * throttle);
         }
 
         double fanTarget;
-        if (load > 0) {
+        if (diesel && engine == CabPanel.ENGINE_STOP) {
+            // The fan is on the engine, not on the axle: cut the engine and it coasts down.
+            if (tail > 0) {
+                tail = Math.max(0, tail - SAMPLE);
+                fanTarget = FAN_COAST;
+            } else {
+                fanTarget = 0;
+            }
+        } else if (diesel && engine == CabPanel.ENGINE_IDLE) {
             tail = FAN_TAIL;
-            fanTarget = 0.35 + 0.65 * (load / 100.0);
+            fanTarget = IDLE_FAN;
+        } else if (diesel && engine == CabPanel.ENGINE_RUN) {
+            // A running diesel turns its fan whether or not the train is pulling: the radiator is
+            // cooling the engine, not the drawbar. Load only makes it turn faster.
+            tail = FAN_TAIL;
+            fanTarget = Math.max(FAN_COAST, FAN_COAST + 0.65 * (load / 100.0));
+        } else if (load > 0) {
+            tail = FAN_TAIL;
+            fanTarget = FAN_COAST + 0.65 * (load / 100.0);
         } else if (tail > 0) {
             tail = Math.max(0, tail - SAMPLE);
-            fanTarget = 0.35;
+            fanTarget = FAN_COAST;
         } else {
             fanTarget = 0;
         }
+
+        sampledEngine = diesel ? switch (engine) {
+            case CabPanel.ENGINE_RUN -> "run";
+            case CabPanel.ENGINE_IDLE -> "idle";
+            default -> "stop";
+        } : "none";
 
         smoke = follow(smoke, smokeTarget, FOLLOW_UP, FOLLOW_DOWN);
         fan = follow(fan, fanTarget, FOLLOW_UP, FOLLOW_DOWN);
@@ -348,10 +404,11 @@ public final class ExhaustGovernor {
     public String describe() {
         long fans = fanCount();
         return String.format(Locale.ROOT,
-                "exhaust stacks=%d fans=%d smoke=%d/%d fanDuty=%d/%d throttle=%.2f load=%d%% "
-                        + "v=%.1f a=%+.2f tail=%d %s",
-                ports.size() - fans, fans, smokeOn, WINDOW, fanOn, WINDOW, sampledThrottle, sampledLoad,
-                sampledMps, sampledAccel, tail, note.isEmpty() ? "" : "(" + note + ")");
+                "exhaust stacks=%d fans=%d engine=%s smoke=%d/%d fanDuty=%d/%d throttle=%.2f "
+                        + "load=%d%% v=%.1f a=%+.2f tail=%d %s",
+                ports.size() - fans, fans, sampledEngine, smokeOn, WINDOW, fanOn, WINDOW,
+                sampledThrottle, sampledLoad, sampledMps, sampledAccel, tail,
+                note.isEmpty() ? "" : "(" + note + ")");
     }
 
     /**

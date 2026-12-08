@@ -1452,12 +1452,83 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (!engineWired()) {
             return "create_railway_engineering.cab.refused.freq";
         }
+        // A hand on the engine keys is a hand on the machine, and it ends an automatic run the same
+        // way a hand on the throttle does. It has to: the unit would write its own state back on the
+        // next tick, and the two would argue for the rest of the run.
+        autoDriven = false;
         engineKey = key;
         notifySwitch(CabPanel.ENGINE_CAP);
         notifyUpdate();
         sendData();
         click(1.0f);
         return null;
+    }
+
+    /**
+     * Put the engine in one of its three states on the automatic side's behalf.
+     *
+     * <p><b>Why the controller is allowed to touch this at all.</b> A train told to run itself with
+     * its diesel shut down would ask for power and get none: the handles would move, the gearbox
+     * would follow them, the wheels would not turn, and the run would end as STALLED with nothing
+     * on the panel to say why. Starting the engine is part of accepting a run, so the unit asks for
+     * the state it needs exactly as it asks for a throttle position.
+     *
+     * <p>Only while the automatic side holds the desk, and only on a console that carries an engine
+     * address: an electric locomotive has nothing to start, and a person who has just taken the
+     * handles is not to have them answered behind his back.
+     */
+    public void autoEngine(int key) {
+        if (!autoDriven) {
+            return;
+        }
+        setEngineKey(key);
+    }
+
+    /**
+     * Back to idle when the automatic side lets go.
+     *
+     * <p><b>Idle, not stop.</b> The run ended; the machine did not. A diesel that was running when
+     * the unit handed the desk back is left idling, so the next thing asked of it - a driver taking
+     * the key, another run, the compressor - does not have to start it again. Stopping it stays a
+     * person's decision, made on the stop key.
+     */
+    public void settleEngine() {
+        if (engineKey == CabPanel.ENGINE_RUN) {
+            setEngineKey(CabPanel.ENGINE_IDLE);
+        }
+    }
+
+    /**
+     * Take the engine state from the locomotive that drives.
+     *
+     * <p><b>One train, one engine setting.</b> A helper whose diesel is still shut down while the
+     * lead pulls is a dead axle being dragged; a helper pulling while the lead's diesel is shut down
+     * is worse. Throttle, brake and reverser already travel from the lead for this reason, and the
+     * engine is the same kind of fact - it belongs to the train, not to the desk it was set on.
+     */
+    public void followEngine(int key) {
+        setEngineKey(key);
+    }
+
+    /**
+     * Latch one engine key and push it onto the address, or do nothing.
+     *
+     * <p>Not the same as {@link #pressEngineKey}: that one re-signals the address even when the key
+     * is already down, which is how a driver clears a receiver placed after the last press. Here a
+     * repeat is a no-op, because the callers are a tick loop and a follower, and a link signalled
+     * twenty times a second for no change is noise on the wire.
+     */
+    private void setEngineKey(int key) {
+        if (key < 0 || key >= CabPanel.ENGINE_KEYS || key == engineKey) {
+            return;
+        }
+        if (!engineWired()) {
+            return;
+        }
+        engineKey = key;
+        notifySwitch(CabPanel.ENGINE_CAP);
+        notifyUpdate();
+        sendData();
     }
 
     /**
@@ -2338,7 +2409,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      */
     private static boolean takesHandles(CabControl control) {
         return switch (control) {
-            case POWER_STEP, POWER_SET, BRAKE_STEP, BRAKE_SET, REVERSER_SET, KEY, ESTOP -> true;
+            case POWER_STEP, POWER_SET, BRAKE_STEP, BRAKE_SET, REVERSER_SET, KEY, ESTOP,
+                    ENGINE_KEY -> true;
             default -> false;
         };
     }
@@ -3340,6 +3412,19 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             if (authEnabled != lead.authEnabled || !Objects.equals(keyOwner, lead.keyOwner)
                     || !keyOwnerName.equals(lead.keyOwnerName)) {
                 applyAuth(lead.authEnabled, lead.keyOwner, lead.keyOwnerName);
+            }
+            // Is the diesel running, idling or stopped: the whole train gives one answer, because a
+            // helper on a different answer is either a dead axle being dragged or a second machine
+            // pulling on its own. Set on the lead, by a key or by the automatic unit, and read here.
+            if (engineWired() && engineKey != lead.engineKey) {
+                followEngine(lead.engineKey);
+            }
+        }
+        if (info.isLead(this) && engineWired()) {
+            for (DriverCabBlockEntity cab : info.cabs()) {
+                if (cab != this && cab.engineWired() && cab.engineKey != engineKey) {
+                    cab.followEngine(engineKey);
+                }
             }
         }
         if (info.isLead(this)) {

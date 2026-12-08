@@ -482,5 +482,7 @@
   "create_railway_engineering.cab.engine.note": "The engine's redstone is inverted: 15 shuts it down, 0 is full power",
   "create_railway_engineering.cab.engine.down": " · down",
   "create_railway_engineering.atc.consist.type": "Type",
-  "create_railway_engineering.atc.consist.type.motor": "Power car"
+  "create_railway_engineering.atc.consist.type.motor": "Power car",
+  "create_railway_engineering.atc.help.engine": "The diesel's keys",
+  "create_railway_engineering.atc.help.engine.body": "A run starts the diesel on the leading unit and on every helper: running while it pulls, idling at a stand, on an approach and at a platform, and left idling when the unit hands the desk back. Stopping it stays the driver's red key, and the stack and the radiator fan follow whichever of the three is latched."
 }

@@ -2,6 +2,7 @@ package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.CreateRailwayEngineering;
 import com.echorbit.railwayengineering.block.PointMachineBlock;
+import com.echorbit.railwayengineering.logic.CabPanel;
 import com.echorbit.railwayengineering.logic.Consist;
 import com.echorbit.railwayengineering.logic.Couplers;
 import com.echorbit.railwayengineering.logic.GogglePanel;
@@ -542,6 +543,25 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * so the boundary is treated as being this much nearer than it is.
      */
     private static final double BLOCK_MARGIN = 4.0;
+
+    /**
+     * How much throttle the controller must ask for before it starts the diesel, 0..1.
+     *
+     * <p>Below this a run is standing or rolling to a stop, and a machine that is started for every
+     * hundredth of throttle would spend the whole approach starting and idling. Above it the
+     * controller is asking the locomotive to pull, and a stopped diesel would give it nothing.
+     */
+    private static final double ENGINE_START_POWER = 0.03;
+
+    /**
+     * The speed above which the engine is kept running even with the throttle shut, in metres per
+     * second.
+     *
+     * <p>A train rolling at line speed is still being worked - the compressor, the cooling, the
+     * control supply - and shutting the diesel down between two power notches would be both
+     * unrealistic and hard on the machine. Idle is what a coasting run gets.
+     */
+    private static final double ENGINE_RUN_MPS = 0.5;
 
     /**
      * The block section this train is standing in, as the panel shows it; {@code 0} when the rails
@@ -2070,7 +2090,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         pilot.setCruise(cruiseMps());
         AutoPilot.Command command = pilot.step(trainX(), trainZ(), Math.abs(speed),
                 cab.maxMps(), hold, blockAhead);
-        applyAuto(cab, command);
+        applyAuto(cab, command, Math.abs(speed));
         record(level, command, speed);
         switch (command.mode()) {
             case ARRIVED, STALLED, OFF_ROUTE -> stopAuto(STOP_NONE, command.mode());
@@ -2087,8 +2107,18 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      * throttle written after a brake would only be zeroed again on the next tick. The controller
      * never asks for both at once, so the order is about the handle mechanics rather than the
      * policy.
+     *
+     * <p><b>The engine comes before all of them,</b> because it is the one thing the handles depend
+     * on: a stopped diesel makes every position below it a position with no power behind it. The
+     * controller starts it when it is asking the machine to pull, keeps it running while the train
+     * is still rolling, and lets it idle at a stand - which is every hold, every approach and every
+     * station. Idle rather than stop, because a run that stopped its own engine at each red signal
+     * would be restarting it at each green one, and a diesel does not start as fast as a throttle
+     * moves.
      */
-    private void applyAuto(DriverCabBlockEntity cab, AutoPilot.Command command) {
+    private void applyAuto(DriverCabBlockEntity cab, AutoPilot.Command command, double speed) {
+        boolean pull = command.power() >= ENGINE_START_POWER || speed >= ENGINE_RUN_MPS;
+        cab.autoEngine(pull ? CabPanel.ENGINE_RUN : CabPanel.ENGINE_IDLE);
         cab.autoReverser(command.reverser());
         cab.autoBrake(command.brake());
         cab.autoPower(command.power());
@@ -2123,6 +2153,9 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         DriverCabBlockEntity cab = cab();
         if (cab != null) {
             cab.endAuto();
+            // The engine is left idling rather than shut down: the run ended, the machine did not,
+            // and the next thing asked of this locomotive should not have to start it again.
+            cab.settleEngine();
         }
         // And the line is handed back. A route only ever means "this train is coming"; a run that has
         // ended is a train that is not, and a line kept by it would be a line nobody else could be

@@ -1123,8 +1123,12 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         int gutter = 16;
         int column = Math.max(80, (width - gutter) / 2);
         block(graphics, x, blocks, column, "create_railway_engineering.atc.help.holds");
-        block(graphics, x + column + gutter, blocks, column,
+        int right = block(graphics, x + column + gutter, blocks, column,
                 "create_railway_engineering.atc.help.columns");
+        // Under the key to the controls, because it is the same question one level down: the arrow
+        // starts a run, and this says what that run does to the machine under the floor.
+        block(graphics, x + column + gutter, right + 10, column,
+                "create_railway_engineering.atc.help.engine");
     }
 
     /** A titled paragraph: a heading, then its body wrapped to the column. */
