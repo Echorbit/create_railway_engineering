@@ -131,6 +131,9 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
 
     private int timer;
 
+    /** Why the last look found no turnout; {@link Turnouts.Why#FOUND} when it found one. */
+    private Turnouts.Why lastWhy = Turnouts.Why.NONE;
+
     public PointMachineBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.POINT_MACHINE.get(), pos, state);
     }
@@ -378,6 +381,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             // Still ours: make sure every arrival edge has its point (a graph rebuilt from a save
             // written before this feature existed has none) and keep the binding.
             Turnouts.attach(level, worldPosition, Turnouts.seat(level, switchPos));
+            lastWhy = Turnouts.Why.FOUND;
             if (explicit && !near(switchPos) && local(level, switchPos) != null) {
                 // A chosen throat out of reach loses to a turnout standing beside the box: that is
                 // what a mis-aimed click and a copied machine both look like.
@@ -391,23 +395,67 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         }
         switchPos = null;
         explicit = false;
-        Turnouts.Seat seat = Turnouts.nearest(level, worldPosition, REACH, REACH_UP);
-        if (seat == null) {
+        Turnouts.Sweep sweep = Turnouts.sweep(level, worldPosition, REACH, REACH_UP);
+        lastWhy = sweep.why();
+        if (sweep.seat() == null) {
+            // The three refusals need three different actions from the player, so the box says which
+            // one it hit. Silent here is what made a machine standing beside a real turnout look
+            // exactly like a machine that had never been given one.
+            Turnouts.complain(level, worldPosition, switch (sweep.why()) {
+                case AMBIGUOUS -> "two turnouts are equally near, so this box cannot tell which one"
+                        + " it stands beside; move it so one is clearly closer";
+                case CROSSING -> "the nearest split has four or more roads - a crossing, or two"
+                        + " turnouts sharing a throat - which one box cannot name";
+                default -> "no split with three roads within " + (int) REACH + " blocks";
+            });
             setChanged();
             notifyClient();
             return;
         }
-        BlockPos anchor = Turnouts.attach(level, worldPosition, seat);
+        BlockPos anchor = Turnouts.attach(level, worldPosition, sweep.seat());
         if (anchor == null) {
             Turnouts.complain(level, worldPosition,
-                    "the nearest split has " + "more roads than this machine can name");
+                    "the throat at " + anchorOf(sweep).toShortString() + " no longer has three roads");
             setChanged();
             notifyClient();
             return;
         }
         switchPos = anchor;
+        lastWhy = Turnouts.Why.FOUND;
         setChanged();
         notifyClient();
+    }
+
+    /**
+     * Look for a turnout now, and say what happened - the line a player reads as the box lands.
+     *
+     * <p><b>Always a line.</b> A machine placed where no turnout is in reach used to answer with
+     * nothing at all: the item was spent, the box was dark, and the only way to find out why was to
+     * open the log. The three refusals are different faults with different fixes, so they are three
+     * different sentences, and "bound" names the throat so the player can see which split it took.
+     */
+    public Component placedReport() {
+        Level level = getLevel();
+        if (level == null || level.isClientSide) {
+            return Component.empty();
+        }
+        bind(level);
+        if (switchPos != null) {
+            return Component.translatable("create_railway_engineering.point_machine.bound.at",
+                    switchPos.getX(), switchPos.getY(), switchPos.getZ());
+        }
+        String key = switch (lastWhy) {
+            case AMBIGUOUS -> "create_railway_engineering.point_machine.lost.ambiguous";
+            case CROSSING -> "create_railway_engineering.point_machine.lost.crossing";
+            default -> "create_railway_engineering.point_machine.lost.none";
+        };
+        return Component.translatable(key, (int) REACH);
+    }
+
+    /** The throat of a sweep as a block position, for a complaint that names it. */
+    private static BlockPos anchorOf(Turnouts.Sweep sweep) {
+        BlockPos at = Turnouts.anchorOf(sweep.seat());
+        return at == null ? BlockPos.ZERO : at;
     }
 
     /** The nearest throat to this machine, ignoring the one already bound. */
@@ -607,6 +655,10 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             case 0 -> "create_railway_engineering.point_machine.road.straight";
             case 1 -> "create_railway_engineering.point_machine.road.left";
             case 2 -> "create_railway_engineering.point_machine.road.right";
+            // A turnout nobody has asked for a road reads -1, which is a state and not a failure:
+            // the points are wherever they were last left, and calling that "unreadable" sent the
+            // reader looking for a fault in the graph that is not there.
+            case -1 -> "create_railway_engineering.point_machine.road.none";
             default -> "create_railway_engineering.goggles.point_machine.unknown";
         };
         return Component.translatable("create_railway_engineering.goggles.point_machine.actual",
@@ -614,23 +666,21 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     private Component switchRow() {
-        // Two different faults, said differently. "No switch within eight blocks" is what a player
-        // reads when they simply have not put one down yet - and the thing to put down is not this
-        // mod's block but SimuRail's track switch, which is the only object in the game that carries
-        // a turnout's position. Saying just "no switch" sent a player looking for a block of ours
-        // that does not exist; saying "SimuRail is not installed" is a different job again.
-        if (!SimuRailBridge.present()) {
-            return Component.translatable(
-                            "create_railway_engineering.goggles.point_machine.no_simurail")
-                    .withStyle(ChatFormatting.DARK_GRAY);
-        }
+        // <b>The throat, or the reason there is none.</b> A turnout is a node of the track graph -
+        // the sleeper where the rails part - so the line names that position rather than a block of
+        // this mod, which is what the old wording sent players looking for. When there is none, the
+        // three refusals are three different faults and are said differently; "no switch" on its own
+        // read as "this mod is broken" when the answer was "there is no split within eight blocks".
         if (switchPos == null) {
-            return Component.translatable("create_railway_engineering.goggles.point_machine.lost")
-                    .withStyle(ChatFormatting.DARK_GRAY);
+            String key = switch (lastWhy) {
+                case AMBIGUOUS -> "create_railway_engineering.goggles.point_machine.lost.ambiguous";
+                case CROSSING -> "create_railway_engineering.goggles.point_machine.lost.crossing";
+                default -> "create_railway_engineering.goggles.point_machine.lost";
+            };
+            return Component.translatable(key).withStyle(ChatFormatting.DARK_GRAY);
         }
-        BlockPos delta = switchPos.subtract(worldPosition);
         return Component.translatable("create_railway_engineering.goggles.point_machine.switch",
-                        delta.getX(), delta.getY(), delta.getZ())
+                        switchPos.getX(), switchPos.getY(), switchPos.getZ())
                 .withStyle(ChatFormatting.DARK_GRAY);
     }
 
@@ -664,7 +714,8 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * <p><b>The blockstate is passed in twice on purpose.</b> It has not moved: what changed is
      * which switch this box drives, and that lives in the block entity. The call still reaches the
      * client through the update packet, and a caller that only re-sent the blockstate would leave
-     * the panel a second behind the lamp.
+     * the panel a second behind the lamp. The update packet's contents come from
+     * {@link #getUpdateTag}, which is why that override is not optional.
      */
     private void notifyClient() {
         Level level = getLevel();

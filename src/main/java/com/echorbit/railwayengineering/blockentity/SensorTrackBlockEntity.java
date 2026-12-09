@@ -284,9 +284,10 @@ public class SensorTrackBlockEntity extends TrackBlockEntity implements IHaveGog
     /**
      * The full-scale box value: m/s for a speed sensor, hundreds of kpg for a scale.
      *
-     * <p>The box, not the unit. The boxes differ (1..300 m/s, 1..50000 steps of 100 kpg) but the setting is one number,
-     * in steps of 100 kpg -- which is what lets the frequency editor carry one row and one pair of
-     * buttons for both. {@link #fullScale()} is where the multiplication happens.
+     * <p>The box, not the unit. The boxes differ (1..300 m/s, and 1..1000000 steps of 100 kpg, so
+     * 100..100000000 kpg) but the setting is one number, in steps of 100 kpg - which is what lets the
+     * frequency editor carry one row and one pair of buttons for both. {@link #fullScale()} is where
+     * the multiplication happens.
      */
     public int rangeIndex() {
         if (scale != null) {

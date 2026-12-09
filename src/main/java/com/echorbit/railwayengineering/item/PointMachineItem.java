@@ -2,6 +2,7 @@ package com.echorbit.railwayengineering.item;
 
 import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.SimuRailBridge;
+import com.echorbit.railwayengineering.logic.rail.Turnouts;
 import com.echorbit.railwayengineering.registry.ModDataComponents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -22,11 +23,12 @@ import net.minecraft.world.level.block.Block;
  * track switch: click the turnout, then put the thing down beside it. The choice is kept on the
  * stack so picking the box up and moving it does not lose it.
  *
- * <p><b>Rails answer as well as the switch block itself.</b> The thing a player sees at a turnout is
- * the plate on the sleepers, not the small SimuRail block that sits beside it - so a click on the
- * track looks for the switch within a few blocks, and only a click on the ground places the machine.
- * Sneaking always places: a build that is going to be aimed at the sweep, or one being put down in a
- * hurry, should not have to fight the item for it.
+ * <p><b>Rails answer as well as a switch block.</b> The thing a player sees at a turnout is the
+ * plate on the sleepers, not a block beside it - so a click on the track looks the throat up in the
+ * track graph, and only a click on the ground places the machine. A SimuRail switch block, if one is
+ * still standing there from before this mod drove its own points, answers as well. Sneaking always
+ * places: a build that is going to be aimed at the sweep, or one being put down in a hurry, should
+ * not have to fight the item for it.
  */
 public class PointMachineItem extends DescribedBlockItem {
 
@@ -52,7 +54,7 @@ public class PointMachineItem extends DescribedBlockItem {
         }
         BlockPos chosen = switchAt(level, clicked);
         if (chosen == null && isRail(level, clicked)) {
-            chosen = nearestSwitch(level, clicked);
+            chosen = throatNear(level, clicked);
         }
         if (chosen == null) {
             return super.useOn(ctx);
@@ -85,26 +87,16 @@ public class PointMachineItem extends DescribedBlockItem {
         return name.endsWith("TrackBlock") || name.endsWith("TrackSwitchBlock");
     }
 
-    /** The nearest switch within {@link #RAIL_REACH} of a clicked rail. */
-    private static BlockPos nearestSwitch(Level level, BlockPos around) {
-        BlockPos best = null;
-        double bestDistance = Double.MAX_VALUE;
-        int span = (int) Math.ceil(RAIL_REACH);
-        for (int dx = -span; dx <= span; dx++) {
-            for (int dz = -span; dz <= span; dz++) {
-                for (int dy = -2; dy <= 2; dy++) {
-                    BlockPos at = around.offset(dx, dy, dz);
-                    double distance = dx * dx + dz * dz + dy * dy;
-                    if (distance >= bestDistance) {
-                        continue;
-                    }
-                    if (SimuRailBridge.isSwitchAt(level, at)) {
-                        bestDistance = distance;
-                        best = at;
-                    }
-                }
-            }
-        }
-        return best;
+    /**
+     * The throat nearest a clicked rail, as the position to remember.
+     *
+     * <p><b>Asked of the track graph, not of the blocks around the click.</b> A turnout is a node of
+     * the graph; the block a player aims at is one of the sleepers near it, and which sleeper does
+     * not matter. The old search walked a cube of blocks looking for a switch block, which only ever
+     * found one when a SimuRail switch happened to be in that cube - so pointing at the rails of a
+     * plain turnout, the gesture every other railway mod teaches, found nothing at all.
+     */
+    private static BlockPos throatNear(Level level, BlockPos around) {
+        return Turnouts.anchorOf(Turnouts.nearest(level, around, RAIL_REACH, 3));
     }
 }

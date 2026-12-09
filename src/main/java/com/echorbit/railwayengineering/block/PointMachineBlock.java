@@ -258,19 +258,17 @@ public class PointMachineBlock extends HorizontalDirectionalBlock implements IBE
             return;
         }
         BlockPos chosen = stack.get(ModDataComponents.SWITCH_TARGET.get());
-        if (chosen == null) {
-            return;
-        }
         if (!(level.getBlockEntity(pos) instanceof PointMachineBlockEntity machine)) {
             return;
         }
-        machine.adopt(chosen);
+        if (chosen != null) {
+            machine.adopt(chosen);
+        }
+        // One line for every placement, chosen or swept: a machine that found no turnout is the one
+        // case a player cannot diagnose by looking at it, because a dark box beside a turnout and a
+        // dark box beside nothing are the same picture.
         if (placer instanceof Player player) {
-            player.displayClientMessage(machine.bound()
-                            ? Component.translatable("create_railway_engineering.point_machine.bound",
-                                    chosen.getX(), chosen.getY(), chosen.getZ())
-                            : Component.translatable("create_railway_engineering.point_machine.missing"),
-                    true);
+            player.displayClientMessage(machine.placedReport(), true);
         }
     }
 

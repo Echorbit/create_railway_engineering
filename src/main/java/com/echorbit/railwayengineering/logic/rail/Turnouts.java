@@ -49,6 +49,12 @@ public final class Turnouts {
     /** Whether the one-off "selection is live" line has been written; see {@link #steer}. */
     private static boolean announced;
 
+    /** How long a box's complaint is kept quiet, in ticks; see {@link #complain}. */
+    private static final long COMPLAIN_PERIOD = 200;
+
+    /** Last tick each box complained at, keyed by its position; see {@link #complain}. */
+    private static final Map<Long, Long> TOLD = new java.util.concurrent.ConcurrentHashMap<>();
+
     private Turnouts() {
     }
 
@@ -117,18 +123,54 @@ public final class Turnouts {
      * {@code PointMachineBlockEntity}.
      */
     public static Seat nearest(Level level, BlockPos from, double reach, int up) {
+        return sweep(level, from, reach, up).seat();
+    }
+
+    /** Why a sweep produced no turnout, or that it produced one. */
+    public enum Why {
+        /** A three-road node was found. */
+        FOUND,
+        /** Nothing with three roads is within reach at all. */
+        NONE,
+        /** Two three-road nodes are equally near: the box cannot tell which it was put beside. */
+        AMBIGUOUS,
+        /** The nearest split has four or more roads - a crossing, or two turnouts sharing a throat. */
+        CROSSING
+    }
+
+    /** The answer of a sweep: the turnout it found, and why it found none when it did not. */
+    public record Sweep(Seat seat, Why why) {
+    }
+
+    /**
+     * The same search as {@link #nearest}, with the reason attached.
+     *
+     * <p><b>A refusal without a reason is indistinguishable from a box that does nothing.</b> The
+     * three ways this search fails - no split, a split with four roads, two splits equally near -
+     * need three different things done about them, and the machine cannot say which one it hit unless
+     * the search says so.
+     */
+    public static Sweep sweep(Level level, BlockPos from, double reach, int up) {
         if (level == null || from == null) {
-            return null;
+            return new Sweep(null, Why.NONE);
         }
         Seat best = null;
         double bestDistance = Double.MAX_VALUE;
         double secondDistance = Double.MAX_VALUE;
+        double crossingDistance = Double.MAX_VALUE;
         for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
             if (graph == null || graph.isEmpty()) {
                 continue;
             }
             for (TrackNodeLocation location : graph.getNodes()) {
-                if (location == null || location.getDimension() != level.dimension()) {
+                if (location == null) {
+                    continue;
+                }
+                // Compared by value, never by identity. ResourceKey.create makes a new key object
+                // every time a location is read back from a save or off the wire, so an identity
+                // test rejects every node in the world - a sweep that finds nothing anywhere, in
+                // any world, with no error anywhere to explain it.
+                if (!level.dimension().equals(location.getDimension())) {
                     continue;
                 }
                 double dx = location.getX() - from.getX();
@@ -147,6 +189,9 @@ public final class Turnouts {
                 Map<TrackNode, TrackEdge> out = graph.getConnectionsFrom(node);
                 int degree = out == null ? 0 : out.size();
                 if (degree != ROADS) {
+                    if (degree > ROADS) {
+                        crossingDistance = Math.min(crossingDistance, flat);
+                    }
                     continue;
                 }
                 if (flat < bestDistance) {
@@ -159,14 +204,70 @@ public final class Turnouts {
             }
         }
         if (best == null) {
-            return null;
+            return new Sweep(null, crossingDistance < Double.MAX_VALUE ? Why.CROSSING : Why.NONE);
         }
         // Two turnouts at the same distance is a machine that cannot tell which one it was put
         // beside; adopting either would drive the wrong points half the time.
         if (secondDistance - bestDistance < 0.75) {
+            return new Sweep(null, Why.AMBIGUOUS);
+        }
+        return new Sweep(best, Why.FOUND);
+    }
+
+    /**
+     * Every three-road node within a radius of a point, as throats.
+     *
+     * <p>Found from nodes alone, not from points, because this is what the client draws before any
+     * machine has been placed there: the graph's nodes reach the client, the points it has not made
+     * yet cannot.
+     */
+    public static List<Seat> near(Level level, net.minecraft.world.phys.Vec3 centre, double radius) {
+        List<Seat> found = new ArrayList<>();
+        if (level == null || centre == null) {
+            return found;
+        }
+        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+            if (graph == null || graph.isEmpty()) {
+                continue;
+            }
+            for (TrackNodeLocation location : graph.getNodes()) {
+                if (location == null) {
+                    continue;
+                }
+                // Compared by value, never by identity. ResourceKey.create makes a new key object
+                // every time a location is read back from a save or off the wire, so an identity
+                // test rejects every node in the world - a sweep that finds nothing anywhere, in
+                // any world, with no error anywhere to explain it.
+                if (!level.dimension().equals(location.getDimension())) {
+                    continue;
+                }
+                double dx = location.getX() - centre.x;
+                double dy = location.getY() - centre.y;
+                double dz = location.getZ() - centre.z;
+                if (dx * dx + dy * dy + dz * dz > radius * radius) {
+                    continue;
+                }
+                TrackNode node = graph.locateNode(location);
+                if (node == null) {
+                    continue;
+                }
+                Map<TrackNode, TrackEdge> out = graph.getConnectionsFrom(node);
+                if (out == null || out.size() != ROADS) {
+                    continue;
+                }
+                found.add(new Seat(graph, node, location));
+            }
+        }
+        return found;
+    }
+
+    /** The throat of a seat as a block position - what a machine remembers and a client draws. */
+    public static BlockPos anchorOf(Seat seat) {
+        if (seat == null || seat.location() == null) {
             return null;
         }
-        return best;
+        TrackNodeLocation at = seat.location();
+        return new BlockPos(at.getX(), at.getY(), at.getZ());
     }
 
     /** Whether a turnout of ours stands at this position. */
@@ -298,7 +399,7 @@ public final class Turnouts {
         return exits(seat);
     }
 
-    private static List<Exit> exits(Seat seat) {
+    public static List<Exit> exits(Seat seat) {
         Map<TrackNode, TrackEdge> out = seat.graph().getConnectionsFrom(seat.throat());
         if (out == null || out.size() != ROADS) {
             return List.of();
@@ -483,7 +584,13 @@ public final class Turnouts {
      *
      * <p>The candidate list comes from Create and has already been filtered for reachability and for
      * edges that are too sharp to travel; this method only chooses among them, so a demand that names
-     * a road the train cannot physically take ends in "no answer" rather than in a forced move.
+     * a road the train cannot physically take ends in "no answer". <b>"No answer" is not a stop.</b>
+     * The caller is the redirect in {@code TravellingPointMixin}, and when this returns null it hands
+     * the question to Create's own selector - the train takes the straightest road, as it would with
+     * no turnout of ours on the edge. A rake must not be stopped here: nothing in this class may
+     * return null to {@code travel}, which dereferences the answer. Stopping a train whose route and
+     * points disagree is the ATC's job and happens before the throat, from the route's own report;
+     * what is guaranteed here is only that this mod never *chooses* a road nobody asked for.
      */
     public static Map.Entry<TrackNode, TrackEdge> steer(TrackEdge arriving,
                                                         Pair<Boolean, List<Map.Entry<TrackNode, TrackEdge>>> pair) {
@@ -553,6 +660,18 @@ public final class Turnouts {
 
     /** Logged once when a machine finds a turnout with a shape this class cannot name. */
     public static void complain(Level level, BlockPos machine, String why) {
+        if (level == null || machine == null) {
+            return;
+        }
+        // Once every ten seconds per box. The look that produces this runs once a second, and a box
+        // standing beside a crossing would otherwise write the same line sixty times a minute for as
+        // long as the world is open - which is how a useful line becomes one nobody reads.
+        long now = level.getGameTime();
+        Long last = TOLD.get(machine.asLong());
+        if (last != null && now - last < COMPLAIN_PERIOD) {
+            return;
+        }
+        TOLD.put(machine.asLong(), now);
         LOGGER.info("[create_railway_engineering] turnout at {}: {}", machine.toShortString(), why);
     }
 }

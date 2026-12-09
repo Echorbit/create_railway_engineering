@@ -178,9 +178,11 @@ public class TurnoutPoint extends TrackEdgePoint {
      * <p>Returns null when this is not a point of ours, when it is not the point that governs this
      * direction (its throat is not the node the train is heading towards), when nothing has been
      * asked of it, or when the road it was asked for is not among the candidates. The last case is
-     * deliberately a "no answer" rather than the closest guess: a train that is about to take a
-     * turnout whose blades do not match the route must be stopped by the automatic brake, and the
-     * only way it can be stopped is if this question has no answer.
+     * deliberately a "no answer" rather than the closest guess: this mod then has no opinion, and the
+     * question goes back to Create's own selector, which takes the straightest road. That is a train
+     * on an unasked-for road, and the fault is meant to be caught before it gets here - by the ATC,
+     * from the route's report, while the train is still short of the throat. Guessing here would
+     * instead *look* like a working turnout and leave the route with nothing to report at all.
      */
     public Map.Entry<TrackNode, TrackEdge> pick(List<Map.Entry<TrackNode, TrackEdge>> candidates,
                                                 TrackEdge arriving) {
