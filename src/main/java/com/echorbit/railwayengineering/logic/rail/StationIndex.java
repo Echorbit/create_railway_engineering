@@ -84,12 +84,14 @@ public final class StationIndex {
                 if (at == null || sameDimension && !at.getDimension().equals(level.dimension())) {
                     continue;
                 }
-                double dx = at.getX() - x;
-                double dz = at.getZ() - z;
+                // getLocation(), not getX(): a node stores every axis doubled.
+                net.minecraft.world.phys.Vec3 there = at.getLocation();
+                double dx = there.x - x;
+                double dz = there.z - z;
                 if (dx * dx + dz * dz > limit) {
                     continue;
                 }
-                out.add(new Mark(point.name(), laneOf(point, named), at.getX(), at.getZ(),
+                out.add(new Mark(point.name(), laneOf(point, named), there.x, there.z,
                         point.blockEntityPos.immutable()));
             }
         }

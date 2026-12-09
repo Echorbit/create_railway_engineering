@@ -54,7 +54,9 @@ public class PointMachineItem extends DescribedBlockItem {
         }
         BlockPos chosen = switchAt(level, clicked);
         if (chosen == null && isRail(level, clicked)) {
-            chosen = throatNear(level, clicked);
+            // The node under the crosshair, exactly as the other two mods pick it: the sleepers
+            // the cursor is on, not the block it rounds to.
+            chosen = Turnouts.anchorOf(Turnouts.under(level, ctx.getClickLocation(), RAIL_REACH));
         }
         if (chosen == null) {
             return super.useOn(ctx);
@@ -96,7 +98,4 @@ public class PointMachineItem extends DescribedBlockItem {
      * found one when a SimuRail switch happened to be in that cube - so pointing at the rails of a
      * plain turnout, the gesture every other railway mod teaches, found nothing at all.
      */
-    private static BlockPos throatNear(Level level, BlockPos around) {
-        return Turnouts.anchorOf(Turnouts.nearest(level, around, RAIL_REACH, 3));
-    }
 }

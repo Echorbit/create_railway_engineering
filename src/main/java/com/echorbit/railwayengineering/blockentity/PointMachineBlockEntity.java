@@ -464,8 +464,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (seat == null) {
             return null;
         }
-        BlockPos anchor = new BlockPos(seat.location().getX(), seat.location().getY(),
-                seat.location().getZ());
+        BlockPos anchor = Turnouts.anchorOf(seat);
         return anchor.equals(except) ? null : anchor;
     }
 

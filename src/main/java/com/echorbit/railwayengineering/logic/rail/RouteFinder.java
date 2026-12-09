@@ -341,8 +341,10 @@ public final class RouteFinder {
                 if (at == null || sameDimension && !at.getDimension().equals(level.dimension())) {
                     continue;
                 }
-                double dx = at.getX() - x;
-                double dz = at.getZ() - z;
+                // getLocation(), not getX(): a node stores every axis doubled.
+                net.minecraft.world.phys.Vec3 there = at.getLocation();
+                double dx = there.x - x;
+                double dz = there.z - z;
                 double away = dx * dx + dz * dz;
                 Double known = distance.get(name);
                 if (known != null && known <= away) {
@@ -352,7 +354,7 @@ public final class RouteFinder {
                 // and listing them twice would offer a choice that is not a choice. The nearer
                 // platform stands for the station.
                 distance.put(name, away);
-                byName.put(name, new Place(name, at.getX(), at.getZ()));
+                byName.put(name, new Place(name, (int) Math.floor(there.x), (int) Math.floor(there.z)));
             }
         }
     }

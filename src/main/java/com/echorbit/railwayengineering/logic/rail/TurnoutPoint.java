@@ -107,8 +107,7 @@ public class TurnoutPoint extends TrackEdgePoint {
      * cannot end up claiming a throat that no longer exists.
      */
     public BlockPos anchor() {
-        TrackNodeLocation t = throat();
-        return t == null ? null : new BlockPos(t.getX(), t.getY(), t.getZ());
+        return Turnouts.blockOf(throat());
     }
 
     public TrackNodeLocation demand() {

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import net.createmod.catnip.data.Pair;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
@@ -220,13 +221,14 @@ public final class Turnouts {
                 if (!level.dimension().equals(location.getDimension())) {
                     continue;
                 }
-                double dx = location.getX() - from.getX();
-                double dz = location.getZ() - from.getZ();
+                Vec3 there = location.getLocation();
+                double dx = there.x - from.getX();
+                double dz = there.z - from.getZ();
                 double flat = Math.sqrt(dx * dx + dz * dz);
                 if (flat > reach) {
                     continue;
                 }
-                if (Math.abs(location.getY() - from.getY()) > up) {
+                if (Math.abs(there.y - from.getY()) > up) {
                     continue;
                 }
                 TrackNode node = graph.locateNode(location);
@@ -288,9 +290,10 @@ public final class Turnouts {
                 if (!level.dimension().equals(location.getDimension())) {
                     continue;
                 }
-                double dx = location.getX() - centre.x;
-                double dy = location.getY() - centre.y;
-                double dz = location.getZ() - centre.z;
+                Vec3 there = location.getLocation();
+                double dx = there.x - centre.x;
+                double dy = there.y - centre.y;
+                double dz = there.z - centre.z;
                 if (dx * dx + dy * dy + dz * dz > radius * radius) {
                     continue;
                 }
@@ -308,13 +311,56 @@ public final class Turnouts {
         return found;
     }
 
-    /** The throat of a seat as a block position - what a machine remembers and a client draws. */
-    public static BlockPos anchorOf(Seat seat) {
-        if (seat == null || seat.location() == null) {
+    /**
+     * The turnout the crosshair is on - the one nearest a point in space, not a block.
+     *
+     * <p>This is what both other mods do when a switch item is clicked on rails: the thing being
+     * chosen is the track node under the cursor, a point that sits on the sleepers, and rounding it
+     * to a block first would pick a different node whenever the cursor is between two. The radius
+     * keeps a click in mid-air from binding a turnout that merely happens to be nearby.
+     */
+    public static Seat under(Level level, Vec3 hit, double radius) {
+        if (level == null || hit == null) {
             return null;
         }
-        TrackNodeLocation at = seat.location();
-        return new BlockPos(at.getX(), at.getY(), at.getZ());
+        Seat best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Seat seat : near(level, hit, radius)) {
+            double distance = seat.location().getLocation().distanceTo(hit);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = seat;
+            }
+        }
+        return best;
+    }
+
+    /** The throat of a seat as a block position - what a machine remembers and a client draws. */
+    public static BlockPos anchorOf(Seat seat) {
+        return seat == null ? null : blockOf(seat.location());
+    }
+
+    /**
+     * A node's position in blocks.
+     *
+     * <p><b>{@code getX()} is not a block coordinate.</b> {@code TrackNodeLocation} extends
+     * {@code Vec3i} and stores every axis multiplied by two (the constructor rounds
+     * {@code x * 2}, {@code y * 2}, {@code z * 2} into the vector's integer fields), and
+     * {@code getLocation()} is the only accessor that divides it back and adds the
+     * {@code yOffsetPixels / 16} lift. Comparing {@code getX()} against a block position puts a
+     * node six blocks away at twelve blocks and forty-eight blocks above; a sweep built on it
+     * rejects every node in the world and reports "no split within eight blocks" while the player
+     * is standing on one.
+     */
+    public static Vec3 world(TrackNodeLocation at) {
+        return at == null ? null : at.getLocation();
+    }
+
+    /** The block a node stands on, for a machine to remember and a client to draw. */
+    public static BlockPos blockOf(TrackNodeLocation at) {
+        Vec3 there = world(at);
+        return there == null ? null
+                : new BlockPos(Mth.floor(there.x), Mth.floor(there.y), Mth.floor(there.z));
     }
 
     /** Whether a turnout of ours stands at this position. */
@@ -337,7 +383,7 @@ public final class Turnouts {
             return null;
         }
         TrackNodeLocation throat = seat.location();
-        BlockPos anchor = new BlockPos(throat.getX(), throat.getY(), throat.getZ());
+        BlockPos anchor = blockOf(throat);
         Map<TrackNode, TrackEdge> out = seat.graph().getConnectionsFrom(seat.throat());
         if (out == null || out.size() != ROADS) {
             return null;
