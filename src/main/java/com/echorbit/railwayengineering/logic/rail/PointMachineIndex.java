@@ -173,10 +173,22 @@ public final class PointMachineIndex {
                 continue;
             }
             for (BlockEntity block : level.getChunk(cx, cz).getBlockEntities().values()) {
-                if (!SimuRailBridge.isSwitch(block)) {
+                // <b>A turnout is now identified by its throat, not by a block standing on it.</b>
+                // This mod's machine carries its own graph point, so the block entity the sweep
+                // meets is the machine - and the position that matters is the throat it drives.
+                // SimuRail's switch blocks are still recognised, so an older layout keeps its
+                // "unmanned turnout closes the road" coverage.
+                BlockPos pos;
+                if (block instanceof PointMachineBlockEntity machine) {
+                    pos = machine.switchPos();
+                    if (pos == null) {
+                        continue;
+                    }
+                } else if (SimuRailBridge.isSwitch(block)) {
+                    pos = block.getBlockPos().immutable();
+                } else {
                     continue;
                 }
-                BlockPos pos = block.getBlockPos().immutable();
                 if (!seen.add(pos) || !level.isLoaded(pos) || Math.abs(pos.getY() - y) > TURNOUT_BAND) {
                     continue;
                 }

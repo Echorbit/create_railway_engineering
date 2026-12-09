@@ -4,6 +4,7 @@ import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
+import com.echorbit.railwayengineering.logic.rail.Turnouts;
 import com.echorbit.railwayengineering.registry.ModBlockEntities;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import java.util.List;
@@ -171,15 +172,31 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * there at all" is asked - a stale stack pointing at a switch that has since been removed must
      * not bind a machine to nothing.
      */
+    /**
+     * Take the turnout the player pointed at.
+     *
+     * <p>The position may be either one of this mod's throats or a SimuRail switch block, because
+     * both are what a player sees on the track. A switch block is translated to its throat here: the
+     * kind of block a player aimed at is a question about what is drawn on the rails, never about
+     * which mod's object drives them.
+     */
     public void adopt(BlockPos pos) {
         Level level = getLevel();
         if (level == null || level.isClientSide || pos == null) {
             return;
         }
-        if (!SimuRailBridge.isSwitchAt(level, pos)) {
+        Turnouts.Seat seat = Turnouts.seat(level, pos);
+        if (seat == null) {
+            seat = Turnouts.nearest(level, pos, REACH, REACH_UP);
+        }
+        if (seat == null) {
             return;
         }
-        switchPos = pos.immutable();
+        BlockPos anchor = Turnouts.attach(level, worldPosition, seat);
+        if (anchor == null) {
+            return;
+        }
+        switchPos = anchor;
         explicit = true;
         setChanged();
         notifyClient();
@@ -309,6 +326,10 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
             PointMachineIndex.remove(level, worldPosition);
+            // The points belong to this box: a throat with points but no machine would still answer
+            // the plan as a turnout that nobody drives, which reads as a permanent signal failure on
+            // the panel forever. Taken away per machine, so a copied box sharing the throat keeps its.
+            Turnouts.detach(level, switchPos, worldPosition);
         }
         super.setRemoved();
     }
@@ -323,9 +344,6 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // been placed should light up as soon as it is placed, not up to a second later.
         if (timer % LOOK_PERIOD == 1) {
             bind(level);
-            if (repairOnce(level)) {
-                serve(level);
-            }
         }
         if (timer % SERVE_PERIOD == 0) {
             // Say where we are again. A machine is registered from `onLoad`, and that hook can be
@@ -339,94 +357,71 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     /**
-     * Bring the switch this machine stands beside back into road selection, as often as it takes.
+     * Find the turnout this machine stands beside, and keep its points on the graph.
      *
-     * <p><b>Every look, not once per binding.</b> Being switched off is not a fact about how the
-     * turnout was laid - it is what Create does to every edge point whenever it rebuilds the track
-     * graph, and a world with a train running in it rebuilds that graph whenever track is laid or a
-     * sub-level moves. A machine that repaired once and then marked the switch as already dealt with
-     * watched it go inert again a second later and never looked back: the route then refused the
-     * line for good and the train stood at the points with the lamp reporting a fault the box had
-     * already fixed once. A look a second is the right pace for something Create repeats.
+     * <p><b>Binding is by throat, and the bind is repeated, not remembered.</b> A turnout is a node of
+     * Create's track graph, and this mod's points on it are objects that live in that graph's save;
+     * a machine remembers only which node it drives. Laying or cutting track anywhere, or a
+     * physicalised sub-level moving, makes Create rebuild the graph, and the points come back with it
+     * - there is no flag to revive and no orientation to repair, so the whole of "look again every
+     * second" is the idempotent {@link Turnouts#attach} call below. If a save was written before the
+     * points existed, the next look puts them back.
      *
-     * <p>Bound here rather than in the route layer because the repair belongs to the machine beside
-     * the points: it has the block, it knows which switch it is bound to, and it is already waking
-     * once a second to look at both.
-     */
-    private boolean repairOnce(Level level) {
-        if (switchPos == null) {
-            return false;
-        }
-        // <b>Never while a route is using these names.</b> The repair turns the node pair round, and
-        // the three roads' exits are then resolved from the other end: left and right swap. A route
-        // holding "right-hand road" against the old meaning would, after the repair, be holding the
-        // other physical road - and a train crossing at that moment would put its leading car down
-        // one and its trailing car down the other. The latch is what says a route has a road here,
-        // and it is kept rather than dropped precisely so that this question stays answerable.
-        boolean idle = target == TARGET_NONE;
-        if (!SimuRailBridge.reviveSwitch(level, switchPos, idle)) {
-            return false;
-        }
-        notifyClient();
-        return true;
-    }
-
-    /**
-     * Find the switch to drive, or notice that the one we had has gone.
-     *
-     * <p>Looked for again after a break as well: laying or cutting track rebuilds the graph and the
-     * switch block survives that, but a player who picks up the points and puts them back one block
-     * over has left this machine pointing at air. A second's delay in finding them again is the
-     * point of looking on a timer rather than on every tick.
+     * <p><b>A machine copied with a blueprint is re-aimed, not trusted.</b> The copy arrives holding
+     * the original's throat, which is a real turnout - on the other side of the map. The reach test
+     * exists for that case: a throat further away than the box's reach is dropped and the sweep below
+     * looks for the one the copy was actually placed next to.
      */
     private void bind(Level level) {
-        // <b>A chosen switch out of reach is re-aimed, not kept.</b> The choice survives the reach
-        // test on purpose - a player may point at a turnout twenty blocks up the line and walk the
-        // box to it - but it must not survive a real turnout standing beside the box. That is what a
-        // mis-aimed click and a box copied by blueprint both look like: a switch position eleven
-        // blocks away, still reported "bound", and the turnout one block from the machine driven by
-        // nobody. The train then meets a turnout on its plan that no machine claims while a machine
-        // two blocks away drives the last one. A local switch is the stronger evidence about what
-        // this box was put down next to, so it wins and the choice is spent.
-        if (switchPos != null && explicit && !near(switchPos)) {
-            BlockPos local = findSwitch(level);
-            if (local != null && !local.equals(switchPos)) {
-                switchPos = local.immutable();
+        if (switchPos != null && (explicit || near(switchPos))
+                && Turnouts.present(level, switchPos)) {
+            // Still ours: make sure every arrival edge has its point (a graph rebuilt from a save
+            // written before this feature existed has none) and keep the binding.
+            Turnouts.attach(level, worldPosition, Turnouts.seat(level, switchPos));
+            if (explicit && !near(switchPos) && local(level, switchPos) != null) {
+                // A chosen throat out of reach loses to a turnout standing beside the box: that is
+                // what a mis-aimed click and a copied machine both look like.
+                switchPos = local(level, switchPos);
                 explicit = false;
                 setChanged();
                 notifyClient();
                 serve(level);
-                return;
             }
-        }
-        // The stored switch has to be re-checked for reach, not only for existence. A machine copied
-        // with a blueprint arrives carrying the original's position, and that switch still exists -
-        // it is simply on the other side of the map. Without the reach test two machines would drive
-        // one switch, and the one further away would win whenever it served last.
-        if (switchPos != null && (explicit || near(switchPos))
-                && SimuRailBridge.isSwitchAt(level, switchPos)) {
             return;
         }
-        if (switchPos != null && !explicit && !near(switchPos)) {
-            switchPos = null;
-        }
-        BlockPos found = findSwitch(level);
-        if (found == null) {
-            switchPos = null;
-            explicit = false;
+        switchPos = null;
+        explicit = false;
+        Turnouts.Seat seat = Turnouts.nearest(level, worldPosition, REACH, REACH_UP);
+        if (seat == null) {
             setChanged();
             notifyClient();
             return;
         }
-        switchPos = found;
-        // Found by the sweep, so the old choice is spent: a machine that keeps "chosen" set would
-        // refuse to give up a position the player had picked for a switch that is no longer there.
-        explicit = false;
+        BlockPos anchor = Turnouts.attach(level, worldPosition, seat);
+        if (anchor == null) {
+            Turnouts.complain(level, worldPosition,
+                    "the nearest split has " + "more roads than this machine can name");
+            setChanged();
+            notifyClient();
+            return;
+        }
+        switchPos = anchor;
         setChanged();
         notifyClient();
     }
 
-    /** Whether a switch at this position is within this machine's reach, at all three axes. */
+    /** The nearest throat to this machine, ignoring the one already bound. */
+    private BlockPos local(Level level, BlockPos except) {
+        Turnouts.Seat seat = Turnouts.nearest(level, worldPosition, REACH, REACH_UP);
+        if (seat == null) {
+            return null;
+        }
+        BlockPos anchor = new BlockPos(seat.location().getX(), seat.location().getY(),
+                seat.location().getZ());
+        return anchor.equals(except) ? null : anchor;
+    }
+
+    /** Whether a turnout at this position is within this machine's reach, at all three axes. */
     private boolean near(BlockPos pos) {
         double dx = pos.getX() - worldPosition.getX();
         double dz = pos.getZ() - worldPosition.getZ();
@@ -434,33 +429,6 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             return false;
         }
         return Math.abs(pos.getY() - worldPosition.getY()) <= REACH_UP;
-    }
-
-    /** The nearest switch within {@link #REACH}, or null. */
-    private BlockPos findSwitch(Level level) {
-        BlockPos best = null;
-        double bestDistance = Double.MAX_VALUE;
-        int span = (int) Math.ceil(REACH);
-        for (int dx = -span; dx <= span; dx++) {
-            for (int dz = -span; dz <= span; dz++) {
-                double plan = Math.sqrt(dx * dx + dz * dz);
-                if (plan >= bestDistance || plan > REACH) {
-                    continue;
-                }
-                // Height is searched separately from distance: the switch lies on the sleepers and
-                // the box stands on whatever surface was handy beside them, so a machine can be two
-                // or three blocks above its points and still be "right next to them" to a player.
-                for (int dy = -REACH_UP; dy <= REACH_UP; dy++) {
-                    BlockPos at = worldPosition.offset(dx, dy, dz);
-                    if (SimuRailBridge.isSwitchAt(level, at)) {
-                        bestDistance = plan;
-                        best = at;
-                        break;
-                    }
-                }
-            }
-        }
-        return best;
     }
 
     /**

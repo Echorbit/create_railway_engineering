@@ -1,5 +1,6 @@
 package com.echorbit.railwayengineering.logic;
 
+import com.echorbit.railwayengineering.logic.rail.Turnouts;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import net.neoforged.fml.ModList;
@@ -114,6 +115,39 @@ public final class SimuRailBridge {
     private SimuRailBridge() {
     }
 
+    /**
+     * Take SimuRail's switches out of road selection, once per session.
+     *
+     * <p><b>Why this is needed at all.</b> SimuRail wraps the same track-selection call this mod now
+     * wraps, and it answers first whenever a switch of its own is <i>active</i> on the edge. Its
+     * switches are asked for nothing by this mod any more - no machine writes a road to them, so they
+     * sit in whatever road they were left in, and would steer every train in the world onto it. Its
+     * own flag for "do not consult switches" is public and read at selection time; raising it once
+     * makes its wrapper defer to the game, which is what lets this mod's turnout points decide.
+     *
+     * <p>Lazy, and silent when SimuRail is absent: this must not turn a soft dependency into a hard
+     * one, and a mod that renames its flag must lose the takeover, not the server.
+     */
+    public static void quietSwitchSteering() {
+        if (quieted) {
+            return;
+        }
+        quieted = true;
+        try {
+            Class<?> type = Class.forName("com.crystaelix.simurail.content.track_switch.TrackSwitchVariables");
+            java.lang.reflect.Field flag = type.getField("skipSwitches");
+            flag.setBoolean(null, true);
+            LOGGER.info("[create_railway_engineering] SimuRail switches no longer steer trains;"
+                    + " this mod's turnout points do");
+        } catch (Throwable absent) {
+            // SimuRail not installed, or its flag moved: nothing to take over.
+        }
+    }
+
+    /** Whether SimuRail's selection has already been stood down this session. */
+    private static boolean quieted;
+
+    /** Whether SimuRail is installed at all. */
     public static boolean present() {
         return ModList.get().isLoaded("simurail");
     }
@@ -533,8 +567,19 @@ public final class SimuRailBridge {
         }
     }
 
-    /** Whether this position holds a SimuRail switch. */
+    /**
+     * Whether this position holds a turnout.
+     *
+     * <p><b>Two kinds answer yes.</b> This mod's own {@link Turnouts} throat - which is what every
+     * automatic run uses now, and which needs no SimuRail at all - and a SimuRail switch block, kept
+     * so that a world built before this change still binds its machines and so that a player can
+     * still point at the block they can see. Everything below is asked in terms of this method, so
+     * the rest of the mod does not know which kind it got.
+     */
     public static boolean isSwitchAt(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            return true;
+        }
         if (!present() || pos == null || level == null) {
             return false;
         }
@@ -584,6 +629,9 @@ public final class SimuRailBridge {
      * the block entity would have, and it is what answers when the edge point is not there.
      */
     public static int readSwitchState(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.read(level, pos);
+        }
         if (!present() || pos == null || level == null) {
             return -1;
         }
@@ -673,6 +721,9 @@ public final class SimuRailBridge {
      */
     public static boolean setSwitchPosition(net.minecraft.world.level.Level level,
                                             net.minecraft.core.BlockPos pos, int target) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.set(level, pos, target);
+        }
         if (!present() || pos == null || level == null) {
             return false;
         }
@@ -730,6 +781,9 @@ public final class SimuRailBridge {
      */
     public static boolean switchHasExit(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos, int target) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.has(level, pos, target);
+        }
         if (!present() || pos == null || level == null) {
             return false;
         }
@@ -758,6 +812,11 @@ public final class SimuRailBridge {
      */
     public static boolean switchActive(net.minecraft.world.level.Level level,
                                        net.minecraft.core.BlockPos pos) {
+        // One of ours is always in service: the roads are read from the graph on every ask, so there
+        // is no flag for a graph rebuild to clear and nothing that can be stale.
+        if (Turnouts.present(level, pos)) {
+            return true;
+        }
         if (!present() || level == null || pos == null) {
             return true;
         }
@@ -917,6 +976,10 @@ public final class SimuRailBridge {
     public static boolean reviveSwitch(net.minecraft.world.level.Level level,
                                        net.minecraft.core.BlockPos pos,
                                        boolean allowFlip) {
+        // A turnout of ours has nothing to revive: no flags, no cached exits, no orientation.
+        if (Turnouts.present(level, pos)) {
+            return false;
+        }
         if (!present() || level == null || pos == null) {
             return false;
         }
@@ -1200,6 +1263,11 @@ public final class SimuRailBridge {
     /** One line of {@link #switchPlacement} for a record: {@code position/length@from end}. */
     public static String placementText(net.minecraft.world.level.Level level,
                                        net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            // A turnout of ours has no position on an edge to be wrong about: its identity is the
+            // throat node itself, so there is nothing here that a rebuild can move.
+            return "throat";
+        }
         double[] place = switchPlacement(level, pos);
         if (place == null) {
             return "?";
@@ -1223,6 +1291,18 @@ public final class SimuRailBridge {
 
     public static double[][] exitPoints(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            java.util.List<Turnouts.Exit> roads = Turnouts.exits(level, pos);
+            if (roads.isEmpty()) {
+                return null;
+            }
+            double[][] out = new double[3][];
+            for (int i = 0; i < roads.size() && i < 3; i++) {
+                net.minecraft.world.phys.Vec3 at = roads.get(i).node().getLocation();
+                out[i] = new double[]{at.x, at.z};
+            }
+            return out;
+        }
         if (!present() || pos == null || level == null) {
             return null;
         }
@@ -1270,6 +1350,9 @@ public final class SimuRailBridge {
      */
     public static long[] exitEdges(net.minecraft.world.level.Level level,
                                    net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.exitEdges(level, pos);
+        }
         if (!present() || level == null || pos == null) {
             return null;
         }
@@ -1720,6 +1803,9 @@ public final class SimuRailBridge {
      */
     public static double[] switchRails(net.minecraft.world.level.Level level,
                                        net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.rails(level, pos);
+        }
         if (!present() || pos == null || level == null) {
             return null;
         }
@@ -1768,6 +1854,9 @@ public final class SimuRailBridge {
      */
     public static double[] switchCentre(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            return Turnouts.centre(level, pos);
+        }
         if (!present() || pos == null || level == null) {
             return null;
         }
@@ -1898,6 +1987,10 @@ public final class SimuRailBridge {
     /** The two ends' way counts, as {@code first/second} or {@code ?} when the pair cannot be read. */
     public static String waysText(net.minecraft.world.level.Level level,
                                   net.minecraft.core.BlockPos pos) {
+        if (Turnouts.present(level, pos)) {
+            // Always three: the roads are the edges that meet at the throat, read live.
+            return "3/3";
+        }
         int[] ways = switchWays(level, pos);
         return ways == null ? "?" : ways[0] + "/" + ways[1];
     }

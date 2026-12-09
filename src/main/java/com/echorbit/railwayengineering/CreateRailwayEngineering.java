@@ -58,6 +58,11 @@ public class CreateRailwayEngineering {
         // stations.
         StationPoint.init();
 
+        // The same reasoning, for this mod's own turnout points. These are what steer a physicalised
+        // rake now; a type registered after the graph has been read would be dropped silently and
+        // every automatic run would meet turnouts that no machine can hold.
+        com.echorbit.railwayengineering.logic.rail.TurnoutPoint.init();
+
         // Sable's keep-alive tickets, resolved and registered before any level exists: a ticket is
         // looked up by name while the level is being read, and one registered later is dropped. Not
         // in the constructor - a soft dependency's classes may not be loadable until every mod has
