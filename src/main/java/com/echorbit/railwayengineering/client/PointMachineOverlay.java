@@ -95,12 +95,18 @@ public final class PointMachineOverlay {
             return;
         }
         boolean holding = holding(player);
+        if (!holding) {
+            // The plate itself is drawn by TurnoutPlateRenderer and is always there; this overlay is
+            // the answer to "which turnout will this box drive", which is only being asked while the
+            // item is in hand.
+            return;
+        }
         List<Turnouts.Seat> seats = Turnouts.near(minecraft.level, player.getEyePosition(), RADIUS);
         if (seats.isEmpty()) {
             // Said out loud because "nothing is drawn" has two causes that look identical: no throat
             // found, or a throat found and a mark that never reaches the screen. The graph count
             // separates them.
-            if (holding && ++quietTicks % 100 == 0) {
+            if (++quietTicks % 100 == 0) {
                 CreateRailwayEngineering.LOGGER.info(
                         "turnout marks: no throat within {} blocks; the client sees {} track graph(s)",
                         (int) RADIUS, Turnouts.graphs(minecraft.level).size());
@@ -117,7 +123,7 @@ public final class PointMachineOverlay {
                 }
             }
         }
-        BlockPos aimed = holding ? aimedThroat(minecraft) : null;
+        BlockPos aimed = aimedThroat(minecraft);
         Outliner outliner = Outliner.getInstance();
         for (Turnouts.Seat seat : seats) {
             BlockPos anchor = Turnouts.anchorOf(seat);
@@ -126,36 +132,13 @@ public final class PointMachineOverlay {
                 continue;
             }
             int held = HELD.getOrDefault(anchor, -1);
-            List<Turnouts.Exit> roads = Turnouts.exits(seat);
-            // Without the item in hand only turnouts a machine actually drives are marked: those are
-            // the ones a driver has to read, and marking every throat in sight would turn the
-            // scenery into a grid.
-            if (!holding && held < 0) {
-                continue;
-            }
             boolean isAimed = anchor.equals(aimed);
-            // The plate: a flat mark lying on the sleepers, which is what the other two mods draw
-            // with a block model - their switch is a thin overlay model on the rails, not a box
-            // standing beside them.
-            outliner.showAABB(Long.valueOf(anchor.asLong() * 8L + 7),
-                            AABB.ofSize(at.add(0, 0.06, 0), 1.0, 0.12, 1.0))
+            // One block, centred on the node: SimuRail's size, not Railways' 2x2x2. A throat is a
+            // single sleeper, and a box two blocks across marks four of them.
+            outliner.showAABB(anchor, AABB.ofSize(at.add(0, 0.5, 0), 1.0, 1.0, 1.0))
                     .colored(held >= 0 ? SET : isAimed ? AIMED : FREE)
                     .lineWidth(BOLD);
-            if (holding) {
-                // One block, centred on the node: SimuRail's size, not Railways' 2x2x2. A throat
-                // is a single sleeper, and a box two blocks across marks four of them.
-                outliner.showAABB(anchor, AABB.ofSize(at.add(0, 0.5, 0), 1.0, 1.0, 1.0))
-                        .colored(held >= 0 ? SET : isAimed ? AIMED : FREE)
-                        .lineWidth(BOLD);
-            }
-            if (held >= 0 && held < roads.size() && roads.get(held) != null) {
-                // An arrow along the road the points are set for: the same information the lamp
-                // gives, written on the rails where the driver is looking.
-                arrow(outliner, anchor, at.add(0, 0.16, 0), roads.get(held));
-            }
-            if (!holding) {
-                continue;
-            }
+            List<Turnouts.Exit> roads = Turnouts.exits(seat);
             Vec3 from = at.add(0, 0.25, 0);
             for (int i = 0; i < roads.size(); i++) {
                 Turnouts.Exit road = roads.get(i);
@@ -169,31 +152,6 @@ public final class PointMachineOverlay {
                         .colored(i == held ? SET : ROAD[Math.min(i, ROAD.length - 1)])
                         .lineWidth(i == held ? BOLD : THIN);
             }
-        }
-    }
-
-    /**
-     * A chevron pointing along one road: a shaft and two wings at its tip.
-     *
-     * <p>Three short line segments rather than a model, because the outliner is already the tool
-     * both other switch mods use to show where a turnout is, and a model of our own would be a new
-     * asset for every road count a throat can have. The shaft stops short of the tip so the wings
-     * read as an arrowhead from above rather than as a cross.
-     */
-    private static void arrow(Outliner outliner, BlockPos anchor, Vec3 from, Turnouts.Exit road) {
-        double tip = 1.3;
-        Vec3 end = new Vec3(from.x + road.dirX() * tip, from.y, from.z + road.dirZ() * tip);
-        outliner.showLine(Long.valueOf(anchor.asLong() * 8L + 4), from, end)
-                .colored(SET).lineWidth(BOLD);
-        for (int side = 0; side < 2; side++) {
-            double angle = side == 0 ? Math.PI * 0.78 : -Math.PI * 0.78;
-            double cos = Math.cos(angle);
-            double sin = Math.sin(angle);
-            double wx = road.dirX() * cos - road.dirZ() * sin;
-            double wz = road.dirX() * sin + road.dirZ() * cos;
-            Vec3 back = new Vec3(end.x + wx * 0.45, end.y, end.z + wz * 0.45);
-            outliner.showLine(Long.valueOf(anchor.asLong() * 8L + 5 + side), end, back)
-                    .colored(SET).lineWidth(BOLD);
         }
     }
 
