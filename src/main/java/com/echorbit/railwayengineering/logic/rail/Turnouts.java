@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.logic.rail;
 
 import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.GlobalRailwayManager;
 import com.simibubi.create.content.trains.graph.TrackEdge;
 import com.simibubi.create.content.trains.graph.TrackGraph;
 import com.simibubi.create.content.trains.graph.TrackNode;
@@ -46,6 +47,10 @@ public final class Turnouts {
 
     private static final Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
+    /** The client's graphics manager, read once; see {@link #clientManager()}. */
+    private static GlobalRailwayManager clientManager;
+    private static boolean clientProbed;
+
     /** Whether the one-off "selection is live" line has been written; see {@link #steer}. */
     private static boolean announced;
 
@@ -68,12 +73,54 @@ public final class Turnouts {
 
     // ------------------------------------------------------------------- finding a throat
 
+    /**
+     * The track graphs that belong to this side of the game.
+     *
+     * <p><b>Create keeps two managers, and they are not the same object.</b> The server owns
+     * {@code Create.RAILWAYS}; the client is given its own copy in {@code CreateClient.RAILWAYS},
+     * built when the client starts and filled from the network. Reading the server manager from a
+     * client returns its empty map - and an empty map is a legitimate answer, "this world has no
+     * track", so nothing warns. The overlay that draws turnouts runs on the client; asked the server
+     * manager it found no graph, drew no mark, and looked exactly like a feature that had not been
+     * written. Every server-side check kept passing the whole time.
+     *
+     * <p>Reflected rather than referenced: this class loads on a dedicated server as well, where
+     * {@code CreateClient} does not exist.
+     */
+    static Collection<TrackGraph> graphs(Level level) {
+        GlobalRailwayManager manager = Create.RAILWAYS;
+        if (level != null && level.isClientSide) {
+            GlobalRailwayManager client = clientManager();
+            if (client != null) {
+                manager = client;
+            }
+        }
+        if (manager == null || manager.trackNetworks == null) {
+            return List.of();
+        }
+        return manager.trackNetworks.values();
+    }
+
+    /** The client's graphics manager, read once through reflection; null when there is none. */
+    private static GlobalRailwayManager clientManager() {
+        if (!clientProbed) {
+            clientProbed = true;
+            try {
+                Class<?> type = Class.forName("com.simibubi.create.CreateClient");
+                clientManager = (GlobalRailwayManager) type.getField("RAILWAYS").get(null);
+            } catch (Throwable absent) {
+                clientManager = null;
+            }
+        }
+        return clientManager;
+    }
+
     /** The turnout whose throat is this position, or null if there is none. */
     public static Seat seat(Level level, BlockPos anchor) {
         if (level == null || anchor == null) {
             return null;
         }
-        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+        for (TrackGraph graph : graphs(level)) {
             Seat seat = seatIn(graph, anchor);
             if (seat != null) {
                 return seat;
@@ -158,7 +205,7 @@ public final class Turnouts {
         double bestDistance = Double.MAX_VALUE;
         double secondDistance = Double.MAX_VALUE;
         double crossingDistance = Double.MAX_VALUE;
-        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+        for (TrackGraph graph : graphs(level)) {
             if (graph == null || graph.isEmpty()) {
                 continue;
             }
@@ -226,7 +273,7 @@ public final class Turnouts {
         if (level == null || centre == null) {
             return found;
         }
-        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+        for (TrackGraph graph : graphs(level)) {
             if (graph == null || graph.isEmpty()) {
                 continue;
             }
@@ -341,7 +388,7 @@ public final class Turnouts {
         if (level == null || anchor == null || machine == null || level.isClientSide) {
             return;
         }
-        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+        for (TrackGraph graph : graphs(level)) {
             if (graph == null || graph.isEmpty()) {
                 continue;
             }
@@ -367,7 +414,7 @@ public final class Turnouts {
         if (level == null || anchor == null) {
             return out;
         }
-        for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values()) {
+        for (TrackGraph graph : graphs(level)) {
             if (graph == null || graph.isEmpty()) {
                 continue;
             }
