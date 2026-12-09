@@ -87,7 +87,7 @@ public final class Turnouts {
      * <p>Reflected rather than referenced: this class loads on a dedicated server as well, where
      * {@code CreateClient} does not exist.
      */
-    static Collection<TrackGraph> graphs(Level level) {
+    public static Collection<TrackGraph> graphs(Level level) {
         GlobalRailwayManager manager = Create.RAILWAYS;
         if (level != null && level.isClientSide) {
             GlobalRailwayManager client = clientManager();
