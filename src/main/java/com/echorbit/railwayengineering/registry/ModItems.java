@@ -63,6 +63,17 @@ public final class ModItems {
                     ModBlocks.DRIVER_CAB.get(), new Item.Properties()));
 
     /**
+     * Train console, the desk without the diesel keys.
+     *
+     * <p>Described for the same reason, and with one thing of its own to say: it drives a train
+     * exactly as the diesel console does, and the difference is only that the three keys are not
+     * there. A player comparing the two icons has to be able to read which one he wants.
+     */
+    public static final DeferredHolder<Item, BlockItem> TRAIN_CAB =
+            ITEMS.register("train_cab", () -> new DescribedBlockItem(
+                    ModBlocks.TRAIN_CAB.get(), new Item.Properties()));
+
+    /**
      * ATC unit.
      *
      * <p>Described because its two rules are both invisible from the model: it has to stand next to

@@ -25,6 +25,7 @@ public final class ModCreativeTab {
                         out.accept(ModItems.SECTION_SENSOR.get());
                         out.accept(ModItems.STOP_MARKER.get());
                         out.accept(ModItems.DRIVER_CAB.get());
+                        out.accept(ModItems.TRAIN_CAB.get());
                         out.accept(ModItems.ATC_UNIT.get());
                         out.accept(ModItems.TRAIN_GEARBOX.get());
                         out.accept(ModItems.POINT_MACHINE.get());

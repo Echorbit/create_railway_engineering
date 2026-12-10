@@ -1096,7 +1096,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         if (lock != null) {
             return lock;
         }
-        if (index < 0 || index > CabPanel.ENGINE_CAP || slot < 0 || slot > 1) {
+        if (index < 0 || index >= caps() || slot < 0 || slot > 1) {
             return "create_railway_engineering.cab.refused.gone";
         }
         ItemStack held = actor.getMainHandItem();
@@ -1413,6 +1413,25 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     // ---------------------------------------------------------------- engine keys
 
+    /**
+     * Whether this desk carries the three diesel keys, read off its own block.
+     *
+     * <p>The plain console and the diesel one share this class: the difference is one rank on the
+     * model, and the block is where that is written down. Everything the engine group does - the
+     * keys, the address, the panel's seventh cap, the automatic side waking a diesel - is asked
+     * through here first, so the same block entity serves both desks without a second copy of the
+     * driving code.
+     */
+    public boolean hasEngineKeys() {
+        net.minecraft.world.level.block.state.BlockState state = getBlockState();
+        return state != null && com.echorbit.railwayengineering.block.DriverCabBlock.engineKeysOf(state);
+    }
+
+    /** How many caps this desk's settings panel has: six, plus the engine group where there is one. */
+    public int caps() {
+        return CabPanel.caps(hasEngineKeys());
+    }
+
     /** Which engine key is latched: {@link CabPanel#ENGINE_RUN}, IDLE or STOP. */
     public int engineKey() {
         return engineKey;
@@ -1433,7 +1452,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
     /** Whether the engine group carries an address at all. */
     public boolean engineWired() {
-        return switchWired(CabPanel.ENGINE_CAP);
+        return hasEngineKeys() && switchWired(CabPanel.ENGINE_CAP);
     }
 
     /**
@@ -1452,6 +1471,12 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         String lock = drivingLock(actor);
         if (lock != null) {
             return lock;
+        }
+        if (!hasEngineKeys()) {
+            // Unreachable from a plain console's model - it has no keys to aim at - but a payload
+            // can name any index, and a refusal is cheaper than an engine command out of a desk
+            // that has nothing to command.
+            return "create_railway_engineering.cab.refused.no_engine";
         }
         if (key < 0 || key >= CabPanel.ENGINE_KEYS) {
             return "create_railway_engineering.cab.refused.gone";
@@ -1485,7 +1510,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * handles is not to have them answered behind his back.
      */
     public void autoEngine(int key) {
-        if (!autoDriven) {
+        if (!autoDriven || !hasEngineKeys()) {
             return;
         }
         setEngineKey(key);
@@ -1533,7 +1558,7 @@ public class DriverCabBlockEntity extends SmartBlockEntity
      * twenty times a second for no change is noise on the wire.
      */
     private void setEngineKey(int key) {
-        if (key < 0 || key >= CabPanel.ENGINE_KEYS || key == engineKey) {
+        if (!hasEngineKeys() || key < 0 || key >= CabPanel.ENGINE_KEYS || key == engineKey) {
             return;
         }
         engineKey = key;

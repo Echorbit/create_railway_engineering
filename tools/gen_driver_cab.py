@@ -444,12 +444,19 @@ QUADRANT_TOP = 8.34
 # ------------------------------------------------------------------ model
 
 
-def build_model(handles: bool) -> dict:
+def build_model(handles: bool, engine_keys: bool = True) -> dict:
     """
     The console.
 
     `handles` bakes the three grips in at their rest position; it is what the item model needs and
     what the block model must not have, since the renderer draws them there every frame.
+
+    `engine_keys` is the one thing that separates the two consoles this mod ships. The rank of three
+    diesel keys belongs to a locomotive whose engine this desk is wired to; a train that gets its
+    rotation from somewhere else has nothing for them to command, and a key that presses into an
+    empty address is a control that lies. Everything else on the desk - the three handles, the six
+    switch caps, the instruments - is the same in both, so the plain console is this model with that
+    one rank left out and the desk flat where it stood.
     """
     elements = []
 
@@ -568,9 +575,14 @@ def build_model(handles: bool) -> dict:
     # -- engine keys: the rank in front of the switch clusters ---------------------------
     # Same size and pitch as a switch cap, so the desk reads as one control panel; a different
     # colour apiece, because these three are a selector and the switch rank above them is not.
-    for i, x0 in enumerate(ENGINE_X):
-        frm, to = (x0, ENGINE_Y0, ENGINE_Z), (x0 + 1.0, ENGINE_Y1, ENGINE_Z + 1.0)
-        elements.append(box(frm, to, sides_only("buttons"), uvs=cap(ENGINE_CAP_BLOCK[i], frm, to)))
+    #
+    # Left out of the plain console, which leaves the flat in front of the switch ranks bare - the
+    # same desk a driver had before this mod shipped a diesel key at all.
+    if engine_keys:
+        for i, x0 in enumerate(ENGINE_X):
+            frm, to = (x0, ENGINE_Y0, ENGINE_Z), (x0 + 1.0, ENGINE_Y1, ENGINE_Z + 1.0)
+            elements.append(box(frm, to, sides_only("buttons"),
+                                uvs=cap(ENGINE_CAP_BLOCK[i], frm, to)))
 
     return {
         "textures": {
@@ -629,21 +641,26 @@ def main() -> int:
         print(f"  wrote {name}.png")
 
     print("models")
-    write(ASSETS / "models/block/driver_cab.json", build_model(False))
-
-    item = build_model(True)
-    item["display"] = DISPLAY
-    write(ASSETS / "models/item/driver_cab.json", item)
+    # Two consoles, one generator: the diesel one carries the rank of engine keys, the plain one is
+    # the same desk without it. They are separate blocks with separate models because a model is
+    # what the player reads the block as, and a key that is absent from the model must be absent
+    # from the click test too.
+    for name, keys in (("driver_cab", True), ("train_cab", False)):
+        write(ASSETS / f"models/block/{name}.json", build_model(False, keys))
+        item = build_model(True, keys)
+        item["display"] = DISPLAY
+        write(ASSETS / f"models/item/{name}.json", item)
 
     print("blockstate")
-    write(ASSETS / "blockstates/driver_cab.json", {
-        "variants": {
-            "facing=north": {"model": f"{MOD}:block/driver_cab"},
-            "facing=east": {"model": f"{MOD}:block/driver_cab", "y": 90},
-            "facing=south": {"model": f"{MOD}:block/driver_cab", "y": 180},
-            "facing=west": {"model": f"{MOD}:block/driver_cab", "y": 270},
-        }
-    })
+    for name in ("driver_cab", "train_cab"):
+        write(ASSETS / f"blockstates/{name}.json", {
+            "variants": {
+                "facing=north": {"model": f"{MOD}:block/{name}"},
+                "facing=east": {"model": f"{MOD}:block/{name}", "y": 90},
+                "facing=south": {"model": f"{MOD}:block/{name}", "y": 180},
+                "facing=west": {"model": f"{MOD}:block/{name}", "y": 270},
+            }
+        })
     return 0
 
 

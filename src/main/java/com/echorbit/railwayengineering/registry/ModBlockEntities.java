@@ -71,7 +71,7 @@ public final class ModBlockEntities {
      */
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DriverCabBlockEntity>> DRIVER_CAB =
             TYPES.register("driver_cab", () -> BlockEntityType.Builder
-                    .of(DriverCabBlockEntity::new, ModBlocks.DRIVER_CAB.get())
+                    .of(DriverCabBlockEntity::new, ModBlocks.DRIVER_CAB.get(), ModBlocks.TRAIN_CAB.get())
                     .build(null));
 
     /**

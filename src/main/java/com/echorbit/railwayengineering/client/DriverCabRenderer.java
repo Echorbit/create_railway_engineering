@@ -140,7 +140,7 @@ public class DriverCabRenderer implements BlockEntityRenderer<DriverCabBlockEnti
         // -- engine lamps: one pilot per key, and the colour is what it does ------------------
         // Green run, amber idle, red stop, because the three keys are read at a glance from the
         // driver's seat and a single white lamp on the latched key would not say which one it was.
-        for (int i = 0; i < CabPanel.ENGINE_KEYS; i++) {
+        for (int i = 0; i < CabPanel.ENGINE_KEYS && be.hasEngineKeys(); i++) {
             boolean lit = be.engineKey() == i;
             float x0 = CabPanel.ENGINE_X[i] + 0.28f;
             float x1 = CabPanel.ENGINE_X[i] + 0.72f;

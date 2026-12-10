@@ -474,7 +474,7 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
         // read as one more lamp, and a cell in that column is where index 2's key already lives.
         // It reads the way this panel's other actions do - caption on the left, action on the
         // right - and it is cut short of the caption instead of running over it.
-        if (this.editingKind != 2 + CabPanel.ENGINE_CAP) {
+        if (this.menu.engineKeys() && this.editingKind != 2 + CabPanel.ENGINE_CAP) {
             Component chip = engineChip();
             boolean over = this.menu.permitted()
                     && isOver(ax(engineChipX()), ay(y - 1), this.font.width(chip), 11,
@@ -755,8 +755,8 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
             }
             return true;
         }
-        if (isOver(ax(engineChipX()), ay(DriverCabMenu.ROW_SWITCH_Y - 1),
-                this.font.width(engineChip()), 11, mx, my)) {
+        if (this.menu.engineKeys() && isOver(ax(engineChipX()),
+                ay(DriverCabMenu.ROW_SWITCH_Y - 1), this.font.width(engineChip()), 11, mx, my)) {
             if (this.menu.permitted()) {
                 if (hasShiftDown()) {
                     beginEdit(2 + CabPanel.ENGINE_CAP,
@@ -827,8 +827,8 @@ public class DriverCabScreen extends AbstractContainerScreen<DriverCabMenu> {
                     mx, my);
             return;
         }
-        if (!pageOpen() && isOver(ax(engineChipX()), ay(DriverCabMenu.ROW_SWITCH_Y - 1),
-                this.font.width(engineChip()), 11, mx, my)) {
+        if (this.menu.engineKeys() && !pageOpen() && isOver(ax(engineChipX()),
+                ay(DriverCabMenu.ROW_SWITCH_Y - 1), this.font.width(engineChip()), 11, mx, my)) {
             String named = this.menu.switchName(CabPanel.ENGINE_CAP);
             Component title = named.isEmpty()
                     ? Component.translatable("create_railway_engineering.cab.engine.cell")

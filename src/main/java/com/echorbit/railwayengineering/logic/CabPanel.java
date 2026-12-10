@@ -153,6 +153,18 @@ public final class CabPanel {
     /** The engine group's index in the panel's cap space. Not a cap on the model. */
     public static final int ENGINE_CAP = SWITCHES;
 
+    /**
+     * How many caps this console's settings panel has.
+     *
+     * <p>The plain console has the six and no engine group: there is no engine address to give a
+     * name, a channel and a reach to, and a page for a group that does not exist on the desk would
+     * be the panel inventing a control. Every list, saturation test and page in the panel is sized
+     * from this, so one console has six rows and the other seven.
+     */
+    public static int caps(boolean engineKeys) {
+        return engineKeys ? CAPS : SWITCHES;
+    }
+
     public static final float ENGINE_Y0 = 8.2f;
     public static final float ENGINE_Y1 = 8.85f;
     /** Key x, left to right: run, idle, stop. */
@@ -341,12 +353,34 @@ public final class CabPanel {
             // The engine keys stand ahead of the switch ranks, nearest the driver. Their boxes are
             // listed last for the same reason the caps are: nothing tall overlaps them, and a miss
             // that lands between two keys should reach the desk and say nothing.
+            //
+            // A console without a diesel leaves this rank out; see {@link #VOLUMES_NO_KEYS}.
             new Volume(Part.BUTTON, 0, ENGINE_X[0], ENGINE_Y0, ENGINE_Z,
                     ENGINE_X[0] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH),
             new Volume(Part.BUTTON, 1, ENGINE_X[1], ENGINE_Y0, ENGINE_Z,
                     ENGINE_X[1] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH),
             new Volume(Part.BUTTON, 2, ENGINE_X[2], ENGINE_Y0, ENGINE_Z,
                     ENGINE_X[2] + ENGINE_W, ENGINE_Y1, ENGINE_Z + ENGINE_DEPTH));
+
+    /**
+     * The same controls, less the engine keys.
+     *
+     * <p><b>A control that is not on the model must not be clickable.</b> The plain console has the
+     * flat where the key rank stands on the diesel one, so a box left here would be a control the
+     * player can see nothing of: aiming at the empty desk in front of the switches would press a
+     * key, and the only clue would be the engine it is not wired to.
+     *
+     * <p>Filtered rather than written out a second time, so the two lists cannot drift: the handles,
+     * the caps and the panel fittings are stated once.
+     */
+    public static final List<Volume> VOLUMES_NO_KEYS = VOLUMES.stream()
+            .filter(volume -> volume.part() != Part.BUTTON)
+            .toList();
+
+    /** The controls a console has, by whether it carries the diesel's three keys. */
+    public static List<Volume> volumes(boolean engineKeys) {
+        return engineKeys ? VOLUMES : VOLUMES_NO_KEYS;
+    }
 
     /**
      * A click in block space, turned back into model space.
@@ -388,12 +422,12 @@ public final class CabPanel {
     /**
      * What a click at this point of the model hit.
      *
-     * <p>Boxes are tried in {@link #VOLUMES} order, so a lever wins over the cap it overlaps.
-     * Anything that misses every box falls to the base or to the mass depending on its height,
-     * which is what makes the black underside the settings entry and everything above it inert.
+     * <p>Boxes are tried in the volumes' order, so a lever wins over the cap it overlaps. Anything
+     * that misses every box falls to the base or to the mass depending on its height, which is what
+     * makes the black underside the settings entry and everything above it inert.
      */
-    public static Hit hit(double x, double y, double z) {
-        for (Volume volume : VOLUMES) {
+    public static Hit hit(double x, double y, double z, boolean engineKeys) {
+        for (Volume volume : volumes(engineKeys)) {
             if (inside(x, y, z,
                     volume.x0() - EPS, volume.y0() - EPS, volume.z0() - EPS,
                     volume.x1() + EPS, volume.y1() + EPS, volume.z1() + EPS)) {

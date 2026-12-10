@@ -10,6 +10,7 @@ import com.echorbit.railwayengineering.block.RetarderTrackBlock;
 import com.echorbit.railwayengineering.block.SensorTrackBlock;
 import com.echorbit.railwayengineering.block.SectionSensorBlock;
 import com.echorbit.railwayengineering.block.StopMarkerBlock;
+import com.echorbit.railwayengineering.block.TrainCabBlock;
 import com.echorbit.railwayengineering.block.TrainGearboxBlock;
 import com.echorbit.railwayengineering.logic.SensorKind;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -85,6 +86,18 @@ public final class ModBlocks {
      */
     public static final DeferredHolder<Block, DriverCabBlock> DRIVER_CAB =
             BLOCKS.register("driver_cab", () -> new DriverCabBlock(props()));
+
+    /**
+     * Train console: the same desk without the diesel's three keys.
+     *
+     * <p>For a locomotive whose rotation does not come from a diesel this mod is wired to - a shaft
+     * from a steam engine, a motor, a power source of the player's own. The handles, the caps and
+     * the instruments are the diesel console's, so a train driven from this desk runs exactly the
+     * same way; what it does not have is a rank of keys that would command an engine it has not got.
+     * See {@link TrainCabBlock}.
+     */
+    public static final DeferredHolder<Block, TrainCabBlock> TRAIN_CAB =
+            BLOCKS.register("train_cab", () -> new TrainCabBlock(props()));
 
     /**
      * ATC unit: the cabinet a locomotive needs in order to run itself.

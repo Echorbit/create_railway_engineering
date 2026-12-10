@@ -97,11 +97,17 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             {0.0, 14.4, 12.45, 16.0, 15.3, 15.5}, // the hood over the dials
             {13.0, 8.35, 11.8, 14.4, 9.0, 12.35}}; // the emergency button, stood out from the panel
 
-    private static final VoxelShape[] SHAPES = {
-            turnedShape(Direction.NORTH),
-            turnedShape(Direction.EAST),
-            turnedShape(Direction.SOUTH),
-            turnedShape(Direction.WEST)};
+    private static final VoxelShape[] SHAPES = shapesFor(true);
+    /** The same volume without the engine key rank: the plain console's desk is flat there. */
+    private static final VoxelShape[] SHAPES_NO_KEYS = shapesFor(false);
+
+    private static VoxelShape[] shapesFor(boolean engineKeys) {
+        return new VoxelShape[]{
+                turnedShape(Direction.NORTH, engineKeys),
+                turnedShape(Direction.EAST, engineKeys),
+                turnedShape(Direction.SOUTH, engineKeys),
+                turnedShape(Direction.WEST, engineKeys)};
+    }
 
     /**
      * The boxes turned about the block centre by the same quarter turns the blockstate applies.
@@ -111,7 +117,7 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
      * the outline and the model drift apart again. Axis-aligned boxes stay axis-aligned, so a
      * rotated box is still just a box.
      */
-    private static VoxelShape turnedShape(Direction facing) {
+    private static VoxelShape turnedShape(Direction facing, boolean engineKeys) {
         int turns = switch (facing) {
             case EAST -> 1;
             case SOUTH -> 2;
@@ -119,7 +125,7 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             default -> 0;
         };
         VoxelShape shape = Shapes.empty();
-        for (double[] box : allBoxes()) {
+        for (double[] box : allBoxes(engineKeys)) {
             double[] r = box.clone();
             for (int t = 0; t < turns; t++) {
                 double x0 = 16.0 - r[5];
@@ -143,14 +149,32 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
      * place and absent from the shape in the other - which is exactly the bug this block shipped
      * with: the ray was measured against the desk because the handles were not solid.
      */
-    private static double[][] allBoxes() {
-        double[][] out = new double[BOXES.length + CabPanel.VOLUMES.size()][];
+    private static double[][] allBoxes(boolean engineKeys) {
+        java.util.List<CabPanel.Volume> volumes = CabPanel.volumes(engineKeys);
+        double[][] out = new double[BOXES.length + volumes.size()][];
         System.arraycopy(BOXES, 0, out, 0, BOXES.length);
         int i = BOXES.length;
-        for (CabPanel.Volume v : CabPanel.VOLUMES) {
+        for (CabPanel.Volume v : volumes) {
             out[i++] = new double[]{v.x0(), v.y0(), v.z0(), v.x1(), v.y1(), v.z1()};
         }
         return out;
+    }
+
+    /**
+     * Whether this console carries the diesel's three keys.
+     *
+     * <p>The diesel console does; the plain one answers false, and that one answer decides the
+     * model's key rank, the click volumes, the collision shape and the settings panel's last row.
+     * Keeping it on the block rather than on the block entity means a client that has never spoken
+     * to the server still draws and hit-tests the right desk.
+     */
+    public boolean hasEngineKeys() {
+        return true;
+    }
+
+    /** {@link #hasEngineKeys()} read off a state, for the callers that hold the block, not the block. */
+    public static boolean engineKeysOf(BlockState state) {
+        return state.getBlock() instanceof DriverCabBlock cab && cab.hasEngineKeys();
     }
 
     public DriverCabBlock(Properties properties) {
@@ -160,11 +184,12 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
     @Override
     public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         // Indexed by the four facings this block has, not by Direction's own 2D order.
+        VoxelShape[] shapes = hasEngineKeys() ? SHAPES : SHAPES_NO_KEYS;
         return switch (state.getValue(FACING)) {
-            case EAST -> SHAPES[1];
-            case SOUTH -> SHAPES[2];
-            case WEST -> SHAPES[3];
-            default -> SHAPES[0];
+            case EAST -> shapes[1];
+            case SOUTH -> shapes[2];
+            case WEST -> shapes[3];
+            default -> shapes[0];
         };
     }
 
@@ -300,7 +325,7 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
         float x = CabPanel.toModelX(facing, blockX, blockZ);
         float y = (float) (blockY * 16.0);
         float z = CabPanel.toModelZ(facing, blockX, blockZ);
-        return CabPanel.hit(x, y, z);
+        return CabPanel.hit(x, y, z, engineKeysOf(state));
     }
 
     /** Open the console's own panel, carrying the state the client cannot look up for itself. */
@@ -340,6 +365,11 @@ public class DriverCabBlock extends FacingBlock implements IBE<DriverCabBlockEnt
             // arrives with the page (see CabSwitchKeyPayload), the same way a cap's does.
             buffer.writeVarInt(cab.engineKey());
             buffer.writeUtf(cab.engineName());
+            // Which of the two consoles this is. The panel has six caps on the plain desk and seven
+            // on the diesel one, and the client cannot look that up for itself: the block it stands
+            // at may be one whose model it has never been told about, and a page drawn for a group
+            // that is not on the desk would be a control the player cannot reach.
+            buffer.writeBoolean(cab.hasEngineKeys());
         });
     }
 

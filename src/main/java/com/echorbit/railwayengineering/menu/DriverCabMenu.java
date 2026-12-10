@@ -135,6 +135,32 @@ public class DriverCabMenu extends AbstractContainerMenu {
     private int clientEngineKey = CabPanel.ENGINE_STOP;
 
     /**
+     * Whether the desk this panel belongs to carries the diesel's three keys.
+     *
+     * <p>Six caps or seven: the plain console has no engine group, so its last page, its name well
+     * and its frequency pair do not exist. The flag rides along with the panel's state because the
+     * client is drawing whatever block it stands at, and both consoles share one block entity type
+     * and one menu.
+     */
+    private boolean clientEngineKeys = true;
+
+    /** How many caps this panel has, on whichever side is reading. */
+    public int caps() {
+        if (serverCab != null) {
+            return serverCab.caps();
+        }
+        return CabPanel.caps(clientEngineKeys);
+    }
+
+    /** Whether this desk carries the diesel keys, on whichever side is reading. */
+    public boolean engineKeys() {
+        if (serverCab != null) {
+            return serverCab.hasEngineKeys();
+        }
+        return clientEngineKeys;
+    }
+
+    /**
      * Which cap's settings page this panel is showing, or -1 for the main page.
      *
      * <p>Per panel, not per console: two players at the same desk are looking at different pages,
@@ -359,7 +385,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
     /** One bit per cap, engine group included: which of them reach past the link range. */
     private static int packFar(DriverCabBlockEntity cab) {
         int mask = 0;
-        for (int i = 0; i < CabPanel.CAPS; i++) {
+        for (int i = 0; i < cab.caps(); i++) {
             if (cab.switchFar(i)) {
                 mask |= 1 << i;
             }
@@ -404,6 +430,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
         boolean activeEnd = buf.readBoolean();
         int engineKey = buf.readVarInt();
         String engineName = buf.readUtf();
+        boolean engineKeys = buf.readBoolean();
 
         DriverCabMenu menu = CabMenus.create(id, inventory, pos, null, inventory.player);
         menu.clientPower = power;
@@ -429,6 +456,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
         menu.clientActiveEnd = activeEnd;
         menu.clientEngineKey = engineKey;
         menu.clientSwitchNames[CabPanel.ENGINE_CAP] = engineName;
+        menu.clientEngineKeys = engineKeys;
         menu.captureSent();
         return menu;
     }
@@ -521,7 +549,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
      * - so the question is asked of the open cap's container rather than of the console.
      */
     public boolean switchWired(int index) {
-        if (index < 0 || index >= CabPanel.CAPS) {
+        if (index < 0 || index >= caps()) {
             return false;
         }
         if (serverCab != null) {
@@ -621,7 +649,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
 
     /** Client side: ask the console to take one cap off, or put it back on, the link range. */
     public void requestSwitchFar(int index, boolean far) {
-        if (index < 0 || index >= CabPanel.CAPS) {
+        if (index < 0 || index >= caps()) {
             return;
         }
         clientFar = far ? clientFar | (1 << index) : clientFar & ~(1 << index);
@@ -830,7 +858,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
      * cap a slot writes to.
      */
     public void requestOpenSwitch(int index) {
-        openCap = index >= 0 && index < CabPanel.CAPS ? index : -1;
+        openCap = index >= 0 && index < caps() ? index : -1;
         // The two addresses on the page belong to the cap that was open a moment ago; blank them
         // before the console answers for this one, or the new page opens showing the old pair.
         keyA = ItemStack.EMPTY;
@@ -864,7 +892,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
             // range, and nothing to store. The console is only asked for the pair the page draws,
             // because addresses no longer travel through a slot.
             int cap = Math.round(value);
-            openCap = cap >= 0 && cap < CabPanel.CAPS ? cap : -1;
+            openCap = cap >= 0 && cap < caps() ? cap : -1;
             if (openCap >= 0 && serverCab != null && owner != null) {
                 PacketDistributor.sendToPlayer(owner, new CabSwitchKeyPayload(pos, openCap,
                         serverCab.switchFrequency(openCap, 0),
@@ -931,7 +959,7 @@ public class DriverCabMenu extends AbstractContainerMenu {
         String[] labels = unpackNames(state.switchNames());
         // The packet still carries twelve labels for the sake of the wire format: slot six is the
         // engine group's own label, and the rest were the AFN channel names, which no longer exist.
-        for (int i = 0; i < CabPanel.CAPS; i++) {
+        for (int i = 0; i < caps(); i++) {
             clientSwitchNames[i] = labels[i];
         }
         clientAuth = state.authEnabled();

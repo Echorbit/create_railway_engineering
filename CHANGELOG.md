@@ -156,6 +156,19 @@ that can say which end it is, a place for the decision to live, and stations a t
   aimed at the exact heading of the road the points are set for and tinted in that road's colour -
   the same three colours the hand-held overlay draws its roads in.
 
+- **The console is two consoles now: one for a diesel, one for a train that has none.** The three
+  keys added for the diesel - run, idle and stop - command a Create Diesel Generators engine over a
+  frequency, and a locomotive whose rotation comes from a shaft, a motor or a source this mod does
+  not know has nothing for them to command: a key that lights up and does nothing is worse than a
+  key that is not there. The diesel desk keeps them and is now named the diesel locomotive console;
+  the second desk - the train operating console - is the same desk with that one rank left out and
+  the flat in front of the switch caps bare, which is where this console stood before the keys
+  existed. Handles, switch caps, key switch, emergency button, instruments and settings page are
+  shared: there is one block entity type and one menu, the block answers whether it carries the
+  keys, and the model, the collision shape, the click volumes, the key lamps and the panel's last
+  row all follow that answer. The diesel console keeps both its id and its contents, so a saved
+  console is the same block it was.
+
 ### Fixed
 
 - **The point machines are measured from their rails, at the height of the wheels.** Three numbers
