@@ -171,6 +171,17 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **The track blocks no longer offer a ponder scene that is not theirs.** Create registers its three
+  track scenes (placement, portal, chunks) against `TrackMaterial.allBlocks()` - every material in
+  `TrackMaterial.ALL`, mapped to its block - and a `TrackMaterial` puts itself into that map from its
+  own constructor, which is exactly what makes laying resolve a material back to a block. This mod
+  registers six materials, so the retarder, the controlled retarder, the speed section, the weighing
+  section, the section sensor and the stop marker all inherited those three scenes and a "hold W to
+  ponder" line, each opening a stage of plain `create:track` that teaches nothing about the block
+  held. The scenes are refused at the two doors they can enter by - `doScenesExistForId`, which the
+  tooltip and `PonderUI` ask, and `getRegisteredEntries`, which the index lists from - and only for
+  this mod's own ids that name a `TrackBlock`, so a scene written here later still shows.
+
 - **The point machines are measured from their rails, at the height of the wheels.** Three numbers
   were answering the same question in three different ways, and two of them were wrong. A machine
   was "on the plan" when its *block* was within three blocks of the line - and a turnout's block is

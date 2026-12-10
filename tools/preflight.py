@@ -545,6 +545,33 @@ def check_mixins(rep: Report):
             if not any(c in names for c in candidates):
                 rep.err(f"{name}: target class {target} is not in create.jar")
 
+    # 3b. Ponder is not in create.jar - it is a jarjar, unpacked into build/deps/ponder by the build
+    #     - so a mixin aimed at it has to be checked against that directory. Same reason as above: a
+    #     mixin on a class that moved is not a compile error, it is a quiet no-op at startup.
+    ponder_dir = ROOT / "build/deps/ponder"
+    if not ponder_dir.is_dir():
+        rep.note("build/deps/ponder not unpacked, skipping the ponder target class check")
+    else:
+        ponder_names = {
+            f.relative_to(ponder_dir).as_posix() for f in ponder_dir.rglob("*.class")
+        }
+        for name in entries:
+            src = ROOT / "src/main/java" / pkg.replace(".", "/") / (name + ".java")
+            if not src.exists():
+                continue
+            for line in src.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line.startswith("import net.createmod.ponder."):
+                    continue
+                target = line[len("import "):].rstrip(";")
+                pkg_dir, _, outer = target.rpartition(".")
+                outer_dir, _, outer_simple = pkg_dir.rpartition(".")
+                candidates = [
+                    target.replace(".", "/") + ".class",
+                    outer_dir.replace(".", "/") + "/" + outer_simple + "$" + outer + ".class",
+                ]
+                if not any(c in ponder_names for c in candidates):
+                    rep.err(f"{name}: target class {target} is not in build/deps/ponder")
     # 4. The fragile one: inside TravellingPoint.travel the third getConnectionsFrom must be
     #    followed by canTravelTo (that is where the reversed-argument branch hangs), so an offset
     #    would put the marker in the wrong place.
