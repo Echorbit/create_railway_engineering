@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.21.1-beta.2
+
+The Stop Marker had no recipe, which made it the one block a survival railway could not build. It has
+one now, and nothing else in the build changed.
+
+### Added
+
+- **The Stop Marker can be crafted.** A station and a length of track, shapeless, makes one - the
+  cheapest honest cost for a cast sign. It had no recipe at all, so a survival railway could only
+  find the block in the creative tab and had no way to mark where a train should stand.
+
 ## 1.21.1-beta.1
 
 The first build published outside this machine. Everything the mod has done so far is in it: a

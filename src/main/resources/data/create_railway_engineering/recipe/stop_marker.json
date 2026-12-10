@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "create:track_station"
+    },
+    {
+      "item": "create:track"
+    }
+  ],
+  "result": {
+    "id": "create_railway_engineering:stop_marker",
+    "count": 1
+  }
+}
