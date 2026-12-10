@@ -418,6 +418,7 @@
   "create_railway_engineering.goggles.mount.addon": "安装：另装（潜行 + 扳手可拆）",
   "create_railway_engineering.goggles.mount.builtin": "安装：与轨道一体",
   "create_railway_engineering.goggles.point_machine.actual": "道岔实际：%s",
+  "create_railway_engineering.goggles.point_machine.foreign": "汽鸣铁道道岔：%s",
   "create_railway_engineering.goggles.point_machine.lost": "八格内没有分岔节点",
   "create_railway_engineering.goggles.point_machine.lost.ambiguous": "两副道岔一样近：请挪动机箱",
   "create_railway_engineering.goggles.point_machine.lost.crossing": "最近的节点堆了超过八条股道",

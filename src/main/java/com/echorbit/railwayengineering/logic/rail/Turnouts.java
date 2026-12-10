@@ -1219,6 +1219,21 @@ public final class Turnouts {
                 System.currentTimeMillis() + DEMAND_TTL));
     }
 
+    /**
+     * Whether this throat is being asked for a road right now, answered without a level.
+     *
+     * <p><b>For callers that have a node and a graph but no world.</b> The selector and the other
+     * mod's own decision loop both run inside train movement, where there is a {@code TrackGraph}
+     * and nothing to ask a dimension of; the node carries one, and the lease in {@link #DEMANDS}
+     * carries the clock. A throat is held when the table has a live entry naming a road - not when
+     * a point merely exists, since a point outlives its request and that is exactly the opinion
+     * this class had to stop trusting.
+     */
+    public static boolean heldAt(ResourceKey<Level> dimension, long pos) {
+        Demand held = lookup(pos, dimension);
+        return held != null && held.exit() != null;
+    }
+
     /** The road the blades are asked for, or -1 when nothing is asked for or it names no road. */
     public static int read(Level level, BlockPos anchor) {
         if (anchor == null) {

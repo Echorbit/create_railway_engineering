@@ -418,6 +418,7 @@
   "create_railway_engineering.goggles.mount.addon": "Mount: add-on (sneak + wrench to remove)",
   "create_railway_engineering.goggles.mount.builtin": "Mount: built into the track",
   "create_railway_engineering.goggles.point_machine.actual": "Points: %s",
+  "create_railway_engineering.goggles.point_machine.foreign": "Steam 'n' Rails switch: %s",
   "create_railway_engineering.goggles.point_machine.lost": "No split within eight blocks",
   "create_railway_engineering.goggles.point_machine.lost.ambiguous": "Two turnouts equally near: move the box",
   "create_railway_engineering.goggles.point_machine.lost.crossing": "Nearest node has more than eight roads",

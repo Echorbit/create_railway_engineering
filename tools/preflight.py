@@ -572,6 +572,31 @@ def check_mixins(rep: Report):
                 ]
                 if not any(c in ponder_names for c in candidates):
                     rep.err(f"{name}: target class {target} is not in build/deps/ponder")
+
+    # 3c. A mixin aimed at a string target - `@Mixin(targets = "a.b.C")` - names a class that is
+    #     not in this jar's compile classpath at all. For create and ponder the two checks above
+    #     still apply, by name. For anything else the class belongs to an optional mod, which the
+    #     build cannot see: Mixin logs one warning and skips the file when that mod is absent, so it
+    #     must never be an error here - but it must not go unmentioned either, because "silently
+    #     skipped" is exactly how an injection stops working after a version bump.
+    for name in entries:
+        src = ROOT / "src/main/java" / pkg.replace(".", "/") / (name + ".java")
+        if not src.exists():
+            continue
+        text = src.read_text(encoding="utf-8")
+        for target in re.findall(r'targets\s*=\s*\{?\s*"([^"]+)"', text):
+            as_path = target.replace(".", "/") + ".class"
+            if target.startswith("com.simibubi.") and as_path not in names:
+                rep.err(f"{name}: @Mixin target {target} is not in create.jar")
+            elif target.startswith("net.createmod.ponder."):
+                if ponder_dir.is_dir() and as_path not in ponder_names:
+                    rep.err(f"{name}: @Mixin target {target} is not in build/deps/ponder")
+            else:
+                optional = re.search(r"require\s*=\s*0", text) is not None
+                rep.note(f"{name}: @Mixin target {target} is an optional mod,"
+                         f" skipped at runtime when absent; require=0 {'set' if optional else 'MISSING'}")
+                if not optional:
+                    rep.err(f"{name}: @Mixin target {target} is an optional mod and the file has no require = 0")
     # 4. The fragile one: inside TravellingPoint.travel the third getConnectionsFrom must be
     #    followed by canTravelTo (that is where the reversed-argument branch hangs), so an offset
     #    would put the marker in the wrong place.

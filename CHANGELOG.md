@@ -171,6 +171,20 @@ that can say which end it is, a place for the decision to live, and stations a t
 
 ### Fixed
 
+- **A turnout from Steam 'n' Rails is driven, not just watched.** That mod's switch is not Create's -
+  Create 6.0.10 has no `TrackSwitch` class at all - and it is not a passive block either: an
+  automatic switch re-reads its three exits every ten ticks and turns its blades to follow whichever
+  exit the last train took, because in that mod a train is not expected to wait for points. A point
+  machine threw its own points and left that switch alone, so the blades beside the sleepers could
+  stand on one road while every lamp and every report named the other - and when that switch did
+  turn, it turned to accommodate a train that had already gone the wrong way, which hides the fault
+  instead of stopping the train. The machine now finds that switch by the throat node both sides
+  agree on, reads the road its own state points at, and asks it for the road the plan holds; while a
+  live request names that throat, the switch's own re-decision is refused. The request is the same
+  two-second lease the selector reads, so a machine that stops renewing it hands the switch back and
+  that mod steers it again. The goggle panel carries a line with the switch's own state, because a
+  locked switch that a player turned by hand is a fact the driver needs, not one to paper over.
+
 - **The track blocks no longer offer a ponder scene that is not theirs.** Create registers its three
   track scenes (placement, portal, chunks) against `TrackMaterial.allBlocks()` - every material in
   `TrackMaterial.ALL`, mapped to its block - and a `TrackMaterial` puts itself into that map from its

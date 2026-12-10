@@ -2,6 +2,7 @@ package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.block.PointMachineBlock;
 import com.echorbit.railwayengineering.logic.GogglePanel;
+import com.echorbit.railwayengineering.logic.RailwaysBridge;
 import com.echorbit.railwayengineering.logic.SimuRailBridge;
 import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.Turnouts;
@@ -717,6 +718,14 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             // Keeping the request alive costs a map write and dirties nothing.
             Turnouts.keep(level, switchPos);
         }
+        // <b>A switch from Steam 'n' Rails is a second writer, not a display.</b> Its automatic mode
+        // turns the blades to follow whichever exit the last train took, every ten ticks, so
+        // pointing it at the road this route asked for is not a courtesy - it is the only way the
+        // answer the plan was granted stays the answer the blades give. The hold in
+        // TrackSwitchMixin keeps it there; this write is what puts it on the right road to begin
+        // with, and a switch a player has locked is read back as still on the other road rather
+        // than worked around.
+        RailwaysBridge.mirror(level, switchPos, target);
         // A courtesy to the other mod: where this throat also carries a SimuRail switch, put its
         // state in the same road so its own overlay does not point at the other branch. Its refusal
         // changes nothing about where a train goes, which is why no lamp waits on it.
@@ -771,7 +780,41 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
                 .withStyle(target == TARGET_NONE ? ChatFormatting.DARK_GRAY : ChatFormatting.RESET)));
         tooltip.add(GogglePanel.row(actualRow()));
         tooltip.add(GogglePanel.row(switchRow()));
+        Component foreign = foreignRow();
+        if (foreign != null) {
+            tooltip.add(GogglePanel.row(foreign));
+        }
         return true;
+    }
+
+    /**
+     * The Steam 'n' Rails switch on this throat, when there is one.
+     *
+     * <p><b>A row of its own, because it is a second writer.</b> That switch does not share this
+     * mod's points: it keeps its own three states and, left alone, turns itself to follow the last
+     * train through. The row is the only place a driver can see that the block beside the sleepers
+     * agrees - or that a player has locked it and it does not.
+     */
+    private Component foreignRow() {
+        Level level = getLevel();
+        if (switchPos == null || level == null || !RailwaysBridge.present()) {
+            return null;
+        }
+        Turnouts.Seat seat = Turnouts.seat(level, switchPos);
+        String name = RailwaysBridge.stateName(seat);
+        if (name == null) {
+            return null;
+        }
+        String key = switch (name) {
+            case "NORMAL" -> "create_railway_engineering.point_machine.road.straight";
+            case "REVERSE_LEFT" -> "create_railway_engineering.point_machine.road.left";
+            case "REVERSE_RIGHT" -> "create_railway_engineering.point_machine.road.right";
+            // Attached but not answering yet, or a version whose state moved: say "no road"
+            // rather than invent one, exactly as the row above does for this mod's own points.
+            default -> "create_railway_engineering.point_machine.road.none";
+        };
+        return Component.translatable("create_railway_engineering.goggles.point_machine.foreign",
+                Component.translatable(key)).withStyle(ChatFormatting.DARK_GRAY);
     }
 
     /** What the switch is actually on, or why there is nothing to report. */
