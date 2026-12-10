@@ -105,7 +105,8 @@ public final class RouteFinder {
      * comes from, and a station reachable only the long way round is a station a route legitimately
      * approaches from behind.
      */
-    private record Goal(String name, TrackEdge edge, TrackNode node, double remain, Vec3 point) {
+    private record Goal(String name, TrackEdge edge, TrackNode node, double remain, Vec3 point,
+                        StationPoint stop) {
     }
 
     /** One edge traversed end to end, or partly: the unit the line is built from. */
@@ -174,8 +175,15 @@ public final class RouteFinder {
         }
     }
 
-    /** The fewest ways worth listing; a window that offers more than this offers a quiz. */
-    private static final int MAX_WAYS = 3;
+    /**
+     * The most ways one destination may be offered.
+     *
+     * <p>Eight, because a station's roads are what the ways are now: three was the number that
+     * looked right when the list was a ranked set of alternatives to one platform, and it silently
+     * hid the fourth and further platforms of a station that has them - the window then looked like
+     * a station with three roads that happened to be reachable.
+     */
+    private static final int MAX_WAYS = 8;
 
     /**
      * How much an edge already used by an earlier answer is worth on the next search.
@@ -197,11 +205,17 @@ public final class RouteFinder {
         if (goals.isEmpty()) {
             return List.of(TrackRoute.failed(UNKNOWN_STATION));
         }
-        // Already standing on the platform's own piece of track: the route is the stretch of it
-        // between the train and the mark, and no search can find anything shorter.
+        // <b>Standing on the platform is not the end of the question.</b> When the train is already
+        // on the piece of track the mark stands on, the stretch between them is the route and no
+        // search can beat it - but it is the route to <i>that</i> road, and a station has as many
+        // roads as it has platforms. Returning here, as this used to, meant a train berthed at a
+        // four-road station was offered exactly one destination: the platform it was already
+        // standing at, with the other three unreachable from the window. The direct stretch is kept
+        // as the first answer and the search still runs for the roads it does not cover.
         TrackRoute direct = direct(start, goals, name);
+        List<TrackRoute> ways = new ArrayList<>();
         if (direct != null) {
-            return List.of(direct);
+            ways.add(direct);
         }
 
         boolean heading = headX * headX + headZ * headZ > 0.01;
@@ -211,20 +225,92 @@ public final class RouteFinder {
         // as the wrong way would be the guess speaking with the authority of a measurement.
         boolean toward2 = !heading || toward(start, headX, headZ) >= 0;
 
-        List<TrackRoute> ways = firstWays(start, goals, name, toward2, !heading, false, want);
-        if (ways.isEmpty()) {
-            // Nowhere to go without turning round: the only honest answers are the ones that turn.
-            // They are marked, so a window can say why the train is about to do the awkward thing.
-            ways = firstWays(start, goals, name, toward2, true, true, want);
-        }
+        collect(ways, firstWays(start, goals, name, toward2, !heading, false, want), want);
+        // <b>And the ways that turn round, always - not only when the forward pass came back
+        // empty.</b> Two things were wrong with gating this on "the forward pass found no new
+        // road". A train standing at a platform always reaches the road it is on, so that pass is
+        // never empty; and a road behind the train is reachable without turning at all - run out of
+        // the station, round the loop, back in from the far end. So the far road did get an answer,
+        // just the long one, while the shorter way - back out through the throat the train came in
+        // through - was never searched, and the window offered exactly one way per road and that way
+        // was 956 blocks to a platform 300 away. A few more searches on a click is cheaper than
+        // handing the driver the only option that wastes fifteen minutes.
+        collect(ways, firstWays(start, goals, name, toward2, true, true, want), want);
         if (ways.isEmpty()) {
             return List.of(TrackRoute.failed(NO_ROUTE));
         }
-        // Nearest first. The turning ways sort behind the others by the flag rather than by a
-        // distance penalty, because "do not turn round" is a rule here, not a price.
-        ways.sort(Comparator.comparing(TrackRoute::reverseStart)
-                .thenComparingDouble(TrackRoute::length));
+        // Road first, then the cheapest way to it. <b>The turn is a cost of the approach, not a
+        // property of the road.</b> Two rows can now end at the same platform - round the loop, or
+        // back out of the throat - and the second is often half the length. Sorting by the turn
+        // before the length put the long way first, which is also the row the window selects by
+        // default: a driver who picked a station and pressed go would have been sent the 956-block
+        // way round a platform 300 blocks away. The road number still decides the order between
+        // roads, so a given row is still a given platform between refreshes.
+        ways.sort(Comparator
+                .comparingInt((TrackRoute route) -> route.lane() <= 0
+                        ? Integer.MAX_VALUE : route.lane())
+                .thenComparingDouble(TrackRoute::length)
+                .thenComparing(TrackRoute::reverseStart));
         return List.copyOf(ways);
+    }
+
+    /**
+     * Add the ways that are not already on offer, as an approach.
+     *
+     * @return whether anything was added, which is what a caller wants to know when it is deciding
+     * whether to look further
+     */
+    private static boolean collect(List<TrackRoute> ways, List<TrackRoute> found, int want) {
+        boolean added = false;
+        for (TrackRoute way : found) {
+            if (ways.size() >= want) {
+                break;
+            }
+            if (sameApproach(ways, way)) {
+                continue;
+            }
+            ways.add(way);
+            added = true;
+        }
+        return added;
+    }
+
+    /**
+     * Whether a way already offered comes to a stand at the same place, the same way round.
+     *
+     * <p><b>By the stop's own position, not by its lane number.</b> Lanes are numbered among the
+     * same-named markers of one graph that stand within a station's width of each other. Two markers
+     * of one station fall outside that window - a long platform whose markers were placed half a
+     * station apart - and each then counts its own station as having one road, so both are called
+     * lane 1 of 1. Comparing labels says "the same road" about two different platforms and drops all
+     * but the first: a window offering one way to a station with four. The stop is the thing being
+     * chosen between, so the stop is what the comparison uses.
+     *
+     * <p><b>And a place is not an approach.</b> A road at the far end of a station can be had two
+     * ways: run out of the station, round the loop, and back in from the other end - or back out of
+     * the throat the train came in through. Both end at the same platform, and only one of them is
+     * short. Comparing the stop alone kept whichever the search happened to produce first and threw
+     * the other away, so the window offered one way per road and the road behind the train was
+     * offered the 956-block way round a platform 300 blocks away. The turn is what tells the two
+     * apart, so the turn is part of the identity.
+     */
+    private static boolean sameApproach(List<TrackRoute> ways, TrackRoute way) {
+        for (TrackRoute other : ways) {
+            if (other.reverseStart() == way.reverseStart() && sameStop(other, way)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether two ways come to a stand at the same place, to within half a block. */
+    private static boolean sameStop(TrackRoute a, TrackRoute b) {
+        if (a.stops().isEmpty() || b.stops().isEmpty()) {
+            return false;
+        }
+        TrackRoute.Stop one = a.stops().get(a.stops().size() - 1);
+        TrackRoute.Stop two = b.stops().get(b.stops().size() - 1);
+        return Math.abs(one.x() - two.x()) < 0.5 && Math.abs(one.z() - two.z()) < 0.5;
     }
 
     /** The ways found, up to {@code want}, each one penalised out of the next search. */
@@ -248,6 +334,20 @@ public final class RouteFinder {
             for (long edge : result.route().path()) {
                 weight.merge(edge, ALTERNATIVE, (a, b) -> a * b);
             }
+            // <b>The road, not only this way to it.</b> A platform is reached from either end of the
+            // same piece of track, so the next search - with this way's edges penalised - answers the
+            // same lane entered from the other side, and the window offers two rows that end at the
+            // same place under the same name. A station with four roads would then offer four rows of
+            // which two are the same road and two are missing. Penalising every finish of the marker
+            // makes each answer a different road, which is the thing being chosen between.
+            StationPoint stop = result.goal() == null ? null : result.goal().stop();
+            if (stop != null) {
+                for (Goal goal : goals) {
+                    if (goal.stop() == stop) {
+                        weight.merge(BlockNetwork.edgeKey(goal.edge), ALTERNATIVE, (a, b) -> a * b);
+                    }
+                }
+            }
         }
         return ways;
     }
@@ -257,8 +357,8 @@ public final class RouteFinder {
         return route.path().toString();
     }
 
-    /** A search's answer: a way, or the reason there is none. */
-    private record Result(TrackRoute route, String failure) {
+    /** A search's answer: a way, the marker it ends at, or the reason there is none. */
+    private record Result(TrackRoute route, String failure, Goal goal) {
     }
 
     /**
@@ -488,9 +588,10 @@ public final class RouteFinder {
             // A search that emptied its queue looked at everything reachable; one that hit the cap
             // did not. Which of the two happened is the difference between "no way there" and
             // "too far to try", and the dispatcher is told which.
-            return new Result(null, open.isEmpty() ? NO_ROUTE : TOO_FAR);
+            return new Result(null, open.isEmpty() ? NO_ROUTE : TOO_FAR, null);
         }
-        return new Result(build(start.graph, finish, finishAt, name, finish.reverse), null);
+        return new Result(build(start.graph, finish, finishAt, name, finish.reverse), null,
+                finishAt);
     }
 
     /** Offer a seeded node to the frontier, unless a cheaper way to it is already known. */
@@ -532,7 +633,7 @@ public final class RouteFinder {
             double goalT = goal.node == start.edge.node1 ? goal.remain / length
                     : 1 - goal.remain / length;
             return compose(start.graph, List.of(new Run(start.edge, start.t, goalT)), goal.point,
-                    name, false);
+                    name, false, StationIndex.markOf(start.graph, goal.stop()));
         }
         return null;
     }
@@ -554,7 +655,8 @@ public final class RouteFinder {
         if (goalT > 1e-3) {
             runs.add(new Run(goal.edge, 0, Math.min(1, goalT)));
         }
-        return compose(graph, runs, goal.point, name, reverse);
+        return compose(graph, runs, goal.point, name, reverse,
+                StationIndex.markOf(graph, goal.stop()));
     }
 
     /**
@@ -568,7 +670,7 @@ public final class RouteFinder {
      * locking, which needs the pieces of track, not the picture of them.
      */
     private static TrackRoute compose(TrackGraph graph, List<Run> runs, Vec3 mark, String name,
-                                      boolean reverseStart) {
+                                      boolean reverseStart, StationIndex.Mark road) {
         double total = 0;
         for (Run run : runs) {
             total += run.length();
@@ -617,7 +719,7 @@ public final class RouteFinder {
         return new TrackRoute(
                 List.of(new TrackRoute.Stop(name, total, mark.x, mark.z)),
                 List.copyOf(line), total, runs.size(), turns, null, List.copyOf(path),
-                reverseStart);
+                reverseStart, road == null ? 0 : road.lane(), road == null ? 0 : road.lanes());
     }
 
     /** Add a point unless it lands on the one before it, which would only cost bytes. */
@@ -682,11 +784,12 @@ public final class RouteFinder {
                 continue;
             }
             if (forward != null) {
-                found.add(new Goal(name, forward, first, position * forward.getLength(), mark));
+                found.add(new Goal(name, forward, first, position * forward.getLength(), mark,
+                        point));
             }
             if (backward != null) {
                 found.add(new Goal(name, backward, second, (1 - position) * backward.getLength(),
-                        mark));
+                        mark, point));
             }
         }
         return found;

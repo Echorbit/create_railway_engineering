@@ -14,6 +14,12 @@ import net.minecraft.network.FriendlyByteBuf;
  * something will eventually be steered along, so what is on the panel and what the train does cannot
  * drift apart.
  *
+ * <p><b>A way ends at a road, not at a station.</b> A station with four platforms is one name and
+ * four places to stand, and which of the four a plan arrives at is a fact about the plan rather than
+ * about the station. {@link #lane} and {@link #lanes} carry it, numbered the way
+ * {@code StationIndex} numbers the roads, so a window can say "lane 2 of 4" instead of offering
+ * three unlabelled alternatives that all say the same station's name.
+ *
  * <p><b>Stops carry their distance along the route.</b> A stop is not just a place, it is a place at
  * a point in the journey: {@code at} is how far along the line the platform sits, which is the
  * number a braking curve needs and the number a timetable prints. It costs one float to keep, and
@@ -32,14 +38,15 @@ import net.minecraft.network.FriendlyByteBuf;
  * {@link #decode} leaves it empty and everything that needs it runs where the graph is.
  */
 public record TrackRoute(List<Stop> stops, List<Point> line, double length, int edges, int turns,
-                         String failure, List<Long> path, boolean reverseStart) {
+                         String failure, List<Long> path, boolean reverseStart,
+                         int lane, int lanes) {
 
     /** Bumped when the byte layout changes, so an old packet is dropped rather than misread. */
-    private static final byte VERSION = 2;
+    private static final byte VERSION = 3;
 
     /** No route at all: not planned yet, or cleared. */
     public static final TrackRoute NONE =
-            new TrackRoute(List.of(), List.of(), 0, 0, 0, null, List.of(), false);
+            new TrackRoute(List.of(), List.of(), 0, 0, 0, null, List.of(), false, 0, 0);
 
     /** A point of the route, in world blocks. */
     public record Point(double x, double z) {
@@ -57,7 +64,7 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
     }
 
     public static TrackRoute failed(String key) {
-        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key, List.of(), false);
+        return new TrackRoute(List.of(), List.of(), 0, 0, 0, key, List.of(), false, 0, 0);
     }
 
     /** Whether there is a line to draw: fewer than two points cannot be one. */
@@ -140,11 +147,16 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
             buf.writeVarInt((int) Math.round(stop.x()) - originX);
             buf.writeVarInt((int) Math.round(stop.z()) - originZ);
         }
+        // The road this way ends at, after the stops rather than before: a reader that does not know
+        // the field exists reads a complete route and stops, which is the safe half of a short
+        // packet - the version byte is what refuses the packet, and this is what keeps the refusal
+        // from costing the route as well.
+        buf.writeVarInt(Math.max(0, lane));
+        buf.writeVarInt(Math.max(0, lanes));
         byte[] out = new byte[buf.readableBytes()];
         buf.readBytes(out);
         return out;
     }
-
     /** Unpack a route written by {@link #encode}; a packet that does not parse is no route at all. */
     public static TrackRoute decode(byte[] data, int originX, int originZ) {
         if (data == null || data.length < 2 || data[0] != VERSION) {
@@ -182,8 +194,10 @@ public record TrackRoute(List<Stop> stops, List<Point> line, double length, int 
                 int sz = buf.readVarInt() + originZ;
                 stops.add(new Stop(name, at, sx, sz));
             }
+            int lane = buf.readVarInt();
+            int lanes = buf.readVarInt();
             return new TrackRoute(List.copyOf(stops), List.copyOf(line), length, edges, turns,
-                    failure.isEmpty() ? null : failure, List.of(), reverseStart);
+                    failure.isEmpty() ? null : failure, List.of(), reverseStart, lane, lanes);
         } catch (RuntimeException e) {
             return NONE;
         }

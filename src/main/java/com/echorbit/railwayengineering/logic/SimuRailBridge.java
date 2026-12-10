@@ -1296,8 +1296,12 @@ public final class SimuRailBridge {
             if (roads.isEmpty()) {
                 return null;
             }
-            double[][] out = new double[3][];
-            for (int i = 0; i < roads.size() && i < 3; i++) {
+            // <b>As many ends as there are roads.</b> A station throat has more than three, and the
+            // roads are numbered by {@link Turnouts#exits}; an answer fixed at three while the edge
+            // keys are not is a caller indexing past its own array - which is how a four-road
+            // throat brought the server down in {@code roadByPath}.
+            double[][] out = new double[roads.size()][];
+            for (int i = 0; i < roads.size(); i++) {
                 net.minecraft.world.phys.Vec3 at = roads.get(i).node().getLocation();
                 out[i] = new double[]{at.x, at.z};
             }
@@ -1855,7 +1859,13 @@ public final class SimuRailBridge {
     public static double[] switchCentre(net.minecraft.world.level.Level level,
                                         net.minecraft.core.BlockPos pos) {
         if (Turnouts.present(level, pos)) {
-            return Turnouts.centre(level, pos);
+            // <b>Two numbers here, three in {@link Turnouts#centre}.</b> That one answers the panel
+            // and the renderer, which want a height; every caller of this method asks the plan
+            // where a turnout stands and the plan is flat. Handing the three through unchanged made
+            // the second number a height read as a Z, so a turnout's centre landed off the map and
+            // every geometry that starts there was measured from nothing.
+            double[] throat = Turnouts.centre(level, pos);
+            return throat == null ? null : new double[]{throat[0], throat[2]};
         }
         if (!present() || pos == null || level == null) {
             return null;

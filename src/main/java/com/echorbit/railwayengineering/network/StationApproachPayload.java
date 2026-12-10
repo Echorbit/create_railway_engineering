@@ -24,7 +24,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * two sides have to keep in step. An empty name means "nothing near": the console is the only thing
  * that knows when to take the notice down, so it has to be able to say so.
  */
-public record StationApproachPayload(BlockPos pos, String name, int lane, float along)
+public record StationApproachPayload(BlockPos pos, String name, int lane, int lanes, float along)
         implements CustomPacketPayload {
 
     public static final Type<StationApproachPayload> TYPE = new Type<>(
@@ -36,6 +36,10 @@ public record StationApproachPayload(BlockPos pos, String name, int lane, float 
                     BlockPos.STREAM_CODEC, StationApproachPayload::pos,
                     ByteBufCodecs.stringUtf8(48), StationApproachPayload::name,
                     ByteBufCodecs.VAR_INT, StationApproachPayload::lane,
+                    // How many roads the station has, so the notice can say "2 of 4" instead of
+                    // "lane 2" - a driver reading "lane 1" at a three-road station has no way to
+                    // tell whether that is the first road of three or the only one.
+                    ByteBufCodecs.VAR_INT, StationApproachPayload::lanes,
                     ByteBufCodecs.FLOAT, StationApproachPayload::along,
                     StationApproachPayload::new);
 
@@ -46,6 +50,6 @@ public record StationApproachPayload(BlockPos pos, String name, int lane, float 
 
     public static void handle(StationApproachPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> com.echorbit.railwayengineering.client.ApproachNotice.put(
-                payload.pos(), payload.name(), payload.lane(), payload.along()));
+                payload.pos(), payload.name(), payload.lane(), payload.lanes(), payload.along()));
     }
 }

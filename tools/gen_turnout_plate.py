@@ -1,22 +1,23 @@
-"""Generate the turnout plates: a thin steel plate with the road it is set for.
+"""Generate the turnout plate: a steel plate on the sleepers, and the arrow that lies on it.
 
-Mirrors SimuRail's layout - one base plate plus one overlay per state - but drawn
-into a single texture per state instead of a separate overlay model, because this
-mod draws the plate from a block entity renderer (the throat is a node of the
-track graph, not a block of its own, so there is nothing to give a blockstate to).
+Mirrors SimuRail's layout - one plate plus an indicator per state - but split differently,
+because this mod draws the plate from a block entity renderer (the throat is a node of the track
+graph, not a block of its own, so there is nothing to give a blockstate to).
 
-Same file names as SimuRail's overlay directory, so the mapping is obvious:
+    turnout_plate.png       the plate itself: steel, rivets, no arrow
+    turnout_plate_none.png  the same plate with a grey cross: nothing is asked of these points
+    turnout_arrow.png       a white arrow on transparency, tinted and turned by the renderer
 
-    none           nothing asked of these points
-    3way_straight  three roads, set for the one the throat leads away along
-    3way_left      three roads, set for the first of the two that diverge
-    3way_right     three roads, set for the second
-    left_straight  two roads, set for the straight one
-    left_turn      two roads, set for the diverging one
+The arrow is not baked into the plate, and that is the point: SimuRail's six overlay models each
+carry a fixed indicator angle, which reads correctly only on a turnout whose branch leaves at that
+angle. A branch here is 4-7 degrees at one turnout and 30 at the next, so the renderer aims the
+arrow down the road the points are actually set for and tints it with that road's colour. What the
+textures carry is only the part the geometry cannot: the plate, and the cross that says "no road".
 
 Run from the project root:  python tools/gen_turnout_plate.py
 """
 
+import math
 import os
 import struct
 import zlib
@@ -25,16 +26,13 @@ SIZE = 32
 OUT = os.path.join("src", "main", "resources", "assets", "create_railway_engineering",
                    "textures", "block", "turnout_plate")
 
-STEEL = (46, 50, 56, 255)
-EDGE = (24, 27, 31, 255)
-RIVET = (138, 144, 153, 255)
-SHADOW = (16, 18, 21, 255)
+STEEL = (104, 109, 117, 255)
+EDGE = (44, 48, 54, 255)
+RIVET = (168, 174, 183, 255)
+SHADOW = (26, 29, 33, 255)
+DIM = (104, 108, 114, 255)
 
-STRAIGHT = (232, 232, 232, 255)
-LEFT = (242, 165, 61, 255)
-RIGHT = (69, 184, 200, 255)
-SET = (66, 132, 217, 255)
-DIM = (96, 100, 108, 255)
+CLEAR = (0, 0, 0, 0)
 
 
 def canvas():
@@ -54,6 +52,10 @@ def canvas():
     return px
 
 
+def blank():
+    return [[CLEAR for _ in range(SIZE)] for _ in range(SIZE)]
+
+
 def dot(px, x, y, colour):
     if 0 <= x < SIZE and 0 <= y < SIZE:
         px[int(y)][int(x)] = colour
@@ -70,38 +72,32 @@ def line(px, x0, y0, x1, y1, colour, width=2):
                 dot(px, int(x) + dx, int(y) + dy, colour)
 
 
-def head(px, x, y, dx, dy, colour):
-    """Two wings at the tip, so the line reads as an arrow rather than a stick."""
-    import math
-    base = math.atan2(dy, dx)
-    for side in (2.6, -2.6):
-        wx = x - math.cos(base + side) * 4
-        wy = y - math.sin(base + side) * 4
-        line(px, x, y, wx, wy, colour, width=2)
-
-
-def plate(state):
-    """Every plate has the same arrow, pointing "up" in texture space.
-
-    The renderer turns the plate so that "up" is the road the points are set for,
-    so an arrow drawn at a fixed angle in the texture would point somewhere else
-    on every turnout whose branch angle differs - and they all differ. What the
-    state changes here is the colour, which is the part the angles cannot say.
-    """
+def crossed_plate():
+    """Nothing asked of these points: a grey cross, so a dark plate is not read as a blank."""
     px = canvas()
     c = SIZE / 2.0
-    if state == "none":
-        line(px, c - 5, c - 5, c + 5, c + 5, DIM, width=1)
-        line(px, c - 5, c + 5, c + 5, c - 5, DIM, width=1)
-        return px
-    colour = {"3way_straight": SET, "left_straight": SET, "3way_left": LEFT,
-              "left_turn": LEFT, "3way_right": RIGHT}[state]
-    line(px, c, c + 9, c, c - 9, colour)
-    head(px, c, c - 9, 0, -1, colour)
-    if state.startswith("3way_"):
-        # A second, dim stub points the other way: this throat has three roads, and the plate is
-        # only naming the one the points are set for.
-        line(px, c, c + 9, c, c + 12, DIM, width=1)
+    line(px, c - 6, c - 6, c + 6, c + 6, DIM, width=2)
+    line(px, c - 6, c + 6, c + 6, c - 6, DIM, width=2)
+    return px
+
+
+def arrow():
+    """White, on transparency, pointing "up" in texture space.
+
+    The renderer turns this quad to the set road, so "up" is the exact heading the train will take -
+    not an approximation baked at a fixed angle. Whiteness is what lets one texture serve all three
+    roads: the quad's vertex colour tints it.
+    """
+    px = blank()
+    c = SIZE / 2.0
+    tail = c + 10
+    tip = c - 10
+    line(px, c, tail, c, tip, (255, 255, 255, 255), width=3)
+    # Two wings at the tip, so the line reads as an arrow rather than a stick.
+    for side in (2.5, -2.5):
+        wx = c - math.cos(math.pi / 2 + side) * 7
+        wy = tip - math.sin(math.pi / 2 + side) * 7
+        line(px, c, tip, wx, wy, (255, 255, 255, 255), width=3)
     return px
 
 
@@ -122,11 +118,19 @@ def write_png(path, px):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    for state in ("none", "3way_straight", "3way_left", "3way_right",
-                  "left_straight", "left_turn"):
-        path = os.path.join(OUT, "turnout_plate_" + state + ".png")
-        write_png(path, plate(state))
+    for name, px in (("turnout_plate", canvas()),
+                     ("turnout_plate_none", crossed_plate()),
+                     ("turnout_arrow", arrow())):
+        path = os.path.join(OUT, name + ".png")
+        write_png(path, px)
         print("wrote", path)
+    # The per-state plates this replaces: the state is now carried by the arrow's heading and
+    # colour, so a texture per road would only be six copies of the same steel.
+    for stale in ("3way_straight", "3way_left", "3way_right", "left_straight", "left_turn"):
+        old = os.path.join(OUT, "turnout_plate_" + stale + ".png")
+        if os.path.exists(old):
+            os.remove(old)
+            print("removed", old)
 
 
 if __name__ == "__main__":

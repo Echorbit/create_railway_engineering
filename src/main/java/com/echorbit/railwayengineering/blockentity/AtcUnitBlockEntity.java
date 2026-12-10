@@ -16,8 +16,11 @@ import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteFinder;
 import com.echorbit.railwayengineering.logic.rail.RouteMap;
 import com.echorbit.railwayengineering.logic.rail.RouteTable;
+import com.echorbit.railwayengineering.logic.rail.RunFile;
 import com.echorbit.railwayengineering.logic.rail.RunLog;
+import com.echorbit.railwayengineering.logic.rail.TurnTrace;
 import com.echorbit.railwayengineering.logic.rail.TrackRoute;
+import com.echorbit.railwayengineering.logic.rail.Turnouts;
 import com.echorbit.railwayengineering.menu.AtcMenu;
 import com.echorbit.railwayengineering.network.AtcConsistPayload;
 import com.echorbit.railwayengineering.network.AtcMotionPayload;
@@ -359,8 +362,14 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private List<TrackRoute> ways = List.of();
 
-    /** How many ways one plan offers: enough to show a choice, few enough to read at a glance. */
-    private static final int WAYS = 3;
+    /**
+     * How many ways one plan offers.
+     *
+     * <p>One per road of the destination, which is what the ways have become: a station with four
+     * platforms offers four rows, and a cap of three made the fourth road unreachable from this
+     * window while looking like a station that had three.
+     */
+    private static final int WAYS = 8;
 
     /**
      * The automatic side: the arithmetic that turns a plan into handle positions.
@@ -474,9 +483,35 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
      */
     private final RunLog runLog = new RunLog();
 
+    /**
+     * The run as it happens, on disk.
+     *
+     * <p>Beside the ring rather than instead of it: the ring answers "what were the last thirty
+     * seconds" from a command with no file reading, and this answers "what did the whole run do"
+     * the next morning. A field rather than a static because a unit is one train, and two trains
+     * sharing a writer would interleave their samples into a file nobody could read.
+     */
+    private final RunFile runFile = new RunFile();
+
+    /** Samples written to the run file this run, for the dense-then-sparse rate. */
+    private int traceTicks;
+
+    /** Game time the run's record was opened, so file notes can say how far into the run they are. */
+    private long recordStart;
+
     /** The mode and road state written last, so a change is noted once instead of every tick. */
     private AutoPilot.Mode lastMode = AutoPilot.Mode.LOST;
     private boolean lastRoad = true;
+
+    /**
+     * The hold written last, so a train that starts waiting says why once.
+     *
+     * <p><b>The mode does not change when the reason does.</b> Waiting for points, for a route and
+     * for a block are all {@link AutoPilot.Mode#HELD}, so a run that began waiting for a switch and
+     * then waited for a block looked, in the record, like one long hold with no seam. A train held
+     * at its origin - the report this file exists for - is one line in this field.
+     */
+    private AutoPilot.Hold lastHold = AutoPilot.Hold.NONE;
 
     /**
      * The reverser sign last written down, and whether it had been measured.
@@ -509,6 +544,15 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
 
     /** How far off the plan earns a note; the controller tolerates six before it gives up. */
     private static final double OFF_NOTE = 2.5;
+
+    /**
+     * Samples written to the run file every tick before it thins out.
+     *
+     * <p>Ten seconds. Everything a start can go wrong with happens in that window - the refusal,
+     * the reverser probe, the first switch - and after it the sparse rate costs nothing while
+     * keeping a night's run to a few megabytes.
+     */
+    private static final int DENSE_TICKS = 200;
 
     /** Ticks a closed road is watched before the run writes itself out. Five seconds. */
     private static final int CLOSED_DUMP = 100;
@@ -649,6 +693,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     private static final int STOP_ROUTE = 3;
     private static final int STOP_NO_CAB = 4;
     private static final int STOP_GEARBOX = 5;
+
+    /**
+     * The same stops as bare words, for the run log.
+     *
+     * <p>The keys above are language keys and end up as a translated sentence on a panel; the file
+     * is read by whoever is looking at the run, in an editor, and a sentence with a translation in
+     * it is a column that changes width with the language. The file says {@code takenOver}.
+     */
+    private static final String[] STOP_NAMES = {"none", "takenOver", "authority", "route",
+            "noCab", "gearbox"};
 
     /**
      * Where the picture was cut from, in world coordinates.
@@ -1466,9 +1520,57 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         if (pick == route || pick.refused() || pick.empty()) {
             return route;
         }
+        // <b>A road chosen while running is a road chosen at the throat.</b> Every way to a station
+        // runs the same line until the junction into its platforms, so a dispatcher who waits until
+        // the train is nearly there before saying which platform it takes has changed the last mile,
+        // not the journey. Stopping the train for that was the reason a run had to commit to a
+        // platform at the moment the station was clicked - which is the opposite of how a railway is
+        // worked, where the road is set when the train reaches the points. So: same line ahead, same
+        // run; a different line, or one that would need the train turned round, or a junction too
+        // close to throw the points for - those still stop it, and the driver presses the arrow.
+        if (autoRunning && !pick.reverseStart() && pilot.agreesWith(pick)) {
+            TrackRoute kept = route;
+            route = pick;
+            pilot.replan(pick);
+            Level level = getLevel();
+            DriverCabBlockEntity cab = cab();
+            Set<UUID> mine = level == null || cab == null
+                    ? Set.of() : Consist.of(level, cab).subLevels();
+            RouteTable.Answer answer = RouteTable.grant(level, worldPosition, mine, pick, pilot);
+            if (answer.granted()) {
+                routeState = ROUTE_HELD;
+                routeBlock = 0;
+                routeSections = answer.sections();
+                holdTimer = 0;
+                // Written because it cannot be reconstructed afterwards: a run that ended at the
+                // wrong platform looks, in the samples, exactly like a run that was never offered a
+                // choice. This is the line that says the choice was made, and when.
+                if (level != null) {
+                    note(level.getGameTime(), "road -> lane " + pick.lane() + "/" + pick.lanes()
+                            + " without stopping  along=" + fmt(pilot.along()));
+                }
+                return route;
+            }
+            // The new road is somebody else's for the moment. Put the plan back where it was: the
+            // click then had no effect, which is what the window shows, and the run carries on down
+            // the line it still holds rather than stopping short of a junction nobody refused.
+            route = kept;
+            pilot.replan(kept);
+            if (level != null) {
+                note(level.getGameTime(), "road " + pick.lane() + "/" + pick.lanes()
+                        + " not granted, kept the plan in force  along=" + fmt(pilot.along()));
+            }
+            return route;
+        }
         // Changing the way a run is following is changing the plan, so it ends the run for the same
         // reason {@link #planRoutes} does: the train must not carry on along a line nobody chose.
         if (autoRunning) {
+            Level level = getLevel();
+            if (level != null) {
+                note(level.getGameTime(), "road -> lane " + pick.lane() + "/" + pick.lanes()
+                        + " stops the run: not the same line where the train stands  along="
+                        + fmt(pilot.along()));
+            }
             stopAuto(STOP_ROUTE, AutoPilot.Mode.LOST);
         }
         route = pick;
@@ -1607,7 +1709,25 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             stopAuto(STOP_NONE, pilot.mode());
             return null;
         }
-        return startAuto();
+        String refusal = startAuto();
+        if (refusal != null) {
+            // <b>A refusal is the run that leaves no other trace.</b> The answer is a line on a
+            // panel that is closed a minute later, and a train that has not moved says nothing
+            // about why. One appended line per attempt is what turns "the button does nothing"
+            // into a list of which condition was missing, and in what order they were tried.
+            DriverCabBlockEntity desk = cab();
+            RunFile.refused(FMLPaths.GAMEDIR.get().resolve(LOG_DIR),
+                    "atc-" + worldPosition.getX() + "_" + worldPosition.getZ(),
+                    desk == null ? "(no cab)" : String.valueOf(desk.displayName()),
+                    shortKey(refusal));
+        }
+        return refusal;
+    }
+
+    /** A language key's last segment, for a log line: {@code atc.auto.refused.spent -> spent}. */
+    private static String shortKey(String key) {
+        int dot = key == null ? -1 : key.lastIndexOf('.');
+        return dot < 0 ? String.valueOf(key) : key.substring(dot + 1);
     }
 
     /**
@@ -2231,6 +2351,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         routeBlock = 0;
         routeSections = 0;
         holdTimer = 0;
+        // The file is closed here rather than left to the next run: a run that ends is a run whose
+        // last line is the reason it ended, and a file that keeps growing into the next attempt
+        // would put two journeys in one place with nothing between them. Closed before the plan is
+        // reset, so the last mileage written is the one the train actually stopped at.
+        runFile.close("stop=" + STOP_NAMES[Math.max(0, Math.min(STOP_NAMES.length - 1, stop))]
+                + " mode=" + mode + " along=" + fmt(pilot.along())
+                + " off=" + fmt(pilot.offset()));
         pilot.reset();
         keepEnd(getLevel());
     }
@@ -2355,6 +2482,18 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             }
         }
         runLog.begin(head, level == null ? 0 : level.getGameTime());
+        traceTicks = 0;
+        recordStart = level == null ? 0 : level.getGameTime();
+        lastHold = pilot.hold();
+        // The same header, to a file that outlives the run. The ring is what a command prints; the
+        // file is what is read tomorrow, when the panel is gone and the ring has long been
+        // overwritten by the next attempt.
+        runFile.open(FMLPaths.GAMEDIR.get().resolve(LOG_DIR),
+                "atc-" + worldPosition.getX() + "_" + worldPosition.getZ(), head);
+        // A new run's file starts empty: selections made before it began belong to whatever was
+        // happening before, and a line at the top of a run that the run did not cause is worse than
+        // no line at all.
+        TurnTrace.reset();
     }
 
     /**
@@ -2385,6 +2524,20 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                             + "  train (name unavailable)", "plan  (unavailable)"), tick);
                 }
             }
+            // A run adopted mid-journey gets a file too, with the header that could be built. The
+            // alternative is the one case a run log is most needed for - a train that was already
+            // moving when its chunk reloaded - and the one case it used to have nothing to say.
+            if (!runFile.opened() && runLog.described()) {
+                List<String> late = new ArrayList<>();
+                late.add("unit  " + worldPosition.toShortString() + "  (run already in progress)");
+                late.add("start x=" + trainX() + " z=" + trainZ()
+                        + "  road=" + (roadOpen ? "open" : "closed"));
+                traceTicks = 0;
+                recordStart = tick;
+                lastHold = pilot.hold();
+                runFile.open(FMLPaths.GAMEDIR.get().resolve(LOG_DIR),
+                        "atc-" + worldPosition.getX() + "_" + worldPosition.getZ(), late);
+            }
         }
         runLog.add(new RunLog.Sample(tick, pilot.along(), pilot.offset(), Math.abs(speed),
                 command.targetMps(), command.power(), command.brake(), command.reverser(),
@@ -2395,7 +2548,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                 // tell which way it went - the one question a record of a derailment is for.
                 trainX() + 0.5, trainZ() + 0.5));
         if (command.mode() != lastMode) {
-            runLog.note(tick, "mode " + lastMode + " -> " + command.mode()
+            note(tick, "mode " + lastMode + " -> " + command.mode()
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
                     + " speed=" + fmt(speed) + "  rev=" + command.reverser()
                     // Which of the four holds this is, on the line that already says the mode
@@ -2404,10 +2557,19 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
                     + " drive=" + signText(pilot.driveSign(), pilot.verified()) + cabText());
             lastMode = command.mode();
         }
+        // <b>The reason a held train is held, on its own line.</b> All four holds are the same mode,
+        // so without this the file shows a train sitting still for two minutes and never says
+        // whether it was waiting for points, for a line, or for a block - the one question the file
+        // is opened to answer.
+        if (pilot.hold() != lastHold) {
+            note(tick, "hold " + lastHold + " -> " + pilot.hold() + "  " + blame(level)
+                    + "  along=" + fmt(pilot.along()) + " speed=" + fmt(speed));
+            lastHold = pilot.hold();
+        }
         if (pilot.driveSign() != lastSign || pilot.verified() != lastVerified) {
             // The event that explains a train running its plan backwards: the sign on the handles
             // changed, and whether it changed on a measurement or on a guess.
-            runLog.note(tick, "drive " + signText(lastSign, lastVerified) + " -> "
+            note(tick, "drive " + signText(lastSign, lastVerified) + " -> "
                     + signText(pilot.driveSign(), pilot.verified())
                     + "  along=" + fmt(pilot.along()) + " off=" + fmt(pilot.offset())
                     + " speed=" + fmt(speed));
@@ -2415,7 +2577,7 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             lastVerified = pilot.verified();
         }
         if (roadOpen != lastRoad) {
-            runLog.note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame(level));
+            note(tick, "road " + (roadOpen ? "open" : "closed") + "  " + blame(level));
             lastRoad = roadOpen;
         }
         if (switchReport.against() > 0) {
@@ -2430,9 +2592,75 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         if (pilot.offset() > OFF_NOTE && tick - lastOffNote > 100) {
             lastOffNote = tick;
-            runLog.note(tick, "off-plan " + fmt(pilot.offset()) + " blocks ahead of the train"
+            note(tick, "off-plan " + fmt(pilot.offset()) + " blocks ahead of the train"
                     + "  along=" + fmt(pilot.along()));
         }
+        trace(level, command, speed);
+    }
+
+    /**
+     * One sample into the run file.
+     *
+     * <p><b>Dense at the start, sparse later.</b> Everything that goes wrong on this railway goes
+     * wrong in the first ten seconds of a run - a button that refuses, a reverser turned the wrong
+     * way, a switch the plan does not own - and those ten seconds are worth a line a tick. After
+     * that a train either runs or sits still, and one line every other tick is the same information
+     * for half the bytes.
+     *
+     * <p><b>Commanded beside applied.</b> The controller's answer and the handles' actual positions
+     * are both written, because the interesting failure is a console that refuses an order: the two
+     * columns disagree there, and one column alone cannot show it.
+     */
+    private void trace(Level level, AutoPilot.Command command, double speed) {
+        if (!runFile.opened()) {
+            return;
+        }
+        // <b>Before the sample rate is consulted, because the crossing cannot wait for it.</b> What
+        // a bogey was answered at a throat is three or four questions in as many ticks, and this
+        // file's whole purpose is the tick the wheels went over. The sample itself is written every
+        // other tick past the dense opening; a selection written at that rate would lose exactly
+        // half of a crossing, which is how the previous run managed to hold the answers on either
+        // side of a throat and not the answer at it. The queue keeps only changes, so the dense
+        // opening does not turn into twenty identical lines a second.
+        //
+        // The throat is part of the line, so a dispatcher reading a file for one train can tell a
+        // selection at another train's turnout apart from its own.
+        for (String line : TurnTrace.drain()) {
+            runFile.event("t=" + level.getGameTime() + "  turnout " + line);
+        }
+        int sample = traceTicks++;
+        if (sample > DENSE_TICKS && (sample & 1) == 1) {
+            return;
+        }
+        DriverCabBlockEntity desk = cab();
+        runFile.line(String.format(Locale.ROOT,
+                "%d %s %s %.2f %.2f %.2f %.2f %.2f %.2f %.2f %d %.2f %.2f %d %d %s %d %s %d/%d"
+                        + " %.2f %.2f",
+                level.getGameTime(), command.mode(), pilot.hold(),
+                pilot.along(), pilot.remaining(), pilot.offset(), Math.abs(speed),
+                command.targetMps(), command.power(), command.brake(), command.reverser(),
+                desk == null ? -1 : desk.power(), desk == null ? -1 : desk.brake(),
+                desk == null ? 0 : desk.reverser(), desk == null ? -1 : desk.engineKey(),
+                roadOpen ? "open" : "closed", routeState, blocksText(blockAhead),
+                switchReport.total(), switchReport.against(),
+                trainX() + 0.5, trainZ() + 0.5));
+    }
+
+    /** A distance that may not exist, as the run file writes it. */
+    private static String blocksText(double value) {
+        return value >= 1.0e6 ? "inf" : String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    /**
+     * A note, to the ring and to the file.
+     *
+     * <p>The two are read at different times - the ring by a command while the dispatcher is
+     * standing there, the file by whoever is looking at the run tomorrow - and a note written to
+     * only one of them makes one of those two readers blind at exactly the moment they are looking.
+     */
+    private void note(long tick, String text) {
+        runLog.note(tick, text);
+        runFile.event("t=" + tick + " +" + (tick - recordStart) + "t  " + text);
     }
 
     /**
@@ -2458,10 +2686,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             if (!(block instanceof PointMachineBlockEntity machine) || machine.switchPos() == null) {
                 continue;
             }
-            int actual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+            // The read-back follows the actuator: this mod's own points, not the SimuRail block
+            // that is now only a lamp. Reading the other one printed {@code actual=-1} beside a
+            // {@code target=1} that was in fact written and obeyed.
+            int actual = Turnouts.read(level, machine.switchPos());
             int road = PointMachineIndex.roadOnPlan(level, machine.switchPos(), pilot,
                     sample.along());
-            runLog.note(level.getGameTime(), String.format(Locale.ROOT,
+            note(level.getGameTime(), String.format(Locale.ROOT,
                     "switch %s point %s ahead=%.1f target=%d road=%d actual=%d open=%s",
                     sample.pos().toShortString(), machine.switchPos().toShortString(),
                     sample.along() - pilot.along(), machine.target(), road, actual,
@@ -2492,11 +2723,29 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
         }
         turnoutSweptAt = now;
         int unmanned = 0;
+        StringBuilder blame = new StringBuilder();
         for (PointMachineIndex.Turnout turnout : PointMachineIndex.turnouts(level, pilot, trainY(),
                 pilot.along(), pilot.along() + PointMachineIndex.HORIZON)) {
             if (!turnout.driven()) {
                 unmanned++;
+                // <b>Named, not counted.</b> "one turnout on the plan has no machine" is true of a
+                // box that never bound, a box that lost its binding, and a throat the plan merely
+                // clips - three faults with three different answers, and the cab says none of them.
+                // The line is written only while a count is holding the train, so it cannot become
+                // the noise a per-tick dump turns into.
+                if (unmanned <= 4) {
+                    blame.append(' ').append(turnout.point().toShortString())
+                            .append("(roads=").append(Turnouts.exits(level, turnout.point()).size())
+                            .append(" along=").append(String.format(java.util.Locale.ROOT, "%.1f",
+                                    turnout.along()))
+                            .append(')');
+                }
             }
+        }
+        if (unmanned > 0 && (unmanned != unmannedTurnouts || now % 40 == 0)) {
+            CreateRailwayEngineering.LOGGER.info(
+                    "[create_railway_engineering] turnout unmanned on the plan: {}{}",
+                    unmanned, blame);
         }
         unmannedTurnouts = unmanned;
         return unmanned == 0;
@@ -2604,6 +2853,16 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
     /** The record of the current or last run, for the trace command. */
     public RunLog runLog() {
         return runLog;
+    }
+
+    /**
+     * The file the last run was written to, or null if no run has written one.
+     *
+     * <p>Kept after the run ends, because that is when it is wanted: a file whose path vanished
+     * with the run would be a file only a running train could point at.
+     */
+    public java.nio.file.Path runFilePath() {
+        return runFile.path();
     }
 
     /** What the machines along the plan last reported. */
@@ -3293,10 +3552,8 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             tooltip.add(GogglePanel.row(Component.translatable(
                     "create_railway_engineering.goggles.atc.blame",
                     switchReport.first().toShortString(), fmt(switchReport.firstAhead()),
-                    Component.translatable(PointMachineBlockEntity.roadKey(
-                            switchReport.firstTarget())),
-                    Component.translatable(PointMachineBlockEntity.roadKey(
-                            switchReport.firstActual())))));
+                    PointMachineBlockEntity.roadComponent(switchReport.firstTarget()),
+                    PointMachineBlockEntity.roadComponent(switchReport.firstActual()))));
         }
         // Or that no machine closed it, because there is no machine: a turnout the plan runs through
         // with nobody driving it. Said separately from the line above, because the two failures are

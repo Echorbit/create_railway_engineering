@@ -174,7 +174,12 @@ def main() -> int:
     else:
         print("      note: no JEI jar found, building without the JEI plugin")
 
+    # MixinExtras, unpacked from NeoForge's jarjar so the mixins can name @WrapOperation at compile
+    # time. At runtime NeoForge provides the same library; the jar here exists only for javac.
+    local_mixinextras = os.path.join(DEPS, "mixinextras.jar")
+
     cp = ";".join([base_classpath(), local_create] + deps
+                  + ([local_mixinextras] if os.path.isfile(local_mixinextras) else [])
                   + ([local_afn] if local_afn else [])
                   + ([local_jei] if local_jei else []))
     srcs = sorted(glob.glob(os.path.join(ROOT, "src/main/java/**/*.java"), recursive=True))

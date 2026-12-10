@@ -51,6 +51,14 @@ public final class PointMachineOverlay {
     /** How far along each road the ray reaches; long enough to read over the sleepers. */
     private static final double RAY = 2.6;
 
+    /**
+     * How far the mark is set down the track from the node, in blocks.
+     *
+     * <p>Half a block, copied from SimuRail: its hint box is centred half a block along an edge from
+     * the throat rather than on the throat itself. See the render loop for why that matters.
+     */
+    private static final double HALF = 0.5;
+
     /** The road the points are set for: the colour this mod uses for "set". */
     private static final Color SET = new Color(0x42, 0x84, 0xD9);
 
@@ -61,12 +69,18 @@ public final class PointMachineOverlay {
     private static final Color FREE = new Color(0x8E, 0x8E, 0x8E);
 
     /**
-     * One colour per road, so the three directions are told apart at a glance even when the points
-     * are released: 0 = the road the throat leads away along (the stem), 1 and 2 = the two that
-     * diverge from it, in the order {@link Turnouts#exits} names them.
+     * One colour per road, so the directions are told apart at a glance even when the points are
+     * released: 0 = the road the throat leads away along (the stem), the rest in the order
+     * {@link Turnouts#exits} names them.
+     *
+     * <p>Eight of them, because a station throat can have that many and a ray that shares its
+     * neighbour's colour is a diagram that lies. The plate uses the same eight, so the box, the
+     * sleepers and the goggles name a road the same way.
      */
     private static final Color[] ROAD = {
-            new Color(0xE8, 0xE8, 0xE8), new Color(0xF2, 0xA5, 0x3D), new Color(0x45, 0xB8, 0xC8)
+            new Color(0xE8, 0xE8, 0xE8), new Color(0xF2, 0xA5, 0x3D), new Color(0x45, 0xB8, 0xC8),
+            new Color(0xC8, 0x7A, 0xE8), new Color(0xF0, 0x6C, 0x9A), new Color(0xFF, 0xD2, 0x4A),
+            new Color(0x8F, 0xB8, 0xE8), new Color(0xB0, 0xD8, 0x9A)
     };
 
     /** Line width of a box, and of the road that is set: one pixel at 16x. */
@@ -133,12 +147,20 @@ public final class PointMachineOverlay {
             }
             int held = HELD.getOrDefault(anchor, -1);
             boolean isAimed = anchor.equals(aimed);
-            // One block, centred on the node: SimuRail's size, not Railways' 2x2x2. A throat is a
-            // single sleeper, and a box two blocks across marks four of them.
-            outliner.showAABB(anchor, AABB.ofSize(at.add(0, 0.5, 0), 1.0, 1.0, 1.0))
+            List<Turnouts.Exit> roads = Turnouts.exits(seat);
+            // <b>Half a block along the stem, and half a block up: SimuRail's own placement.</b>
+            // Its hint box is {@code AABB.ofSize(node + dir * 0.5 + (0, 0.5, 0), 1, 1, 1)} in
+            // {@code TrackSwitchHintOutline}, so the mark lies on the sleepers a half block down the
+            // single-track side rather than straddling the split. Centred exactly on the node it
+            // stands diagonally across four sleepers and reads as half a block out of place beside
+            // the reference mod's, which is what a player compares it with.
+            Vec3 centre = at.add(0, 0.5, 0);
+            if (!roads.isEmpty() && roads.get(0) != null) {
+                centre = centre.add(roads.get(0).dirX() * HALF, 0, roads.get(0).dirZ() * HALF);
+            }
+            outliner.showAABB(anchor, AABB.ofSize(centre, 1.0, 1.0, 1.0))
                     .colored(held >= 0 ? SET : isAimed ? AIMED : FREE)
                     .lineWidth(BOLD);
-            List<Turnouts.Exit> roads = Turnouts.exits(seat);
             Vec3 from = at.add(0, 0.25, 0);
             for (int i = 0; i < roads.size(); i++) {
                 Turnouts.Exit road = roads.get(i);

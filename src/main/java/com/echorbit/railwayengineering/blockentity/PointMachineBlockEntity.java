@@ -47,7 +47,8 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     private static final String TAG_SWITCH = "switchPos";
     private static final String TAG_EXPLICIT = "switchChosen";
     private static final String TAG_TARGET = "target";
-
+    private static final String TAG_SHOWN = "shown";
+    private static final String TAG_SHOWN_AT = "shownAt";
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
     /**
@@ -116,6 +117,29 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     private int target = TARGET_NONE;
 
     /**
+     * The road the points are in, as last worked out by {@link #serve}, or -1 when none is known.
+     *
+     * <p>Separate from {@link #target} because it answers a different question - where the points
+     * are, not what this box has asked of them - and because the plate that draws it lives on the
+     * client, which can only see what this box sends it. The request alone left an unclaimed turnout
+     * looking unset while a train was crossing it.
+     */
+    private int shown = TARGET_NONE;
+
+    /**
+     * The far node of the road {@link #shown} was resolved from, or null.
+     *
+     * <p><b>The number alone cannot be drawn.</b> The plate and the panel both live on the client,
+     * which enumerates the three roads again from its own graph and then reads slot {@code shown}.
+     * Two enumerations of the same turnout agree in every normal case and disagree exactly when the
+     * graph has been rebuilt under one of them - and then the plate points at one branch while the
+     * panel names another, which reads as a sign that cannot be trusted rather than as the temporary
+     * disagreement it is. Sending the node as well means both sides name the road by <i>which rails</i>
+     * it is: the client finds that node among its own three and uses the slot it landed in.
+     */
+    private BlockPos shownAt;
+
+    /**
      * The road last read off the points, and the switch it was read from.
      *
      * <p>Kept so that a set of points which moves without this machine writing to it can be named.
@@ -143,6 +167,23 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     /** The road the machine has been told to hold, or {@link #TARGET_NONE}. */
     public int target() {
         return target;
+    }
+
+    /** The road the points are in, or -1; what the plate and the goggles read, not what was asked. */
+    public int shown() {
+        return shown;
+    }
+
+    /**
+     * The far node of the road {@link #shown} names, in block coordinates, or null.
+     *
+     * <p><b>Read instead of the number wherever a road has to be drawn or spelled.</b> The two
+     * enumerations - this one on the server, the client's on its own graph - are the thing that can
+     * disagree; the node is not. A client that finds this position among its three roads uses that
+     * slot, and a client that cannot finds its graph unreadable and says so.
+     */
+    public BlockPos shownAt() {
+        return shownAt;
     }
 
     /** The switch this machine drives; null when it has not found one. */
@@ -214,7 +255,7 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * that gets broken instead.
      */
     public int cycleTarget() {
-        int next = nextRoad(target);
+        int next = nextRoad(target, roadCount());
         setTarget(next);
         return next;
     }
@@ -225,17 +266,32 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         return target;
     }
 
-    private static int nextRoad(int target) {
-        return switch (target) {
-            case TARGET_NONE -> 0;
-            case 0 -> 1;
-            case 1 -> 2;
-            default -> TARGET_NONE;
-        };
+    /**
+     * How many roads the throat this box drives has, at least {@link Turnouts#ROADS}.
+     *
+     * <p>The cycle used to stop at three because a turnout had three. A station throat has more, and
+     * a machine that will not name the fourth road cannot be used to hold one: the player cycles
+     * past it, or cannot reach it at all. Read live rather than remembered, because the throat can
+     * gain a road when a platform is laid and must not need the box replaced.
+     */
+    private int roadCount() {
+        Level level = getLevel();
+        if (level == null || switchPos == null) {
+            return Turnouts.ROADS;
+        }
+        int roads = Turnouts.exits(level, switchPos).size();
+        return Math.max(Turnouts.ROADS, roads);
+    }
+
+    private static int nextRoad(int target, int roads) {
+        if (target < 0) {
+            return 0;
+        }
+        return target + 1 < roads ? target + 1 : TARGET_NONE;
     }
 
     public void setTarget(int next) {
-        int kept = next < 0 ? TARGET_NONE : Math.min(2, next);
+        int kept = next < 0 ? TARGET_NONE : Math.min(roadCount() - 1, next);
         if (kept == target) {
             return;
         }
@@ -252,7 +308,27 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     /** The road, as a word, for the action bar. */
     public Component targetLine(int value) {
         return Component.translatable("create_railway_engineering.point_machine.set",
-                Component.translatable(roadKey(value)));
+                roadComponent(value));
+    }
+
+    /**
+     * The road as text: a direction for the first three, a number past them.
+     *
+     * <p><b>A station throat has more directions than there are words for.</b> "Straight, left,
+     * right" names a turnout, and a throat where three platform roads meet one line has a fourth
+     * road that is none of the three. Naming it "right" as well would put two different roads
+     * behind one word on every panel; so past the third it is numbered, in the same order the plate
+     * and the saved target use.
+     */
+    public static Component roadComponent(int road) {
+        if (road < 0) {
+            return Component.translatable("create_railway_engineering.point_machine.road.none");
+        }
+        if (road < 3) {
+            return Component.translatable(roadKey(road));
+        }
+        return Component.translatable("create_railway_engineering.point_machine.road.nth",
+                road + 1);
     }
 
     static String roadKey(int road) {
@@ -270,7 +346,8 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             case 0 -> "straight";
             case 1 -> "left";
             case 2 -> "right";
-            default -> "none";
+            case -1 -> "none";
+            default -> "road " + (road + 1);
         };
     }
 
@@ -299,18 +376,28 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         if (level == null || level.isClientSide || switchPos == null || !near(switchPos)) {
             return true;
         }
-        if (!SimuRailBridge.isSwitchAt(level, switchPos)) {
+        // <b>The points of ours are the actuator, so this is the whole test.</b> A road asked for is
+        // the road a train takes: {@code TurnoutPoint.pick} answers the selector with the node that
+        // road leads to, and there is no blade position standing next to that answer to disagree
+        // with it. Asking SimuRail's switch what it is lying in - which is what this used to do -
+        // reads a switch nothing writes to any more, so its answer is "none" for ever and every
+        // train was held in front of a turnout that was set exactly right. Neither the switch
+        // block's {@code active} flag nor its state enters into it now.
+        if (!Turnouts.present(level, switchPos)) {
             return true;
         }
+        // <b>"Nothing asked for" is the stem, not a failure.</b> With no demand the wrapper has no
+        // answer to give and the question falls through to Create, which takes the straightest edge
+        // leaving the throat - on a turnout, the stem. A plan that named no road here is therefore
+        // answered, not refused.
         if (road < 0) {
-            return false;
+            return true;
         }
-        // Points that take no part in a train's choice of road are not holding anything: the latch
-        // may say the right road, but the train will not be sent along it.
-        if (!SimuRailBridge.switchActive(level, switchPos)) {
-            return false;
+        int demanded = Turnouts.read(level, switchPos);
+        if (demanded < 0) {
+            demanded = Turnouts.STRAIGHT;
         }
-        return SimuRailBridge.readSwitchState(level, switchPos) == road;
+        return demanded == road;
     }
 
     // ------------------------------------------------------------------- the loop
@@ -329,10 +416,23 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         Level level = getLevel();
         if (level != null && !level.isClientSide) {
             PointMachineIndex.remove(level, worldPosition);
-            // The points belong to this box: a throat with points but no machine would still answer
-            // the plan as a turnout that nobody drives, which reads as a permanent signal failure on
-            // the panel forever. Taken away per machine, so a copied box sharing the throat keeps its.
-            Turnouts.detach(level, switchPos, worldPosition);
+            // <b>An unloaded box is not a broken box.</b> This hook runs for both, and taking the
+            // points off here meant that every chunk unload - walking away, respawning, a train
+            // running out of the entity-ticking radius - deleted the turnout's points and its
+            // request from the graph. The machine was still standing there; the next look puts the
+            // points back only if the chunk is ticking again, and until then the throat reads
+            // "no point, no road": the goggles say 未锁定, the controller counts it unmanned, and a
+            // train arriving in that window is answered by Create's own default. The block state is
+            // what tells the two cases apart - on an unload it is still this mod's block; on a break
+            // it has already been replaced.
+            BlockState state = getBlockState();
+            if (!(state.getBlock() instanceof PointMachineBlock)) {
+                // The points belong to this box: a throat with points but no machine would still
+                // answer the plan as a turnout that nobody drives, which reads as a permanent signal
+                // failure on the panel forever. Taken away per machine, so a copied box sharing the
+                // throat keeps its.
+                Turnouts.detach(level, switchPos, worldPosition);
+            }
         }
         super.setRemoved();
     }
@@ -376,22 +476,43 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * looks for the one the copy was actually placed next to.
      */
     private void bind(Level level) {
-        if (switchPos != null && (explicit || near(switchPos))
-                && Turnouts.present(level, switchPos)) {
-            // Still ours: make sure every arrival edge has its point (a graph rebuilt from a save
-            // written before this feature existed has none) and keep the binding.
-            Turnouts.attach(level, worldPosition, Turnouts.seat(level, switchPos));
-            lastWhy = Turnouts.Why.FOUND;
-            if (explicit && !near(switchPos) && local(level, switchPos) != null) {
-                // A chosen throat out of reach loses to a turnout standing beside the box: that is
-                // what a mis-aimed click and a copied machine both look like.
-                switchPos = local(level, switchPos);
-                explicit = false;
-                setChanged();
-                notifyClient();
-                serve(level);
+        if (switchPos != null && (explicit || near(switchPos))) {
+            // <b>The remembered throat is kept unless it has physically gone.</b> This used to be
+            // gated on {@code Turnouts.present}, which answers from the points this mod attached -
+            // and a point lives on one graph, disappears while a rebuild is half-done, and is not
+            // there at all for a save written before this feature existed. So a rebuild could cost
+            // the machine its binding for a tick, and a sweep that then saw two candidates cost it
+            // for good: the plate said "no throat", the controller counted the turnout as unmanned,
+            // and the train stopped at the approach to points that were standing right there. The
+            // node is the same turnout from the graph's side; ask it, and put the points back on.
+            Turnouts.Seat seat = Turnouts.seat(level, switchPos);
+            if (seat == null) {
+                seat = Turnouts.anchorSeat(level, switchPos);
             }
-            return;
+            if (seat != null) {
+                Turnouts.attach(level, worldPosition, seat);
+                lastWhy = Turnouts.Why.FOUND;
+                // <b>A throat that has stopped reading as a turnout is said out loud, not
+                // dropped.</b> Dropping it would leave the machine with no throat, which every
+                // panel and every route reads as "nobody is driving these points" - and the train
+                // stops. What is missing is the graph's enumeration of the roads, which a rebuild
+                // can take away for a tick; the line says which.
+                if (!Turnouts.healthy(level, switchPos)) {
+                    Turnouts.complain(level, worldPosition,
+                            "the throat reads as " + Turnouts.explain(level, switchPos)
+                                    + "; the points this box holds still steer by node");
+                }
+                if (explicit && !near(switchPos) && local(level, switchPos) != null) {
+                    // A chosen throat out of reach loses to a turnout standing beside the box: that
+                    // is what a mis-aimed click and a copied machine both look like.
+                    switchPos = local(level, switchPos);
+                    explicit = false;
+                    setChanged();
+                    notifyClient();
+                    serve(level);
+                }
+                return;
+            }
         }
         switchPos = null;
         explicit = false;
@@ -404,9 +525,9 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             Turnouts.complain(level, worldPosition, switch (sweep.why()) {
                 case AMBIGUOUS -> "two turnouts are equally near, so this box cannot tell which one"
                         + " it stands beside; move it so one is clearly closer";
-                case CROSSING -> "the nearest split has four or more roads - a crossing, or two"
-                        + " turnouts sharing a throat - which one box cannot name";
-                default -> "no split with three roads within " + (int) REACH + " blocks";
+                case CROSSING -> "the nearest node has more than eight roads on it, which one box"
+                        + " cannot name";
+                default -> "no split with three roads or more within " + (int) REACH + " blocks";
             });
             setChanged();
             notifyClient();
@@ -415,7 +536,8 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         BlockPos anchor = Turnouts.attach(level, worldPosition, sweep.seat());
         if (anchor == null) {
             Turnouts.complain(level, worldPosition,
-                    "the throat at " + anchorOf(sweep).toShortString() + " no longer has three roads");
+                    "the throat at " + anchorOf(sweep).toShortString()
+                            + " no longer has three roads or more");
             setChanged();
             notifyClient();
             return;
@@ -488,10 +610,49 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
      * refusing it.
      */
     private void serve(Level level) {
-        if (switchPos == null || !SimuRailBridge.isSwitchAt(level, switchPos)) {
+        // <b>This mod's own points are what a machine serves.</b> A turnout is a node of the track
+        // graph; the block beside it is a box with a lamp. SimuRail's switch block may also be there
+        // - most layouts laid before this turnout existed have one - and where it is, its state is
+        // kept in step below so its own overlay does not contradict this mod's plate. Its absence is
+        // not a fault: the plate on the sleepers is drawn by this mod either way, and the road a
+        // train takes is decided by {@code TurnoutPoint}, not by that block.
+        if (switchPos == null) {
             setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
                     : PointMachineBlock.LAMP_FAULT);
             return;
+        }
+        // <b>Points lost are put back here, not merely reported.</b> Reading a turnout went through
+        // the points this mod attached, so a machine whose points had been dropped - a rebuild that
+        // could not place them, an older save, a chunk that unloaded before the check above existed -
+        // read "no point" as "no turnout" and refused to write the road. Nothing then re-created the
+        // points, because the only code that attaches them was the once-a-second look, which had the
+        // same blind spot: the machine went dark permanently over rails that were standing right
+        // there. The node alone is enough to attach with, so the same fix as the look applies here.
+        Turnouts.Seat seat = Turnouts.seat(level, switchPos);
+        if (seat == null) {
+            seat = Turnouts.anchorSeat(level, switchPos);
+            if (seat != null) {
+                Turnouts.attach(level, worldPosition, seat);
+            }
+        }
+        if (seat == null) {
+            setLamp(level, target == TARGET_NONE ? PointMachineBlock.LAMP_OFF
+                    : PointMachineBlock.LAMP_FAULT);
+            return;
+        }
+        // <b>What the plate on the sleepers is told.</b> The road the points are in is worked out
+        // here, on the server, and carried to the client in this box's own update packet - the one
+        // channel both sides already agree on. It has to be this way round: the crossing that makes
+        // the points take a road happens inside the game's own movement code, on the server, and a
+        // client that worked the answer out for itself would need the same crossing to have happened
+        // on its side, which it never does.
+        int shown = Turnouts.position(level, switchPos);
+        BlockPos shownAt = Turnouts.positionAt(level, switchPos);
+        if (shown != this.shown || !java.util.Objects.equals(shownAt, this.shownAt)) {
+            this.shown = shown;
+            this.shownAt = shownAt;
+            setChanged();
+            notifyClient();
         }
         // A switch out of reach is forgotten rather than merely skipped: the look that follows picks
         // the one this machine actually stands beside.
@@ -504,17 +665,22 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             return;
         }
         if (target == TARGET_NONE) {
-            setLamp(level, PointMachineBlock.LAMP_OFF);
+            // <b>Nothing asked for is not nothing to show.</b> The lamp is the driver's indication of
+            // the points, and an unclaimed turnout still stands in a road - the one the last train
+            // through here was given. Extinguishing the lamp for it said "no indication" over points
+            // that were in a perfectly good position; the plate beside it then drew a crossed "no
+            // road" as well, and the two together read as a turnout that had failed. Off now means
+            // only what it says: this box knows of no road, and no train has been through since the
+            // world was loaded.
+            setLamp(level, shown >= 0 ? PointMachineBlock.LAMP_CLEAR : PointMachineBlock.LAMP_OFF);
             return;
         }
         // <b>A switch has one driver.</b> Two boxes bound to the same points - one copied by a
         // blueprint, one pointed at a turnout from further off - each hold their own latched road and
         // each write it on their own timer. The points then flip every few ticks, and a train
         // straddling them has one bogey sent down each road: the rake is pulled apart at the coupler,
-        // and neither box can see anything wrong, because each reads back what it wrote. The nearest
-        // box owns the points; a box that is not the owner gives up its latch rather than argue over
-        // somebody else's rails. Written to the field, not through setTarget, which would re-enter
-        // here.
+        // and neither box can see anything wrong. The nearest box owns the points; a box that is not
+        // the owner gives up its latch rather than argue over somebody else's rails.
         if (PointMachineIndex.owner(level, switchPos, this) != this) {
             if (target != TARGET_NONE) {
                 target = TARGET_NONE;
@@ -524,66 +690,42 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
             setLamp(level, PointMachineBlock.LAMP_FAULT);
             return;
         }
-        // <b>A switch that is not in service cannot be put in position.</b> SimuRail only consults a
-        // switch whose roads were resolved; writing a road to one that was never resolved changes
-        // this box's latch and lamp and nothing on the rails, so a clear lamp here would be the
-        // panel saying "ready" about points no train will follow. The fault lamp is the truth.
-        if (!SimuRailBridge.switchActive(level, switchPos)) {
-            // <b>The latch is kept, and that is the whole point.</b> Dropping it here - as this used
-            // to - was read by the next repair as "no route wants these points", so the box turned
-            // the node pair round while the route was writing a road to it, five times a second, and
-            // the pair went round and round under the arriving rake. The latch is what makes the
-            // difference between a switch this route is relying on and one nobody has asked for,
-            // and it is also what stops the route rewriting the same road on every renewal.
-            setLamp(level, PointMachineBlock.LAMP_FAULT);
-            return;
-        }
-        int actual = SimuRailBridge.readSwitchState(level, switchPos);
-        // <b>The points can move without this mod writing to them.</b> SimuRail works out a
-        // switch's three roads from the curvature of the edges leaving its throat, and works them
-        // out again whenever Create gives the edge point a location - which every graph rebuild
-        // does. The same three nodes can come back in different slots (left and right trade places
-        // when the pair is re-attached the other way round, and `validateState` then quietly
-        // rewrites a state whose exit no longer exists), so the blades move while every latch, lamp
-        // and route in this mod still reads "set for the plan". A line here is what separates that
-        // from this mod's own writes, which are logged by the route that made them: without it, a
-        // rake coming apart at a turnout has no entry in the log at all, and the reading of the
-        // record has to guess which of the two had moved the points.
-        if (!switchPos.equals(seenSwitch)) {
-            seenSwitch = switchPos;
-            seenRoad = NEVER_SEEN;
-        }
-        if (seenRoad != NEVER_SEEN && actual != seenRoad && actual != target
-                && level.getGameTime() - toldAt >= TOLD_AGAIN) {
-            toldAt = level.getGameTime();
-            LOGGER.info("[create_railway_engineering] switch {} moved to {} by itself; its roads"
-                            + " were resolved again under it, the latch did not change",
-                    switchPos.toShortString(), roadName(actual));
-        }
-        seenRoad = actual;
-        if (actual != target) {
-            if (!SimuRailBridge.switchHasExit(level, switchPos, target)) {
-                // <b>Missing, not merely wrong.</b> The road asked for is not one this turnout has -
-                // either it was never laid, or the roads were resolved again and the same nodes came
-                // back as different roads, in which case a name that meant one branch now means
-                // another. Driving the points on a name that may have changed meaning is how a rake
-                // ends up on two roads, so the machine reports instead. Naming the three roads that
-                // do exist is what tells "this plan wants a branch this turnout has not got" apart
-                // from "the turnout changed its mind while a train was coming".
-                if (level.getGameTime() - toldAt >= TOLD_AGAIN) {
-                    toldAt = level.getGameTime();
-                    LOGGER.info("[create_railway_engineering] switch {} cannot hold {}: it has"
-                                    + " straight={} left={} right={}",
-                            switchPos.toShortString(), roadName(target),
-                            laid(level, 0), laid(level, 1), laid(level, 2));
-                }
+        // <b>This box is the actuator, so it is also the writer.</b> The latch is a request; the
+        // demand on the throat's points is what actually decides which road a train is given. These
+        // are two different fields, and writing only the first one looks completely healthy from
+        // inside the box - target set, owner correct, lamp clear - while every train is still offered
+        // the road the points were left in. That is what the record showed at the start of a run:
+        // {@code target=1 actual=-1 agrees=no} and {@code HELD hold=POINTS} with the train still at
+        // its origin, because {@code holds} compared the plan's road against a demand nobody had
+        // ever written.
+        int demanded = Turnouts.read(level, switchPos);
+        if (demanded != target) {
+            // Refused rather than fudged: a road this turnout has not got is a fault to report, not
+            // something to approximate with the nearest branch.
+            if (!Turnouts.set(level, switchPos, target)) {
                 setLamp(level, PointMachineBlock.LAMP_FAULT);
                 return;
             }
-            SimuRailBridge.setSwitchPosition(level, switchPos, target);
-            actual = SimuRailBridge.readSwitchState(level, switchPos);
+            demanded = Turnouts.read(level, switchPos);
+        } else {
+            // <b>Already right is not the same as still asked for.</b> The road read back comes from
+            // whichever graph holds the points, and that is not always the graph a train is running
+            // in - so this box can see its own request standing and never write it again, while the
+            // copy the selector reads in the train's graph lapses after two seconds. The run of
+            // 17:03 is what that looks like: `via demand -> -48,-48,110` four times, one tick of
+            // `via no-point`, and the train on the straight road at a throat whose panel was right.
+            // Keeping the request alive costs a map write and dirties nothing.
+            Turnouts.keep(level, switchPos);
         }
-        setLamp(level, actual == target ? PointMachineBlock.LAMP_CLEAR
+        // A courtesy to the other mod: where this throat also carries a SimuRail switch, put its
+        // state in the same road so its own overlay does not point at the other branch. Its refusal
+        // changes nothing about where a train goes, which is why no lamp waits on it.
+        int mirrored = SimuRailBridge.readSwitchState(level, switchPos);
+        if (mirrored >= 0 && mirrored != target && SimuRailBridge.switchActive(level, switchPos)
+                && SimuRailBridge.switchHasExit(level, switchPos, target)) {
+            SimuRailBridge.setSwitchPosition(level, switchPos, target);
+        }
+        setLamp(level, demanded == target ? PointMachineBlock.LAMP_CLEAR
                 : PointMachineBlock.LAMP_FAULT);
     }
 
@@ -625,18 +767,9 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
                 "create_railway_engineering.goggles.point_machine.title")));
         tooltip.add(GogglePanel.row(Component.translatable(
                         "create_railway_engineering.goggles.point_machine.target",
-                        Component.translatable(roadKey(target)))
+                        roadComponent(target))
                 .withStyle(target == TARGET_NONE ? ChatFormatting.DARK_GRAY : ChatFormatting.RESET)));
         tooltip.add(GogglePanel.row(actualRow()));
-        Level panelLevel = getLevel();
-        if (panelLevel != null && switchPos != null
-                && !SimuRailBridge.switchActive(panelLevel, switchPos)) {
-            // Said plainly, because everything else on this panel will look correct while the train
-            // ignores it: the target is written, the latch reads back, and the points do nothing.
-            tooltip.add(GogglePanel.row(Component.translatable(
-                            "create_railway_engineering.goggles.point_machine.inert")
-                    .withStyle(ChatFormatting.RED)));
-        }
         tooltip.add(GogglePanel.row(switchRow()));
         return true;
     }
@@ -649,7 +782,34 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
                     "create_railway_engineering.goggles.point_machine.unbound")
                     .withStyle(ChatFormatting.DARK_GRAY);
         }
-        int actual = SimuRailBridge.readSwitchState(level, switchPos);
+        // <b>Read from this mod's own points.</b> They are the actuator: what they are asked for is
+        // what a train will be sent along, so that is the honest answer to "what is it on". Reading
+        // SimuRail's switch instead reported "none" for ever on every turnout that has no switch
+        // block of its own, and "none" on the ones that do, because nothing writes to them any more.
+        //
+        // <b>And "where the points are" outlives "what was asked".</b> A turnout no route has claimed
+        // has no request, but it is not unset: a train crossing it is given one of its roads, and the
+        // points are in that road afterwards. The line is the driver's indication, so it follows the
+        // position; the row above it follows the request. Two rows, because they are two facts.
+        int actual = shown;
+        // <b>Named by the rails, not by the number alone.</b> The same reason the plate is aimed by
+        // {@link #shownAt}: this panel is drawn from the client's copy of the graph, and a number
+        // resolved on the server's copy names a different branch only while one side is being
+        // rebuilt - which is precisely when a driver is standing beside the points reading it.
+        if (shownAt != null && switchPos != null) {
+            try {
+                List<Turnouts.Exit> roads = Turnouts.exits(level, switchPos);
+                for (int i = 0; i < roads.size(); i++) {
+                    Turnouts.Exit exit = roads.get(i);
+                    if (exit != null && shownAt.equals(Turnouts.blockOf(exit.node()))) {
+                        actual = i;
+                        break;
+                    }
+                }
+            } catch (RuntimeException rebuilding) {
+                // Keep the number: an enumeration that cannot answer is not an answer of "no road".
+            }
+        }
         String key = switch (actual) {
             case 0 -> "create_railway_engineering.point_machine.road.straight";
             case 1 -> "create_railway_engineering.point_machine.road.left";
@@ -729,6 +889,10 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt(TAG_TARGET, target);
+        tag.putInt(TAG_SHOWN, shown);
+        if (shownAt != null) {
+            tag.putLong(TAG_SHOWN_AT, shownAt.asLong());
+        }
         tag.putBoolean(TAG_EXPLICIT, explicit);
         if (switchPos != null) {
             tag.putLong(TAG_SWITCH, switchPos.asLong());
@@ -739,6 +903,8 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         target = tag.contains(TAG_TARGET) ? tag.getInt(TAG_TARGET) : TARGET_NONE;
+        shown = tag.contains(TAG_SHOWN) ? tag.getInt(TAG_SHOWN) : TARGET_NONE;
+        shownAt = tag.contains(TAG_SHOWN_AT) ? BlockPos.of(tag.getLong(TAG_SHOWN_AT)) : null;
         switchPos = tag.contains(TAG_SWITCH) ? BlockPos.of(tag.getLong(TAG_SWITCH)) : null;
         explicit = tag.getBoolean(TAG_EXPLICIT);
     }

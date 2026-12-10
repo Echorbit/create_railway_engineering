@@ -223,6 +223,20 @@ public final class AutoPilot {
     /** How far off the plan the train may drift before it is not on it, blocks. */
     private static final double OFF_ROUTE = 6.0;
 
+    /** How far ahead two plans must run the same line before one may take over from the other. */
+    private static final double SWAP_AHEAD = 10.0;
+
+    /**
+     * The least stretch ahead that is worth comparing, in blocks.
+     *
+     * <p>Below this the junction is already at the train: a road chosen there is a road the points
+     * have to be thrown for with no room to throw them, and the train stops and starts again on it.
+     */
+    private static final double SWAP_NEAR = 6.0;
+
+    /** How far apart two samples of "the same line" may stand, blocks. */
+    private static final double SWAP_TOL = 1.0;
+
     /** Ticks of asking to move with nothing happening before the controller gives up. */
     private static final int STALL_TICKS = 300;
 
@@ -528,6 +542,99 @@ public final class AutoPilot {
         mode = line.size() < 2 ? Mode.LOST : Mode.RUNNING;
     }
 
+    /**
+     * Take another plan without ending the run.
+     *
+     * <p><b>For the road chosen at the throat.</b> Every way to a station runs the same line until
+     * the junction that leads into its platforms, so a driver who has not decided which platform to
+     * take has not changed the journey by deciding at the last mile. Replacing the plan there must
+     * not be the same event as stopping the train: the controller keeps the mileage it has reached,
+     * the reverser sign it has proved and the speed it was carrying, and only the line ahead changes.
+     * That is exactly what {@link #begin} cannot do - it re-finds the train on the plan, forgets the
+     * proved sign and asks for zero speed, which at speed is a brake application.
+     *
+     * <p>The caller is responsible for having checked that the new plan runs the same line where the
+     * train stands; see {@link #agreesWith}. Nothing here re-anchors the train to the new line, and a
+     * plan that does not pass through the train's position would be measured against a line it is
+     * not standing on.
+     */
+    public void replan(TrackRoute route) {
+        if (route == null || route.line().size() < 2) {
+            return;
+        }
+        line = route.line();
+        planPath = route.path();
+        at = new double[line.size()];
+        double total = 0;
+        for (int i = 1; i < line.size(); i++) {
+            total += Math.hypot(line.get(i).x() - line.get(i - 1).x(),
+                    line.get(i).z() - line.get(i - 1).z());
+            at[i] = total;
+        }
+        length = total > 0 ? total : route.length();
+        // along, lastOff, speedCmd, driveSign, probeSign, verified and mode are deliberately left
+        // where they were: the train has not moved, and this plan runs the same line under it.
+    }
+
+    /**
+     * Whether another plan runs the same line from where the train stands, far enough ahead that
+     * taking it over is not a change of journey.
+     *
+     * <p><b>Compared as positions along the plan, not as lists of points or of track pieces.</b>
+     * Two plans to two roads of one station are sampled at densities that depend on their own
+     * lengths, and the pieces of track they walk are the same pieces joined in a different order -
+     * neither form lines up index for index. Mileage does: both plans start where the train was
+     * standing when the list was drawn, so "the same place this far along" is a question both can
+     * answer, and it is the question that matters - whether the line under the next ten blocks of
+     * this train is the line it was already going to run.
+     *
+     * <p><b>Refused when the plan is shorter than the check.</b> A train ten blocks from its platform
+     * has no stretch ahead to compare, and the honest answer there is not "same line" but "too late
+     * to tell" - which reads as a refusal and leaves the driver the safe option: stop, and start
+     * again on the new road.
+     */
+    public boolean agreesWith(TrackRoute other) {
+        if (other == null || other.line().size() < 2 || line.size() < 2) {
+            return false;
+        }
+        double check = Math.min(SWAP_AHEAD, Math.min(length, other.length()) - along);
+        if (check < SWAP_NEAR) {
+            return false;
+        }
+        for (double d = along; d <= along + check + 1e-6; d += 2.0) {
+            TrackRoute.Point a = sample(line, d);
+            TrackRoute.Point b = sample(other.line(), d);
+            if (a == null || b == null) {
+                return false;
+            }
+            if (Math.hypot(a.x() - b.x(), a.z() - b.z()) > SWAP_TOL) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The point at a mileage along a plan's own polyline, or null when the plan ends sooner. */
+    private static TrackRoute.Point sample(List<TrackRoute.Point> line, double distance) {
+        if (line.isEmpty() || distance < 0) {
+            return null;
+        }
+        double walked = 0;
+        TrackRoute.Point previous = line.get(0);
+        for (int i = 1; i < line.size(); i++) {
+            TrackRoute.Point next = line.get(i);
+            double step = Math.hypot(next.x() - previous.x(), next.z() - previous.z());
+            if (walked + step >= distance) {
+                double t = step <= 1e-9 ? 0 : (distance - walked) / step;
+                return new TrackRoute.Point(previous.x() + (next.x() - previous.x()) * t,
+                        previous.z() + (next.z() - previous.z()) * t);
+            }
+            walked += step;
+            previous = next;
+        }
+        return null;
+    }
+
     /** Forget everything: the plan was cleared, the unit lost its console, somebody took over. */
     public void reset() {
         line = List.of();
@@ -769,11 +876,24 @@ public final class AutoPilot {
         if (next < goal) {
             next = Math.min(goal, next + ACCEL * DT);
         } else {
-            next = Math.max(goal, next - DECEL * DT);
+            // <b>Down at once, not at the rate the train can shed speed.</b> This used to slew down
+            // by DECEL per tick, the same rate the brake is assumed to work at - so the asked speed
+            // could never fall faster than the train itself, and the curve was always met one step
+            // late. The two are not the same quantity: the curve is what is left to give, the slew
+            // is a limit on how fast the handle is asked to move. Held equal, the last eight blocks
+            // of a run went by at two to three metres a second with the curve already at zero, and
+            // every arrival stopped that many blocks past its mark. The run of 17:07 is the proof:
+            // `remain=0.00 sp=2.05` at the mark, then three blocks of coasting on full brake.
+            // The curve is continuous in `remain`, so following it directly cannot jolt anything;
+            // what it can do is brake earlier, which is the point.
+            next = goal;
         }
         speedCmd = next;
-        mode = speedCmd > 0.2 && remain < speedCmd * speedCmd / (2 * DECEL) + 2 ? Mode.BRAKING
-                : Mode.RUNNING;
+        // Braking means "the curve is holding this train below cruise", which is a state of the
+        // policy rather than a distance: the old test compared the distance left with the distance
+        // this speed needs, and once the asked speed follows the curve those two are equal by
+        // construction, so it answered "braking" for the whole run.
+        mode = speedCmd > 0.2 && speedCmd < cruise - BRAKE_LEAD ? Mode.BRAKING : Mode.RUNNING;
         return speedCmd;
     }
 

@@ -426,6 +426,13 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     /** Past this distance behind the train a stop is done being announced, in blocks. */
     private static final double APPROACH_DONE = 8.0;
 
+    /**
+     * How far to the side a marker may stand and still be on this train's own road, in blocks, when
+     * the station itself does not say how far apart its roads are - one marker, or a station whose
+     * markers are too regular for the index to have an axis.
+     */
+    private static final double LANE_GATE = 2.5;
+
     /** Where the car was at the last approach sample; NaN until the first. */
     private double noticeX = Double.NaN;
     private double noticeZ = Double.NaN;
@@ -3248,6 +3255,10 @@ public class DriverCabBlockEntity extends SmartBlockEntity
 
         StationIndex.Mark best = null;
         double bestAlong = Double.MAX_VALUE;
+        // The nearest marker on some <i>other</i> road, kept so that a station whose own-road marker
+        // has been forgotten still produces a notice rather than silence.
+        StationIndex.Mark other = null;
+        double otherAlong = Double.MAX_VALUE;
         for (StationIndex.Mark mark : StationIndex.near(level, x, z, APPROACH_RANGE)) {
             double dx = mark.x() - x;
             double dz = mark.z() - z;
@@ -3259,12 +3270,35 @@ public class DriverCabBlockEntity extends SmartBlockEntity
             if (along < -APPROACH_DONE) {
                 continue;
             }
-            // The nearest one ahead, not the nearest one overall: a train standing between two
-            // platforms must be told about the one it is about to reach.
-            if (along < bestAlong) {
-                bestAlong = along;
-                best = mark;
+            // <b>Across the station, not just ahead of it.</b> This used to take the nearest marker
+            // ahead by crow-flight, and at a station with several platform roads the nearest one
+            // ahead is very often the marker on the road <i>next</i> to the train's - four blocks to
+            // the side and a few metres shorter, so it won. The console then told the driver the
+            // name and lane of a platform the train was not going to call at. A marker is this
+            // train's own when it stands within half a road's pitch of the train's own line, which
+            // the station index measures from the station itself; only inside that lane is "nearest
+            // ahead" a question worth asking.
+            double lateral = known ? Math.abs(dx * travelZ - dz * travelX) : 0;
+            double gate = mark.spacing() > 0 ? mark.spacing() * 0.5 : LANE_GATE;
+            if (lateral <= gate) {
+                // The nearest one ahead of the ones on our own road, not the nearest overall: a
+                // train standing between two platforms must be told about the one it is about to
+                // reach.
+                if (along < bestAlong) {
+                    bestAlong = along;
+                    best = mark;
+                }
+            } else if (along < otherAlong) {
+                otherAlong = along;
+                other = mark;
             }
+        }
+        if (best == null && other != null) {
+            // No marker on our own road, but a station is there. Saying which one, with the lane,
+            // is more use than saying nothing - and the notice names the lane, so the driver can
+            // see it is not the one the train is standing in.
+            best = other;
+            bestAlong = otherAlong;
         }
         sendApproach(level, best, bestAlong);
     }
@@ -3286,7 +3320,10 @@ public class DriverCabBlockEntity extends SmartBlockEntity
     }
 
     private void sendApproach(Level level, StationIndex.Mark mark, double along) {
-        String key = mark == null ? "" : mark.name() + "#" + mark.lane();
+        // The lanes are part of the key, not decoration: laying a platform on the other side of the
+        // station renumbers nothing, but adding one in front of this marker changes its lane, and a
+        // key built from the name and the number alone would send the old number for one more tick.
+        String key = mark == null ? "" : mark.name() + "#" + mark.lane() + "/" + mark.lanes();
         float value = mark == null ? 0 : (float) along;
         if (key.equals(noticeKey) && Math.abs(value - noticeAlong) < 0.5f) {
             return;
@@ -3294,7 +3331,8 @@ public class DriverCabBlockEntity extends SmartBlockEntity
         noticeKey = key;
         noticeAlong = value;
         StationApproachPayload payload = new StationApproachPayload(worldPosition,
-                mark == null ? "" : mark.name(), mark == null ? 0 : mark.lane(), value);
+                mark == null ? "" : mark.name(), mark == null ? 0 : mark.lane(),
+                mark == null ? 0 : mark.lanes(), value);
         double reach = NOTICE_REACH * NOTICE_REACH;
         for (Player player : level.players()) {
             if (!(player instanceof ServerPlayer server)) {

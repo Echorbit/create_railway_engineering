@@ -33,6 +33,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  */
 public final class PointMachineIndex {
 
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+
+    /** Last game time each machine was told about, so a stuck throat writes one line a second. */
+    private static final Map<BlockPos, Long> TOLD_SEAT = new ConcurrentHashMap<>();
+
     /**
      * How close a switch's own rails must run to the plan to be a switch the plan passes through.
      *
@@ -105,7 +110,7 @@ public final class PointMachineIndex {
     }
 
     /**
-     * Every turnout the plan passes, found by asking the chunks rather than a grid of positions.
+     * Every turnout the plan passes, found in the graph's throats inside the plan's chunks.
      *
      * <p><b>The question nobody was asking.</b> A plan that runs through a turnout with no machine
      * on it looks, from a moving train, exactly like a plan that runs through one with a machine
@@ -121,12 +126,14 @@ public final class PointMachineIndex {
      * plan" for a plan that runs straight through one - a diagnostic that was wrong, not a railway
      * that was empty. The caller now passes where the wheels actually are.
      *
-     * <p><b>And the block is beside the rails, not on them.</b> A SimuRail switch is placed beside
-     * the track the way Create's signal is, and its own block stood four blocks off the plan in the
-     * run that exposed this. The old sweep only ever looked down the plan's own column, so it could
-     * not have found a switch however the height was fixed. Reading each loaded chunk's block
-     * entities instead costs one pass over a map per chunk and cannot miss one: the question is then
-     * whether the switch's <i>rails</i> lie on the plan, which is the same test the machines pass.
+     * <p><b>Enumerated from the graph, not from blocks.</b> A throat is a node; it is there whether
+     * or not a switch block or a machine has been placed next to it, and the rails that matter are
+     * the three edges leaving it. Counting block entities instead answered "is there a switch-shaped
+     * block here", which had two faults: a machine's own box is a box, so a turnout it drives was
+     * only visible once something had been placed; and a SimuRail switch left over from an earlier
+     * layout counted as a turnout nobody drives, which refused runs over rails that were already
+     * covered. The chunk set below is only a screen - it keeps the answer to the nodes the plan
+     * could possibly pass, without a projection per node in the world.
      */
     public static List<Turnout> turnouts(Level level, AutoPilot pilot, double y, double from,
                                          double to) {
@@ -165,45 +172,38 @@ public final class PointMachineIndex {
             }
         }
         List<Turnout> out = new ArrayList<>();
-        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
-        for (long key : chunks) {
-            int cx = net.minecraft.world.level.ChunkPos.getX(key);
-            int cz = net.minecraft.world.level.ChunkPos.getZ(key);
-            if (!level.hasChunk(cx, cz)) {
+        // <b>Turnouts come from the graph, not from a block standing beside them.</b> A throat is a
+        // node of the track graph and exists whether or not anything has been placed next to it;
+        // asking the chunks for block entities answered a different question - "is there a
+        // switch-shaped block here" - and after SimuRail stopped steering trains that block is a lamp,
+        // not a turnout anyone has to drive. Worse, the blocks it found were counted as turnouts
+        // nobody drives, so a layout still carrying SimuRail switches was refused for good:
+        // "turnouts on the plan with no machine" over rails that were already covered.
+        for (Turnouts.Seat seat : Turnouts.throatsIn(level, chunks)) {
+            BlockPos pos = Turnouts.anchorOf(seat);
+            if (pos == null || !level.isLoaded(pos)
+                    || Math.abs(pos.getY() - y) > TURNOUT_BAND) {
                 continue;
             }
-            for (BlockEntity block : level.getChunk(cx, cz).getBlockEntities().values()) {
-                // <b>A turnout is now identified by its throat, not by a block standing on it.</b>
-                // This mod's machine carries its own graph point, so the block entity the sweep
-                // meets is the machine - and the position that matters is the throat it drives.
-                // SimuRail's switch blocks are still recognised, so an older layout keeps its
-                // "unmanned turnout closes the road" coverage.
-                BlockPos pos;
-                if (block instanceof PointMachineBlockEntity machine) {
-                    pos = machine.switchPos();
-                    if (pos == null) {
-                        continue;
-                    }
-                } else if (SimuRailBridge.isSwitch(block)) {
-                    pos = block.getBlockPos().immutable();
-                } else {
-                    continue;
-                }
-                if (!seen.add(pos) || !level.isLoaded(pos) || Math.abs(pos.getY() - y) > TURNOUT_BAND) {
-                    continue;
-                }
-                // The whole stretch of track the turnout joins, not one point of it. A switch stands
-                // at the middle of an edge whose length is not fixed, and on a long or sharply
-                // curved edge the middle can stand well off a plan that only touches the rails at
-                // one end. Measured at the middle alone, such a turnout was "not on this plan" -
-                // while the sweep in the other method, reading an end, found it and said it was
-                // driven. The two answers have to be one answer: it is the same question.
-                double[] rail = trackOnPlan(level, pilot, pos, from, to);
-                if (rail == null) {
-                    continue;
-                }
-                out.add(new Turnout(pos, rail[1], driven.contains(pos)));
+            // <b>A crossing is not a turnout nobody drives.</b> A four-way node has no road that
+            // carries on to a single-track side, so there is no blade position a plan could need
+            // held - and counting it as a turnout without a machine held every train that ran over
+            // one at a signal failure. A machine placed on a crossing on purpose still binds and
+            // steers it; it is only this count that does not ask for one.
+            if (!Turnouts.isTurnout(seat)) {
+                continue;
             }
+            // The whole stretch of track the turnout joins, not one point of it. A switch stands
+            // at the middle of an edge whose length is not fixed, and on a long or sharply
+            // curved edge the middle can stand well off a plan that only touches the rails at
+            // one end. Measured at the middle alone, such a turnout was "not on this plan" -
+            // while the sweep in the other method, reading an end, found it and said it was
+            // driven. The two answers have to be one answer: it is the same question.
+            double[] rail = trackOnPlan(level, pilot, pos, from, to);
+            if (rail == null) {
+                continue;
+            }
+            out.add(new Turnout(pos, rail[1], driven.contains(pos)));
         }
         out.sort(java.util.Comparator.comparingDouble(Turnout::along));
         return List.copyOf(out);
@@ -573,26 +573,63 @@ public final class PointMachineIndex {
         if (count < 2) {
             return -1;
         }
+        // <b>Two roads in the plan is not an ambiguity, and the stem is the reason.</b> A plan that
+        // runs through a turnout names the piece it arrives on and the piece it leaves by, so two of
+        // the three are always in the chain: the stem and one branch. Picking between them by where
+        // their far ends project on the plan compares two numbers of about the same size - both ends
+        // stand roughly half an edge either side of the throat - and it did not hold: the record of
+        // 23:45 shows the same machine commanded "left" with the train 32 blocks away and "straight"
+        // at 16, the two ends trading places as the samples moved.
+        //
+        // <b>Direction separates them by half a turn.</b> The road the plan <i>leaves</i> by points
+        // the way the plan is going; the road it arrived on points the other way. That is not a
+        // four-degree measurement - it is a hundred and eighty degrees, and no rounding of a stored
+        // node can close it.
         double[][] ends = SimuRailBridge.exitPoints(level, point);
-        if (ends == null) {
+        double[] centre = SimuRailBridge.switchCentre(level, point);
+        if (ends == null || centre == null) {
+            return -1;
+        }
+        double[] here = pilot.tangent(at);
+        double planLength = Math.sqrt(here[0] * here[0] + here[1] * here[1]);
+        if (planLength < 1e-6) {
             return -1;
         }
         int best = -1;
-        double bestGap = Double.MAX_VALUE;
+        double bestDot = -Double.MAX_VALUE;
         for (int road = 0; road < roads.length; road++) {
-            if (roads[road] == 0L || !path.contains(roads[road]) || ends[road] == null) {
+            // <b>A road with no recorded far end is a road this reading cannot judge, not a fault.</b>
+            // The keys and the ends are read from the same switch, but a switch that has just been
+            // rebuilt can answer with a road whose end it has not resolved yet. Indexing past the
+            // shorter of the two arrays threw out of the ATC's tick and stopped the server; skipping
+            // leaves that road out of the comparison, which is what an unread road means.
+            double[] end = road < ends.length ? ends[road] : null;
+            if (roads[road] == 0L || !path.contains(roads[road]) || end == null) {
                 continue;
             }
-            for (AutoPilot.Fix fix : pilot.locateAll(ends[road][0], ends[road][1], ROAD_REACH)) {
-                double gap = Math.abs(fix.along() - at);
-                if (gap < bestGap) {
-                    bestGap = gap;
-                    best = road;
-                }
+            double dx = end[0] - centre[0];
+            double dz = end[1] - centre[1];
+            double length = Math.sqrt(dx * dx + dz * dz);
+            if (length < 1e-6) {
+                continue;
+            }
+            double dot = (dx * here[0] + dz * here[1]) / (length * planLength);
+            if (dot > bestDot) {
+                bestDot = dot;
+                best = road;
             }
         }
         return best;
     }
+
+    /**
+     * How far a reading behind the passage is pushed away, in blocks, when two roads tie.
+     *
+     * <p>One block: the two far ends of a turnout differ from the passage by about the same distance
+     * on either side, so anything at all breaks the tie - and a whole block is unmistakably in
+     * favour of the end the plan walks away on, without being able to overturn a genuine lead.
+     */
+    private static final double BEHIND_BIAS = 1.0;
 
     /**
      * Which of a switch's three roads the plan runs through where the train meets the switch, or -1
@@ -782,33 +819,24 @@ public final class PointMachineIndex {
     }
 
     /**
-     * What a plan may be told about a switch that is not taking part in road selection just now.
+     * What a plan may be told about a switch that is not taking part in SimuRail's road selection.
      *
-     * <p><b>Not consulted is not the same as unknown.</b> SimuRail only substitutes a switch's answer
-     * for an {@code active} edge point; for a switch it has let go, Create decides, and Create's rule
-     * is the straightest edge leaving the node. On a turnout that is the straight road. So a switch
-     * standing straight, asked for the straight road, is one the train will cross exactly as the
-     * plan says - and refusing that case held a train at its starting signal, four blocks into a
-     * run, for a turnout it was about to cross correctly. That was the record's
-     * {@code road closed switch -61,-48,250 ahead=0.0} with the points standing at straight.
+     * <p><b>The question no longer applies.</b> This used to answer "no road" for an inert switch on
+     * a branch, because SimuRail only substitutes a switch's answer for an {@code active} edge point
+     * and Create's own rule is the straightest edge - so an inert switch at a branch would send the
+     * train the other way. The road is no longer decided by SimuRail's switch: {@code TurnoutPoint}
+     * answers Create's selector directly (see the wrapper on {@code TravellingPoint.travel}), so the
+     * road the plan writes is the road the train takes whether that switch is active, inactive or
+     * absent. Refusing the road on a flag that no longer gates anything held the train at the points:
+     * the record of 23:46 reads {@code road closed switch -60,-48,250 ahead=4.5 target=-1
+     * actual=-1 active=NO (2 of 2 against)} with the turnout set exactly as the plan asked.
      *
-     * <p><b>What is still refused is the case this layer exists for.</b> An inert switch whose
-     * points stand on a branch will send the train down Create's default, which is the other road,
-     * and the plan will be left at the turnout. No amount of reasoning about the plan changes where
-     * those rails go, so the answer is "no road" and the train stops at the points.
-     *
-     * @param active what {@link SimuRailBridge#switchActive} said for this switch
-     * @param road   the road the plan walks, as worked out above
-     * @return the road when the train can be trusted to take it, or -1
+     * @param active ignored; kept so the three call sites read the same as before
+     * @param road   the road the plan walks, as worked out by membership and direction
+     * @return that road
      */
     private static int inertAllows(Level level, BlockPos point, boolean active, int road) {
-        if (active) {
-            return road;
-        }
-        if (road == 0 && SimuRailBridge.readSwitchState(level, point) == 0) {
-            return 0;
-        }
-        return -1;
+        return road;
     }
 
     /**
@@ -1093,13 +1121,34 @@ public final class PointMachineIndex {
                 if (!switchOnPlan(level, machine.switchPos(), pilot)) {
                     continue;
                 }
+                // <b>Except when the route has already decided this turnout and nothing contradicts
+                // it.</b> The road a plan takes is resolved once by the route and written to the
+                // machine; this report only re-derives it to check that the actuator still holds it.
+                // When the re-derivation is the part that cannot answer - the throat's three roads
+                // unreadable for a rebuild, a connection count that is not three - the earlier
+                // decision is still there, the points still hold the node it named, and the train is
+                // about to be sent through them correctly. Holding it there is a fault invented by a
+                // failed measurement: the record of 00:08 has the same switch at
+                // {@code target=0 road=0 actual=0 open=yes} twelve blocks out and
+                // {@code road=-1 target=-1 actual=-1 open=no} at five and a half, with the train
+                // stopped for four blocks of nothing. The check that remains is the one that matters:
+                // what the plan asked for and what the points hold must be the same road.
+                int asked = machine.target();
+                int holds = Turnouts.read(level, machine.switchPos());
+                if (asked >= 0 && holds == asked) {
+                    toldOnce(level, sample.pos(), machine.switchPos(),
+                            "the road of this turnout cannot be read right now; the route's own"
+                                    + " setting stands");
+                    total++;
+                    continue;
+                }
                 total++;
                 against++;
                 if (first == null) {
                     first = sample.pos();
                     firstAhead = sample.along() - from;
                     firstTarget = -1;
-                    firstActual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+                    firstActual = holds;
                 }
                 continue;
             }
@@ -1112,10 +1161,32 @@ public final class PointMachineIndex {
                 first = sample.pos();
                 firstAhead = sample.along() - from;
                 firstTarget = road;
-                firstActual = SimuRailBridge.readSwitchState(level, machine.switchPos());
+                firstActual = Turnouts.read(level, machine.switchPos());
             }
         }
         return new Report(total, against, first, firstAhead, firstTarget, firstActual);
+    }
+
+    /**
+     * One line about a throat that cannot be read, at most once a second per machine.
+     *
+     * <p><b>Because the four failures print the same number.</b> "No seat", "no point stored",
+     * "four connections" and "three connections but no road matched" all put {@code road=-1} in the
+     * record, and a run spent distinguishing them by guesswork is a run wasted. The line names the
+     * machine, what was being decided, and {@link Turnouts#explain} of the throat itself.
+     */
+    private static void toldOnce(Level level, BlockPos machine, BlockPos point, String why) {
+        if (level == null || level.isClientSide || machine == null) {
+            return;
+        }
+        long now = level.getGameTime();
+        Long was = TOLD_SEAT.get(machine);
+        if (was != null && now - was < 40) {
+            return;
+        }
+        TOLD_SEAT.put(machine, now);
+        LOGGER.info("[create_railway_engineering] switch {}: {} - {}", machine.toShortString(), why,
+                Turnouts.explain(level, point));
     }
 
     /**
@@ -1213,7 +1284,10 @@ public final class PointMachineIndex {
             AutoPilot.Fix atPoint = point == null ? atBox : locateRail(level, pilot, point);
             AutoPilot.Fix shown = point == null ? atBox : atPoint;
             int target = machine.target();
-            int actual = point == null ? -1 : SimuRailBridge.readSwitchState(level, point);
+            // <b>The actuator is this mod's own points, so the read-back is theirs too.</b>
+            // Reading SimuRail's switch here reports -1 for a turnout whose demand is written and
+            // obeyed, which is a diagnostic that contradicts the railway it describes.
+            int actual = point == null ? -1 : Turnouts.read(level, point);
             // Whether the rails are set for the plan where this machine's own geometry projects
             // onto it. Not report(): that one only asks about switches a plan has already decided
             // are its own, and the whole point of the audit is the ones it has not. The road wanted

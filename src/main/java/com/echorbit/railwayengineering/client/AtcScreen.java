@@ -1184,7 +1184,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         row(graphics, x, y, width, AUTO_ROW_H, planLit, planHover);
         String planLabel = planLit
                 ? Component.translatable("create_railway_engineering.atc.auto.plan.to",
-                        pickedName).getString()
+                        targetText()).getString()
                 : Component.translatable("create_railway_engineering.atc.auto.plan.none")
                         .getString();
         graphics.drawString(font, planLabel, x + 8, y + 8, planLit ? TEXT : QUIET, false);
@@ -1277,7 +1277,10 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 case AtcConsistCache.HELPER_DEAD -> QUIET;
                 default -> TEXT;
             };
-            graphics.fill(x + 6, rowY + 4, x + 11, rowY + 9, colour);
+            // The mark in front of the row: the same crossroad silhouette as the button that opened
+            // this page, in the colour that also says what the engine is doing. A plain square said
+            // "a car with a number" and nothing else - it was the same square a wagon would get.
+            paint(graphics, x + 5, rowY + 3, colour, LOCO_ROW);
             String name = font.plainSubstrByWidth(state.name(i), stateX - x - 24);
             graphics.drawString(font, name, x + 16, rowY + 1, colour, false);
 
@@ -1508,7 +1511,16 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     private void routeColumn(GuiGraphics graphics, int[] pane, int mouseX, int mouseY) {
         int x = pane[0];
         int width = pane[2];
-        graphics.drawString(font, font.plainSubstrByWidth(pickedName, width - 70), x + 4,
+        // The station's own name, and how many roads it has when it has more than one. A name alone
+        // is the answer to "where am I sending this train"; the count is the answer to "why are
+        // there three rows under it", which is otherwise a question the pane never raises.
+        int roads = laneCount();
+        String title = roads > 1
+                ? Component.translatable(
+                        "create_railway_engineering.atc.window.stations.roads", pickedName,
+                        roads).getString()
+                : pickedName;
+        graphics.drawString(font, font.plainSubstrByWidth(title, width - 70), x + 4,
                 pane[1] + 2, TEXT, false);
 
         int[] all = allLink(pane);
@@ -1527,10 +1539,32 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 if (chosen || hot) {
                     graphics.fill(x, rowY - 1, x + width, rowY + 11, chosen ? EDGE : FACE_LIGHT);
                 }
-                String label = Component.translatable(
-                        "create_railway_engineering.atc.window.stations.way", i + 1,
-                        Math.round(ways.get(i).length())).getString();
+                TrackRoute way = ways.get(i);
+                // <b>A row that ends at a road says which one.</b> Once the search numbers its
+                // answers by road, three rows to one station are three different platforms rather
+                // than three spellings of the same errand, and the label is what tells them apart -
+                // "route 2, 434 blocks" beside "route 3, 837 blocks" is a choice between lengths,
+                // which is not the choice being made.
+                String label = way.lane() > 0 && way.lanes() > 1
+                        ? Component.translatable(
+                                "create_railway_engineering.atc.window.stations.lane",
+                                way.lane(), way.lanes(),
+                                Math.round(way.length())).getString()
+                        : Component.translatable(
+                                "create_railway_engineering.atc.window.stations.way", i + 1,
+                                Math.round(way.length())).getString();
                 graphics.drawString(font, label, x + 4, rowY, chosen ? TEXT : QUIET, false);
+                // <b>Two rows can end at the same road.</b> A platform is reachable by running round
+                // the loop and by backing out of the throat the train came in through; the search
+                // now offers both, and the cheaper one is the one that turns. A row that turns says
+                // so, at the end of the line, which is where a cost belongs - otherwise the two rows
+                // read as the same errand at two prices, and the shorter one looks like a mistake.
+                if (way.reverseStart()) {
+                    String turn = Component.translatable(
+                            "create_railway_engineering.atc.window.way.turn").getString();
+                    graphics.drawString(font, turn, x + width - 4 - font.width(turn), rowY,
+                            TURN_COST, false);
+                }
             }
             row = stopsTop(pane);
         }
@@ -1579,6 +1613,33 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
     /** Where a way's row sits in the route column. */
     private int wayRowY(int[] pane, int index) {
         return pane[1] + 16 + index * 12;
+    }
+
+    /** How many roads the station being looked at has, from the plans offered for it. */
+    private int laneCount() {
+        int roads = 0;
+        for (TrackRoute way : menu.ways()) {
+            roads = Math.max(roads, way.lanes());
+        }
+        return roads;
+    }
+
+    /**
+     * The destination, with its road when the plan ends at one of several.
+     *
+     * <p><b>A name is not a destination at a station with four platforms.</b> The row that says
+     * where this train is going is the row a dispatcher reads before pressing start, and "st3" is
+     * true of four different places a train can stand. The road is in the plan, so the row says it.
+     */
+    private String targetText() {
+        TrackRoute plan = menu.route();
+        String name = pickedName.isEmpty() ? menu.goal() : pickedName;
+        if (plan != null && plan.lane() > 0 && plan.lanes() > 1) {
+            return Component.translatable(
+                    "create_railway_engineering.atc.window.stations.target", name, plan.lane())
+                    .getString();
+        }
+        return name;
     }
 
     /** Where the stops start: below the way rows, when there are ways to choose between. */
@@ -1675,7 +1736,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 ? Component.translatable(
                         "create_railway_engineering.atc.window.hint").getString()
                 : Component.translatable(
-                        "create_railway_engineering.atc.window.selected.short", pickedName)
+                        "create_railway_engineering.atc.window.selected.short", targetText())
                         .getString();
         int room = primaryButton(rect)[0] - foot[0] - 12;
         if (font.width(picked) > room) {
@@ -3027,6 +3088,68 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
         return out;
     }
 
+    /**
+     * A steam locomotive in profile, as a bitmap: '#' is ink, anything else is ground.
+     *
+     * <p><b>Borrowed from the level-crossing sign.</b> The glyph here used to be one block with a
+     * rod over it and two wheels under it, which at eighteen pixels read as a machine of some kind -
+     * a pump, a press, a box on wheels. What a reader has to recognise in a column of square
+     * buttons is the one silhouette every railway in the world already teaches: chimney at the
+     * front, smoke off the chimney, cab standing higher at the back, a row of wheels under a long
+     * boiler. That is the sign at a level crossing, and it is read at a glance from a train doing
+     * sixty, so it is read at a glance here too.
+     *
+     * <p><b>Drawn from a bitmap rather than from a list of rectangles</b> because a silhouette is
+     * the one thing that cannot be described in arithmetic: which pixel is the cab roof and which
+     * is the gap under the boiler is a shape, not a formula, and a shape is edited by looking at it.
+     */
+    private static final String[] LOCO_GLYPH = {
+            "..####.......",
+            ".#####.......",
+            "..##...#####.",
+            "..##...#####.",
+            "#############",
+            "#############",
+            "#############",
+            ".##.##.##.##.",
+            ".##.##.##.##.",
+    };
+
+    /**
+     * The same silhouette at row size, for the locomotive page: nine pixels is as wide as a row of
+     * that list can give before the name starts, so the cab loses a column and the wheels a row.
+     */
+    private static final String[] LOCO_ROW = {
+            "..##.....",
+            "..#.####.",
+            "#########",
+            "#########",
+            ".#.#.#.#.",
+    };
+
+    /**
+     * Paint a bitmap at {@code (x, y)}, one ink colour.
+     *
+     * <p>Runs, not pixels: a silhouette is about fifty specks, and one draw call each would be fifty
+     * calls per glyph on a screen that carries several. Horizontal runs collapse to one call per
+     * stretch of ink, which for this shape is closer to twenty.
+     */
+    private static void paint(GuiGraphics graphics, int x, int y, int colour, String[] rows) {
+        for (int row = 0; row < rows.length; row++) {
+            String line = rows[row];
+            int run = -1;
+            for (int col = 0; col <= line.length(); col++) {
+                boolean ink = col < line.length() && line.charAt(col) == '#';
+                if (ink && run < 0) {
+                    run = col;
+                } else if (!ink && run >= 0) {
+                    graphics.fill(x + run, y + row, x + col, y + row + 1, colour);
+                    run = -1;
+                }
+            }
+        }
+    }
+
     /** A glyph eight pixels across, drawn from fills so it needs no font support. */
     private void icon(GuiGraphics graphics, int cx, int cy, int index, int colour) {
         switch (index) {
@@ -3100,13 +3223,9 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
                 graphics.fill(cx + 3, cy - 3, cx + 6, cy + 1, colour);
             }
             case ICON_LOCO -> {
-                // One block with a rake above it and two wheels under it: a locomotive seen from
-                // the side, which is the one silhouette that cannot be mistaken for the rake glyph
-                // two buttons above it.
-                graphics.fill(cx - 5, cy - 1, cx + 6, cy + 3, colour);
-                graphics.fill(cx - 4, cy - 4, cx + 1, cy - 1, colour);
-                graphics.fill(cx - 4, cy + 3, cx - 2, cy + 6, colour);
-                graphics.fill(cx + 2, cy + 3, cx + 4, cy + 6, colour);
+                // The level-crossing silhouette, filling the button: thirteen by nine, centred on
+                // the eight-pixel glyph box the other icons use.
+                paint(graphics, cx - 6, cy - 4, colour, LOCO_GLYPH);
             }
             default -> {
             }
@@ -3305,7 +3424,7 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
             colour = 0xFFFF8A8A;
         } else if (plan != null && !plan.empty()) {
             text = Component.translatable("create_railway_engineering.atc.window.route.summary",
-                    menu.goal(), Math.round(plan.length()), plan.edges(), plan.turns()).getString();
+                    targetText(), Math.round(plan.length()), plan.edges(), plan.turns()).getString();
             // Then the route table's answer, on the same line: a plan is a picture, and whether the
             // line is this train's is the next thing a dispatcher needs to know about it.
             switch (menu.routeState()) {

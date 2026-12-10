@@ -62,6 +62,7 @@ public class TurnoutPoint extends TrackEdgePoint {
 
     private static final String TAG_MACHINE = "TurnoutMachine";
     private static final String TAG_DEMAND = "TurnoutDemand";
+    private static final String TAG_ROAD = "TurnoutRoad";
 
     /**
      * The machine block that placed this point, or null for a point read back from a save.
@@ -76,6 +77,39 @@ public class TurnoutPoint extends TrackEdgePoint {
     /** The node the demanded road leads to, or null for "hold nothing". */
     private TrackNodeLocation demand;
 
+    /**
+     * Which of the three roads {@link #demand} was, as counted when the demand was written, or -1.
+     *
+     * <p><b>A label, not the decision - and a label that outlives the enumeration.</b> The road a
+     * train is given is the node, and that is compared against the live graph every time the
+     * selector asks. But "which road number is it" is needed for three things that are not the
+     * decision: the panel's word, the machine's lamp, and the route's own report. All three used to
+     * be derived by enumerating the throat's connections, and that enumeration has a moment - while
+     * Create rebuilds the graph, or on a throat that has briefly gained a fourth edge - when it
+     * answers nothing at all. The road then read as "no demand", the machine looked unset, and the
+     * train was held at points it was in fact about to be sent through correctly: the record of
+     * 00:08 reads {@code road closed switch -60,-48,250 ahead=5.5 target=-1 actual=-1 active=NO}
+     * four blocks after the same switch answered {@code target=0 road=0 actual=0 open=yes}.
+     *
+     * <p>So the number is kept beside the node it was resolved from, and is only consulted when the
+     * enumeration cannot answer. It never overrides a live answer: a demand that the live roads no
+     * longer contain is still reported as the fault it is.
+     */
+    private int road = -1;
+
+    /**
+     * The exit the last train through here was actually given, or null - an indication, not an order.
+     *
+     * <p><b>Why a second node beside the demand.</b> A request and a position are two different
+     * facts. The demand is what somebody wants the points to be; the position is where a train will
+     * find them. A turnout nobody has asked for anything has no demand, and the plate drew a crossed
+     * "no road" for it - while a train went over it, taking the road Create gives an unasked turnout
+     * (the straightest leaving the throat). The driver read "not set" on the very sleepers the wheels
+     * were crossing. Recording what was actually given here is reading, not deciding: nothing about
+     * which road a train takes changes, because this node is never consulted by {@link #pick}.
+     */
+    private TrackNodeLocation given;
+
     public static void init() {
         CreateRailwayEngineering.LOGGER.debug("turnout point type registered as {}", TYPE.getId());
         // Reach selection is decided by the mixin on Create's TravellingPoint. SimuRail wraps the
@@ -84,6 +118,28 @@ public class TurnoutPoint extends TrackEdgePoint {
         // every train in whatever road they were last left in. Standing its steering down once, now
         // that its classes can be loaded, is what gives this mod's turnouts the decision.
         com.echorbit.railwayengineering.logic.SimuRailBridge.quietSwitchSteering();
+        // <b>Say whether the hook is actually in the class.</b> An injection that does not apply is
+        // silent - this project asks for {@code require = 0} on purpose, so that a Create update
+        // cannot stop the mod loading - and a silent miss looks exactly like a machine that works
+        // while every train takes the road the game would have picked anyway. One reflection call at
+        // start-up turns that into a line that can be read, instead of a session spent guessing.
+        CreateRailwayEngineering.LOGGER.info("[create_railway_engineering] turnout steering hook {}",
+                steeringInstalled() ? "installed" : "MISSING - trains will take Create's straightest road");
+    }
+
+    /** Whether the wrapper on {@code TravellingPoint.travel} was merged into Create's class. */
+    private static boolean steeringInstalled() {
+        try {
+            for (java.lang.reflect.Method method
+                    : com.simibubi.create.content.trains.entity.TravellingPoint.class.getDeclaredMethods()) {
+                if (method.getName().contains("steerByTurnout")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // A class that cannot be read is reported as not installed, which is the safe reading.
+        }
+        return false;
     }
 
     public BlockPos machine() {
@@ -97,6 +153,34 @@ public class TurnoutPoint extends TrackEdgePoint {
     /** The throat this point belongs to, as the graph stores it. */
     public TrackNodeLocation throat() {
         return edgeLocation == null ? null : edgeLocation.getSecond();
+    }
+
+    /**
+     * Whether this point governs the direction a train is arriving from: its throat is the node
+     * that train is heading towards.
+     *
+     * <p><b>Not {@code isPrimary}.</b> That inherited test is {@code
+     * edgeLocation.getSecond().equals(node.getLocation())}, and the equality it uses includes the
+     * node's height offset and dimension key. A point attached before a rebuild therefore stops
+     * governing a throat that has not moved, with the coordinates identical and the block identical;
+     * see {@link Turnouts#sameNode}. The difference matters because this test is what decides
+     * whether a train is asked about the turnout at all, and "not asked" is answered silently by
+     * Create's own straightest road.
+     */
+    public boolean serves(TrackNode heading) {
+        return heading != null && Turnouts.sameNode(throat(), heading.getLocation());
+    }
+
+    /**
+     * The neighbour on this point's arrival edge - the node a train comes from.
+     *
+     * <p>Every point of ours is written with the throat as its second node, so the first is always
+     * the far end of the edge it governs. That makes the set of points on a throat the same thing as
+     * the set of roads leaving it, which is what {@link Turnouts#exits} reads when the graph's own
+     * connection map cannot be trusted to hold exactly three.
+     */
+    public TrackNodeLocation neighbour() {
+        return edgeLocation == null ? null : edgeLocation.getFirst();
     }
 
     /**
@@ -114,9 +198,37 @@ public class TurnoutPoint extends TrackEdgePoint {
         return demand;
     }
 
+    /** The road number the demand was resolved from, or -1; see {@link #road}. */
+    public int road() {
+        return road;
+    }
+
     /** Point this turnout at the node the wanted road leads to; null means "hold nothing". */
     public void setDemand(TrackNodeLocation exit) {
+        setDemand(exit, -1);
+    }
+
+    /** The exit the last train was given here, or null when no train has crossed since the load. */
+    public TrackNodeLocation given() {
+        return given;
+    }
+
+    /** Record the exit a train was just sent along; the display reads it, the selection never does. */
+    public void noteGiven(TrackNodeLocation exit) {
+        if (exit != null) {
+            given = exit;
+        }
+    }
+
+    /**
+     * The same, with the road number the node was resolved from.
+     *
+     * @param exit the node the wanted road leads to, or null to hold nothing
+     * @param road 0 straight, 1 left, 2 right, or -1 when the caller does not know
+     */
+    public void setDemand(TrackNodeLocation exit, int road) {
         demand = exit;
+        this.road = exit == null ? -1 : road;
     }
 
     /** Whether this turnout has been asked for a road at all. */
@@ -185,24 +297,7 @@ public class TurnoutPoint extends TrackEdgePoint {
      */
     public Map.Entry<TrackNode, TrackEdge> pick(List<Map.Entry<TrackNode, TrackEdge>> candidates,
                                                 TrackEdge arriving) {
-        if (demand == null || candidates == null) {
-            return null;
-        }
-        for (Map.Entry<TrackNode, TrackEdge> candidate : candidates) {
-            if (candidate == null || candidate.getValue() == null) {
-                continue;
-            }
-            // Never send a train back down the edge it is already on: the demand names the stem in
-            // a facing move, and a train arriving from the stem must not be turned round.
-            if (candidate.getValue() == arriving) {
-                continue;
-            }
-            TrackNode node = candidate.getKey();
-            if (node != null && demand.equals(node.getLocation())) {
-                return candidate;
-            }
-        }
-        return null;
+        return Turnouts.match(demand, candidates, arriving);
     }
 
     // ------------------------------------------------------------------ persistence
@@ -214,6 +309,7 @@ public class TurnoutPoint extends TrackEdgePoint {
         machine = tag.contains(TAG_MACHINE) ? BlockPos.of(tag.getLong(TAG_MACHINE)) : null;
         demand = tag.contains(TAG_DEMAND)
                 ? TrackNodeLocation.read(tag.getCompound(TAG_DEMAND), palette) : null;
+        road = tag.contains(TAG_ROAD) ? tag.getInt(TAG_ROAD) : -1;
     }
 
     @Override
@@ -225,6 +321,7 @@ public class TurnoutPoint extends TrackEdgePoint {
         }
         if (demand != null) {
             tag.put(TAG_DEMAND, demand.write(palette));
+            tag.putInt(TAG_ROAD, road);
         }
     }
 
@@ -241,6 +338,7 @@ public class TurnoutPoint extends TrackEdgePoint {
         super.read(buffer, palette);
         machine = buffer.readBoolean() ? buffer.readBlockPos() : null;
         demand = buffer.readBoolean() ? TrackNodeLocation.receive(buffer, palette) : null;
+        road = demand == null ? -1 : buffer.readInt();
     }
 
     @Override
@@ -253,6 +351,7 @@ public class TurnoutPoint extends TrackEdgePoint {
         buffer.writeBoolean(demand != null);
         if (demand != null) {
             demand.send(buffer, palette);
+            buffer.writeInt(road);
         }
     }
 

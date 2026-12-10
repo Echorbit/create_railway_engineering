@@ -63,19 +63,19 @@ public final class ApproachNotice {
     /** Console position to the last thing it said. Written from the network thread. */
     private static final Map<BlockPos, Notice> NOTICES = new ConcurrentHashMap<>();
 
-    private record Notice(String name, int lane, float along, long at) {
+    private record Notice(String name, int lane, int lanes, float along, long at) {
     }
 
     private ApproachNotice() {
     }
 
     /** Entry point for {@code StationApproachPayload}; an empty name takes the notice down. */
-    public static void put(BlockPos pos, String name, int lane, float along) {
+    public static void put(BlockPos pos, String name, int lane, int lanes, float along) {
         if (name == null || name.isEmpty()) {
             NOTICES.remove(pos);
             return;
         }
-        NOTICES.put(pos, new Notice(name, lane, along, System.currentTimeMillis()));
+        NOTICES.put(pos, new Notice(name, lane, lanes, along, System.currentTimeMillis()));
     }
 
     /** Forget everything, for leaving a world. */
@@ -115,10 +115,18 @@ public final class ApproachNotice {
 
     private static void draw(GuiGraphics graphics, Font font, Notice notice, int screenWidth) {
         boolean past = notice.along() < 0;
+        // <b>Which lane of how many.</b> A station with four roads can be approached on any of them,
+        // and "lane 2" alone does not say whether that is the second road of two or the second of
+        // four - which is the whole question a driver has when the platforms are side by side. The
+        // index counts them once, for the station, across the tracks rather than along them.
+        boolean several = notice.lanes() > 1;
         MutableComponent line = Component.translatable(past
-                ? "create_railway_engineering.approach.passed"
-                : "create_railway_engineering.approach.ahead",
-                notice.name(), notice.lane());
+                ? several ? "create_railway_engineering.approach.passed.of"
+                        : "create_railway_engineering.approach.passed"
+                : several ? "create_railway_engineering.approach.ahead.of"
+                        : "create_railway_engineering.approach.ahead",
+                several ? new Object[]{notice.name(), notice.lane(), notice.lanes()}
+                        : new Object[]{notice.name(), notice.lane()});
 
         String metres = past ? "" : Math.round(notice.along()) + " m";
         int lineWidth = font.width(line);

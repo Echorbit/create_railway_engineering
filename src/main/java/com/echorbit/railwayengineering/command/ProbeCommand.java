@@ -22,6 +22,10 @@ import com.echorbit.railwayengineering.logic.rail.BlockNetwork;
 import com.echorbit.railwayengineering.logic.rail.BlockSection;
 import com.echorbit.railwayengineering.logic.rail.PointMachineIndex;
 import com.echorbit.railwayengineering.logic.rail.RouteTable;
+import com.echorbit.railwayengineering.logic.rail.RunFile;
+import com.echorbit.railwayengineering.logic.rail.StationIndex;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -87,12 +91,20 @@ public final class ProbeCommand {
                                 .executes(ctx -> lead(ctx.getSource())))
                         .then(Commands.literal("routes")
                                 .executes(ctx -> routes(ctx.getSource())))
+                        .then(Commands.literal("stations")
+                                .executes(ctx -> stations(ctx.getSource())))
                         .then(Commands.literal("trace")
                                 .executes(ctx -> trace(ctx.getSource()))
                                 .then(Commands.literal("switches")
                                         .executes(ctx -> switches(ctx.getSource())))
                                 .then(Commands.literal("machines")
-                                        .executes(ctx -> machines(ctx.getSource())))));
+                                        .executes(ctx -> machines(ctx.getSource())))
+                                .then(Commands.literal("log")
+                                        .executes(ctx -> runLog(ctx.getSource()))
+                                        .then(Commands.literal("on")
+                                                .executes(ctx -> runLogSwitch(ctx.getSource(), true)))
+                                        .then(Commands.literal("off")
+                                                .executes(ctx -> runLogSwitch(ctx.getSource(), false))))));
     }
 
     private static int probe(CommandSourceStack src) {
@@ -362,6 +374,34 @@ public final class ProbeCommand {
                     + (text.isEmpty() ? "nothing" : text)), false);
         }
         return 1;
+    }
+
+    /**
+     * {@code /create_railway_engineering stations}: every named stop near the caller, with the road
+     * it stands on.
+     *
+     * <p>Written for the question "why is this station offering one way when it has four platforms".
+     * A station is not a name in the world - it is the set of stop markers carrying that name, and
+     * its roads are counted among the markers of one graph that stand within a station's width of
+     * each other. A platform whose marker was never placed, never named, or placed half a station
+     * away from the others is a road the route search cannot end at, and nothing in the window says
+     * so: it simply offers fewer rows. This dump says so, one marker per line.
+     */
+    private static int stations(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        var origin = src.getPosition();
+        List<StationIndex.Mark> marks = StationIndex.near(level, origin.x, origin.z, 256);
+        if (marks.isEmpty()) {
+            src.sendSuccess(() -> Component.literal("no named stop within 256 blocks"), false);
+            return 0;
+        }
+        for (StationIndex.Mark mark : marks) {
+            src.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                    "%s  road %d/%d  spacing %.1f  mark %.1f,%.1f  %s",
+                    mark.name(), mark.lane(), mark.lanes(), mark.spacing(), mark.x(), mark.z(),
+                    mark.pos().toShortString())), false);
+        }
+        return marks.size();
     }
 
     /**
@@ -648,6 +688,76 @@ public final class ProbeCommand {
     }
 
     /**
+     * {@code /create_railway_engineering trace log}: the running train's own log, and where it is.
+     *
+     * <p><b>The path is half the answer.</b> A log nobody can find is a log nobody reads, and the
+     * game directory of a modded instance is not somewhere a player browses. The last lines are
+     * printed for the case where the person asking is standing beside the train and wants to know
+     * <i>now</i>, without leaving the game.
+     */
+    private static int runLog(CommandSourceStack src) {
+        ServerLevel level = src.getLevel();
+        src.sendSuccess(() -> Component.literal("run log " + (RunFile.enabled() ? "on" : "off")
+                + "  " + RunFile.DIR), false);
+        AtcUnitBlockEntity unit = nearestUnit(level, src.getPosition(), false);
+        if (unit == null) {
+            src.sendFailure(Component.literal("no atc unit within " + UNIT_REACH + " blocks"));
+            return 0;
+        }
+        AtcUnitBlockEntity found = unit;
+        Path file = found.runFilePath();
+        src.sendSuccess(() -> Component.literal("unit " + found.getBlockPos().toShortString()
+                + "  running=" + (found.autoRunning() ? "yes" : "no")
+                + "  file=" + (file == null ? "none yet" : file.getFileName())), false);
+        if (file == null) {
+            // Nothing has run yet, so what a reader needs is the other half: whether a start was
+            // asked for and refused. That is the run with no file.
+            src.sendSuccess(() -> Component.literal("  no run written by this unit yet;"
+                    + " attempts are recorded as " + found.getBlockPos().getX() + "_"
+                    + found.getBlockPos().getZ() + "-refused.log"), false);
+        } else {
+            for (String line : tail(file, LOG_LINES)) {
+                src.sendSuccess(() -> Component.literal("  " + line), false);
+            }
+        }
+        Path attempts = file == null
+                ? null
+                : file.getParent().resolve("atc-" + found.getBlockPos().getX() + "_"
+                + found.getBlockPos().getZ() + "-refused.log");
+        if (attempts != null && Files.isRegularFile(attempts)) {
+            src.sendSuccess(() -> Component.literal("refused starts:"), false);
+            for (String line : tail(attempts, REFUSED_LINES)) {
+                src.sendSuccess(() -> Component.literal("  " + line), false);
+            }
+        }
+        return 1;
+    }
+
+    private static int runLogSwitch(CommandSourceStack src, boolean on) {
+        boolean now = RunFile.setEnabled(on);
+        src.sendSuccess(() -> Component.literal("run log " + (now ? "on" : "off")
+                + "  (" + RunFile.DIR + ")"), false);
+        return 1;
+    }
+
+    /**
+     * The last lines of a file, or a note that it could not be read.
+     *
+     * <p>Read whole rather than seeked: a run log is capped in size by the writer, and the cap is
+     * small enough that the difference does not matter - while a seek that lands in the middle of a
+     * multi-byte character would print a line of noise at the top of what is meant to be evidence.
+     */
+    private static List<String> tail(Path file, int lines) {
+        try {
+            List<String> all = Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8);
+            int from = Math.max(0, all.size() - lines);
+            return all.subList(from, all.size());
+        } catch (Exception failed) {
+            return List.of("(could not read " + file.getFileName() + ": " + failed + ")");
+        }
+    }
+
+    /**
      * <p>Nearest rather than the one being looked at: a command run from a chat box has no crosshair,
      * and the operator is standing beside the train he is asking about - at the platform it failed to
      * reach, usually.
@@ -678,6 +788,12 @@ public final class ProbeCommand {
 
     /** How far from the caller a unit counts as the subject of a command, in blocks. */
     private static final int UNIT_REACH = 320;
+
+    /** How many lines of a run log a chat box is asked to carry. */
+    private static final int LOG_LINES = 14;
+
+    /** And of the refused-start file, where the interesting thing is the repetition. */
+    private static final int REFUSED_LINES = 6;
 
     /** The controller's modes, in ordinal order, for naming why a run stopped. */
     private static final String[] AUTO_MODES = {"aligning", "running", "braking", "arrived",

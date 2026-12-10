@@ -134,6 +134,28 @@ that can say which end it is, a place for the decision to live, and stations a t
   capacity, separating them in speed and budget alike; a stop marker's cut opens it for the same
   reason. The panel names the state and the goggles explain a zero output.
 
+- **A station with several roads is a list, one row per road, and the road can be changed without
+  stopping.** A station of three platform roads used to answer with one way - whichever road the
+  search reached first - so a train due on the second road could only be sent there by finding a
+  station whose one answer happened to be that road. The station page now counts the roads under a
+  name (the same name on more than one stop marker, within sight of each other) and lists each of
+  them: the road's number of the count, its length, and whether reaching it means leaving along the
+  end behind the train. Clicking a row makes that road the plan; clicking another while the run is
+  already going re-plans the way without stopping the train, and a plan the run already agrees with
+  is left alone rather than restarted from a stand.
+
+  Two ways to one station are told apart by the marker they end at and the end they leave by, not by
+  the junction that leads there: a second platform road is the same name further along, and the two
+  ways differ only in which end of the train goes first.
+
+- **The plate on the sleepers lies with the track, and only its arrow leans.** The overlay models
+  this copies carry one baked indicator angle each, which is right on a turnout whose branch leaves
+  at that angle and wrong on most: a branch here is four to seven degrees at one throat and thirty
+  at the next, and turning the whole plate to face it laid a square across the sleepers. The plate
+  is now one texture lying along the approach the way the rails do, with the arrow its own quad,
+  aimed at the exact heading of the road the points are set for and tinted in that road's colour -
+  the same three colours the hand-held overlay draws its roads in.
+
 ### Fixed
 
 - **The point machines are measured from their rails, at the height of the wheels.** Three numbers
