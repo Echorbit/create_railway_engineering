@@ -1,19 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.21.1-beta.1
 
-The first steps towards letting the machine drive, and the ground it needs underneath: a locomotive
-that can say which end it is, a place for the decision to live, and stations a timetable can name.
+The first build published outside this machine. Everything the mod has done so far is in it: a
+console that commands rather than transmits, an automatic unit that plans against Create's own
+track graph, block sections and routes that keep two trains apart, point machines that throw a
+turnout and then say which road the rails are actually on, and a run record that writes itself
+out when a train leaves its plan.
 
-### Removed
-
-- **The dispatch desk and the dispatch wall are gone.** Both were experiments that never became a
-  thing a player could work with: the desk only relayed a wrench to a device that already has its
-  own face, and the wall's drawing was never reliable enough to steer a railway by. The wall was
-  also the only block whose removal hook had to load chunks, and that is what made quitting a world
-  spin. The blocks, their items, models, textures, recipes, loot tables and packets are removed
-  outright rather than hidden. What the wall was meant to show stays: block sections, the route
-  table and the automatic side are untouched, and the unit's own window still reads them.
+It is a beta because the automatic side has been proven on one railway, by one driver, in a yard
+with five turnouts. The parts that decide are new, and those are the parts that will be wrong
+first. A console placed by an earlier build is the same block here; nothing else about a saved
+world is a promise.
 
 ### Added
 
@@ -168,7 +166,127 @@ that can say which end it is, a place for the decision to live, and stations a t
   keys, and the model, the collision shape, the click volumes, the key lamps and the panel's last
   row all follow that answer. The diesel console keeps both its id and its contents, so a saved
   console is the same block it was.
+### Changed
 
+- **The train list says what an engine is doing, and separately what a click would do to it.**
+  Both used to share one slot at the right of the row, so the word "Cut out" - the label of the
+  button that cuts - stood where the state "cut out" would stand, and an engine that was pulling
+  read as one already switched out; the 27% beside it then looked like a switched-out engine still
+  producing power. The row now carries four columns: the car's name, the load, the state it is in
+  (lead, in service, cut out, no drive) in that state's own colour, and - only where a click does
+  anything - a switch labelled with the action instead.
+
+- **The item descriptions use the terms the trade uses.** The blocks were described as they look
+  rather than by the names their railway counterparts are defined by, which left the retarder's one
+  defining number unnamed, the track circuit's boundary called a joint between two devices, and the
+  point machine's two positions called left and right. They now follow the published definitions:
+  the retarder's **critical speed** as the boundary between braking work and resistance work
+  (TB/T 2460), the **track section** as the unit carrying occupancy detection for interlocking and
+  blocking logic, bounded by **insulated joints** and shunted by the wheelsets (railway signalling
+  vocabulary), the **point machine's** normal and reverse positions with locking and indication, the
+  weighbridge's **bogie weighing** and the eccentric load it exposes (GB/T 11885), the **locomotive
+  stopping mark** as one of the signal signs, and **lead**, **helper** and **double heading** as the
+  regulations define them for a consist. Nothing about the equipment changed; only what it calls
+  itself.
+
+- **The automatic unit's icon is a lit console, not a black box.** Its item used the block model
+  unchanged, and every surface that model shows in the inventory - the display glass, the map plate,
+  the panel - is a texture with a brightness around fourteen out of two hundred and fifty-five. The
+  icon therefore read as a featureless slab next to the cab's, which is carried by brass, steel and
+  desk at four to ten times that. The unit now has its own item model, built the way the cab's is:
+  the same stack of plinth, cabinet and desk, the map inlay under a brass frame, three brass keys,
+  steel kick plates on both long faces, and a brass-framed display with a lit glass on **either**
+  side, so the icon reads the same in the inventory and in the hand. The glass itself is a new
+  texture, a dark glass with a route and three stations on it, at the brightness a screen should
+  have.
+
+- **The desk's map turns with the train, and the marker does not.** North-up on a thumbnail this
+  size asks the reader to do the turn in their head at every curve, which is the one thing the
+  picture exists to save them. The heading now always runs up the plate and the marker is a fixed
+  arrow pointing that way. The sideways stretch went with it: a picture scaled 1.2:1 cannot be
+  rotated without turning every curve into an oval, so the plate shows more railway to either side
+  instead of stretching what it has.
+
+- **The marker is red.** It was near-white, and the line the engine stands on is pale blue, so the
+  marker dissolved into the track at exactly the place a reader looks first. Red is the hue the
+  drawing had left: stations are amber or pale blue, the planned route is amber, the track is blue at
+  two weights.
+
+- **Position travels on its own packet, ten times a second.** It used to ride in the unit's update
+  tag, which also carries the whole track picture and could therefore only afford to be sent every
+  thirty-two blocks of travel - so the marker sat where the train had been and then jumped. A
+  position is forty bytes, in floats rather than whole blocks.
+
+- **One authority, one reverser frame.** The authority used to be a flag on every desk, repaired by
+  an election that ran until exactly one flag was set. Two flags can disagree between ticks, and the
+  repair picked the first end whenever it could not tell - so a driver at the Ⅱ end could lose the
+  handles to a desk nobody was standing at, and a reload could hand them over again. It is now one
+  end number kept by one desk on the locomotive (the first by coordinate, the same desk that already
+  arbitrates which end is which), and every other desk derives its flag from it once a tick. The only
+  writers are the three deliberate acts: taking the key, changing ends, swapping the plates - and a
+  swap now carries the authority with the desk rather than with the number.
+
+- **The reverser is one handle for the machine, read through two frames.** It used to be one per
+  cab, which is how a change of ends handed the new driver a direction nobody had chosen. Sharing it
+  verbatim is no better: the two ends look out at opposite ends of the engine, so the Ⅱ end's
+  "forward" is the Ⅰ end's "backward", and a copied number would send the train out of the window
+  the driver is not looking through. Each desk now carries a sign derived from its own facing against
+  the Ⅰ end's - that end being the one the plates are numbered by, so the end a driver already trusts
+  keeps the meaning it had - and only the hand-over to the gearbox is flipped. Throttle, reverser and
+  brake all pass the same active-end gate; the far end reads and configures, and says so.
+
+- **The station list is the network, not the picture.** It used to show the stations inside the
+  captured radius, which are exactly the ones a reader can already see on the map - the list could
+  not answer "how do I get to the yard two kilometres down the line", which is the question a
+  timetable exists for. Every named station on the level is listed, nearest first, with its distance
+  from the train on the row. One row per name: two markers on one station are two platforms of one
+  place.
+
+- **The station a reader picked is held by name, not by row.** The list is rebuilt whenever the
+  picture is re-cut or the train moves, and an index into it points at whatever slide of the network
+  now holds that place. A name is the one thing that does not move when the list underneath it does.
+
+- **Which end a desk is, is now stored rather than computed.** It used to fall out of the desk's
+  coordinate along the car, which is deterministic but is a fact about the blueprint and not about
+  the locomotive: a player could not nominate the end that faces the headshunt, and mirroring a
+  design renumbered every engine in the fleet. A double-ended engine now numbers its ends by the
+  order the desks were placed - first one down is Ⅰ, coordinates breaking a tie inside one tick -
+  and once the numbers on a car are a permutation of 1..n they are left alone, which is what lets a
+  swap stick across reloads. Old worlds fall back to coordinate order and are frozen there, so a
+  reload does not shuffle every engine's ends. `cab probe` prints both the stored and the computed
+  end, which is what makes a wrong end diagnosable.
+
+- **A resolved consist no longer outlives the press that changed it.** The consist is resolved once
+  per tick and cached, because coupling cannot change twice inside one. A claim can: taking the train
+  over wrote the claim, and the very next question - the panel redrawing, the unit answering the
+  player who had just pressed it - was still told who drove *before* the press. Changing the claim or
+  the authority now drops the cache.
+
+- **The map says which line the train is on.** A yard has several roads in it, and at a hundred
+  blocks across every one of them was the same weight: two parallel roads came out as two bars and
+  neither of them was obviously the engine's. The road the train stands on is now drawn bright and
+  wide, and everything else dim and thin, on the desk and in the window alike. The neighbouring road
+  reads as a neighbour rather than as a mark in the wrong place.
+
+- **The desk plate is a plate, not a Louvre.** Its top face borrowed the screen's texture, which is
+  a dark field with a lighter line every other texel - right for the six-unit display it was drawn
+  for, and ten raised-looking slats when stretched over thirteen units. The map now has its own flat
+  dark plate with a slight gradient towards the edges.
+
+- **The map's picture is the plate, edge to edge.** The drawing was inset by two tenths of a unit on
+  every side to leave a bare ring of desk around it, and that ring was read - correctly - as the edge
+  of the display: a railway ran across it and out onto the brass surround. The bounds now match the
+  plate's own `from`/`to`, so the picture covers it and everything clipped to those bounds is clipped
+  where the metal ends.
+### Removed
+
+- **The dispatch desk and the dispatch wall are gone.** Both were experiments that never became a
+  thing a player could work with: the desk only relayed a wrench to a device that already has its
+  own face, and the wall's drawing was never reliable enough to steer a railway by. The wall was
+  also the only block whose removal hook had to load chunks, and that is what made quitting a world
+  spin. The blocks, their items, models, textures, recipes, loot tables and packets are removed
+  outright rather than hidden. What the wall was meant to show stays: block sections, the route
+  table and the automatic side are untouched, and the unit's own window still reads them.
 ### Fixed
 
 - **A turnout from Steam 'n' Rails is driven, not just watched.** That mod's switch is not Create's -
@@ -249,6 +367,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   facts separate the three failures that all read as "the point machine did nothing": a machine that
   never found its points, a machine whose points are not on the plan, and a machine whose road the
   plan never asked for.
+
 - **The direction probe no longer starves a train that is standing still.** The throttle it opened
   was written as the current speed plus two points, capped at twelve: at a stand - where every probe
   begins - that is two points for ever. Two points is enough to keep a rolling train rolling and
@@ -260,6 +379,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   route. The record's mode-change note also writes what the console's handles are actually holding
   beside what the controller asked for, because until those two are side by side a console that
   refused an order and a controller that gave a useless one look identical.
+
 - **A record header can no longer take the server down with it.** The `start` line printed the
   block coordinate of the train with a floating-point specifier, and the accessor returns the
   coordinate as an integer: the first run that resumed from a save and tried to write its own header
@@ -268,6 +388,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   diagnostic that crashes the server is worse than none. A header that fails is still written, in a
   reduced form, because a header that is missing is retried every tick and would turn one bad field
   into a crash per tick.
+
 - **A switch a loop passes twice is driven for the passage the train is approaching, not the last
   one on the map.** A machine is one device with one pair of points, but a route can meet it twice -
   a loop, a branch run round and back - and the two passages can want the points opposite ways. The
@@ -280,6 +401,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   the train has not passed, and the road report asks about that passage only. A second train
   offering a route over the same machine is judged against the passage that train is approaching,
   so a loop's later reversal no longer refuses a road that is free now.
+
 - **A train can no longer run its plan backwards for the whole journey.** The direction probe
   answered every disagreement by writing `-1` into the reverser, so a first guess of `-1` could
   never be corrected: the train set off along the plan the wrong way, lost mileage until its
@@ -291,6 +413,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   agreement and turns it over on disagreement, gives up after three turns instead of spending the
   run opening the throttle and putting the brake on alternately, and the caller's hint only decides
   which way the handle is turned first.
+
 - **A plan is no longer drawn out of the back of the train.** The train's heading was offered to the
   route search whether it had been measured or read off the car's own axis, and an axis is a line,
   not an arrow: the pair of bogeys furthest apart gave a direction whose sense depended on the order
@@ -300,12 +423,14 @@ that can say which end it is, a place for the decision to live, and stations a t
   railway. Only a measured heading is used now; when there is none, both ends of the piece under the
   train are offered as ways, neither of them marked as a reversal, because a train that has not been
   seen to move has no behind.
+
 - **The run record is written with a header even when the run began in another session.** A record
   started by a run that was already going when its chunk loaded had no `unit`/`plan`/`start` lines:
   the only thing that writes them is the moment the run begins, and that moment belongs to a desk
   that no longer exists. The timestamps in those files were relative to zero, which is how they were
   recognised. The header is now written by the first tick that finds it missing, and it carries the
   heading the plan was drawn from and whether that heading was measured or read off the axis.
+
 - **`Double.MAX_VALUE` no longer prints as three hundred digits.** The block-distance column of a
   record uses the maximum double to mean "no block ahead"; printed with a format specifier it
   pushed every column after it off the line. It is written as `inf`, and the route-state column is
@@ -359,10 +484,12 @@ that can say which end it is, a place for the decision to live, and stations a t
   restoring is always allowed, because it only ever adds brake. "A dragging brake is the usual reason
   a fitter cuts one out on the move" is not modelled: a lapsed override is a released brake, not a
   stuck one, so the interlock has nothing to make an exception for.
+
 - **The train list names its columns.** One word pinned to the panel's right edge named nothing:
   with four columns of figures the reader has to be told which figure is which, so each column now
   carries its own caption above it - load, state, power, brake - and the two switches sit under the
   ones they throw.
+
 - **The dispatch wall now reads as a station diagram, not a projection.** It drew the rails where
   they are, only rotated, which made a yard sitting at an angle a staircase and a curved approach a
   wobble. Nodes are now placed on rows: their offset from the principal axis is clustered, the rows
@@ -374,6 +501,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   on a panel green is a signal aspect, and a plain section of line has not been through one. Rows
   share when the network has more roads than the wall has room for, so a dense yard compresses
   instead of collapsing into a smear.
+
 - **A picture can no longer be built entirely out of coordinates the panel cannot draw.** Every
   point - rail ends, machines, stations - is clamped into the diagram band, and a machine or a name
   further out than the band is dropped rather than pinned to the edge; an empty picture now means a
@@ -391,6 +519,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   speed, and the two figures together are what distinguishes a weak engine from a loaded one. The
   third row is the speed the driveline can reach, computed from two config values rather than
   guessed.
+
 - **The console's rated speed is now computed from the driveline by default.** Speed is commanded as
   a shaft speed - SimuRail sets an axle's target speed to the shaft speed times a fixed factor - so
   the top speed of a locomotive is a property of the driveline and owes nothing to the engine's
@@ -401,6 +530,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   manual figure and the word at the start of the row reports which is in force; pressing it hands the
   plate back. A world saved before this change adopts the computed rating on load, because the old
   number never matched its engine either.
+
 - **A dispatch wall: screens that join into one panel and run the railway from it.** The desk
   answered one device at a time; a dispatcher needs the whole railway at once. Screen cells placed
   side by side and on top of each other now join into one panel with no controller block, the
@@ -418,6 +548,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   route there and starts the run, and the two buttons start and stop the automatic side. Deleting
   the corner cell re-elects it, so the wall repairs itself. The picture is sent when the track
   changes, the moving part four times a second.
+
 - **A route is granted whole or refused whole, to one train at a time.** Block sections answered "is
   the track ahead occupied", a braking distance at a time - which is right for safety and wrong for
   ownership: two trains meeting on a single line each claimed the piece the other needed and neither
@@ -431,6 +562,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   back when the run ends, so a railway whose owner has gone is free again in five seconds. The window
   prints "line held" or "blocked at S7" beside the plan, the unit's goggles print the same,
   and a new `routes` probe lists every granted route and its blocks.
+
 - **The railway is cut into block sections, and each one is given to one train at a time.** Point
   machines answered half of the question a train must have settled before it moves - is the switch
   set for me - and nothing answered the other half, so two trains that agreed about every switch
@@ -445,6 +577,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   exactly like a switch set against it: brakes to a stand in `HELD`, without ending the run. The
   unit's goggles name the block under the train and say whether it is clear, held by this train or
   occupied by another, and a new probe prints the partition under the caller for a bug report.
+
 - **A point machine holds a switch where a route put it.** A SimuRail switch is a block: a player can
   throw it, redstone can throw it, and neither is prevented while a train is approaching - there is
   no lock for a switch in this game. The machine beside it does the next best thing. Told which road
@@ -455,6 +588,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   eight blocks by position, so it survives a save and finding it again after the points are moved.
   A train running under an automatic unit asks the machines along its route once every four ticks and
   brakes if one is set against it, without ending the run - a new `HELD` mode, printed in amber.
+
 - **The picture is cut to fit the window, not to a fixed radius.** Every capture used to stop at two
   hundred and fifty-six blocks while the window could show eight hundred across, so the track ended a
   third of the way to the edge and read as the railway having been lifted. The window now says how far
@@ -462,11 +596,13 @@ that can say which end it is, a place for the decision to live, and stations a t
   blocks; the segment budget follows the reach instead of being a flat six hundred and forty. The
   zoom floor drops with it, so the reader can now look further out rather than being stopped at the
   edge of the bytes.
+
 - **A unit that is not on a car says so.** `NO_CAR` joins the states: a console is beside it, but
   there is no bogey under it. The same check stops the unit from putting the block's own position on
   the map - in a sub-level that is a plot coordinate which never moves, so a marker that did not
   follow the train, and an arrow that never appeared, both looked like faults in the map rather than
   in the mounting.
+
 - **A stop marker is a place again, not a brake.** It used to run a deceleration curve and hold any
   train that came within two hundred blocks, with the train's traction cut so the two could not
   fight - which made every platform stop board a red signal. Passing a station meant walking back to
@@ -475,26 +611,31 @@ that can say which end it is, a place for the decision to live, and stations a t
   of the station it stands on. Stopping is the route's business (the automatic side brakes to the
   mark it is routed to) or the driver's. The deceleration steps and the sneak-to-release gesture went
   with the brake.
+
 - **The window tells the driver what is coming up.** Within two hundred blocks of a named stop, the
   console puts a line across the top of the screen: the station, which road, and how far ahead it is.
   The distance is the projection onto the train's own direction of travel rather than a radius, so
   "133 m" means ahead and not "133 m in some direction"; the colour goes from white to amber to red as
   the platform arrives. Only the player at the console that sent it sees it - several trains can be
   running, and a notice belongs to the one the reader is standing in.
+
 - **The train's name moved to the automatic unit.** A train number belongs to the consist: every
   engine in it reports the same one and a dispatcher looks the train up by it. A consist has two
   consoles and one name, so whichever console a player happened to be standing at was the wrong place
   to set it. The unit already knows the whole consist, so the name is set on its window: press the
   name in the title row, type, Enter. The console still shows it, as a read-out.
+
 - **The unit's screen is configurable.** What it says, how fast it scrolls and what colour it is - a
   new panel on the window, three settings that are always sent together. Left empty, the text falls
   back to the consist's train-number strip, so a unit nobody has configured still reads the right
   thing the moment its train is coupled up.
+
 - **The picture covers four times the ground.** The capture radius went from 128 to 256 blocks and
   the segment budget from 160 to 640, and coordinates are now one-block shorts rather than bytes
   scaled to the radius. On a window zoomed out to four hundred blocks this is the difference between
   a railway that stops a third of the way across and one that runs off the edge, which is what a map
   is for. Edges are also sampled at a two-block chord instead of six, so a curve reads as a curve.
+
 - **The map lies on the desk.** The glass keeps the train-number strip; the picture of the track
   around the train moved down onto the desk top, which is the largest surface on the machine and the
   one a driver already looks down at. It is drawn on a plane turned a quarter about X ahead of the
@@ -503,11 +644,13 @@ that can say which end it is, a place for the decision to live, and stations a t
   railway is a long thing. Pressing the map opens the window - that is what "show me more" means
   when the thing being pressed is a thumbnail. The picture stops short of the brass lip, which
   stands proud of the desk and would otherwise cut its far edge off.
+
 - **The unit fills its cell sideways.** The cabinet, the desk and the housing used to stop six
   tenths of a unit short of either edge, which is a box's worth of air and, next to a console, a gap
   wide enough to see the carriage behind it. They now run to the cell edge less a hair - a hair, not
   flush, because two of these side by side with coplanar faces resolve as flicker. The roof grille
   is gone: it stood over the glass and cut the top off the number strip.
+
 - **Stations on stop markers.** A marker has always known how to stop a train on itself; it had no
   name, so a route could not refer to it. Naming it with a name tag now also puts a `station_point`
   on Create's track graph - a station that is a name and a place, rather than a `GlobalStation` built
@@ -516,12 +659,14 @@ that can say which end it is, a place for the decision to live, and stations a t
   broken. The point type is registered from its own static initialiser and touched from the mod
   constructor, because Create looks a saved point's type up by id while loading the network - a type
   registered later is dropped without an error.
+
 - **The ATC unit.** A cabinet that stands against a console, one per locomotive, where the automatic
   side will live. It has no handles: the console keeps writing into the gearbox and the unit will
   write into the same one on the driver's behalf. It reports its own state instead of refusing to be
   placed - `wired to a console`, `no console beside it`, `this locomotive already has a unit` - so a
   unit put down in the wrong place says what is wrong with it. Empty hand and the goggles both read
   that state.
+
 - **The lead can be set from the unit.** Pressing an ATC unit with an empty hand puts its locomotive
   in charge, through the same checked path as the key on the console - throttle at zero, reverser
   centred, train standing - and moves the authority to the end the unit stands beside. A unit on a
@@ -529,6 +674,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   itself, and two boxes deciding on their own is the disagreement the one-lead rule exists to stop.
   The unit reports what it became: `driving, authority at this end`, `driving, authority at the other
   end`, `helper, under L000001`, or the state it is stuck in.
+
 - **The unit has a screen instead of a cabinet front.** The model is now the console's desk with a
   display where the instruments were: a train-number strip that scrolls behind the bezel, and the
   railway underneath it. The strip is cut glyph by glyph rather than clipped, because a block entity
@@ -536,6 +682,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   inside the glass and the panel reads as a flap display. Both halves are drawn from fields the
   server resolves and mirrors; the client has no track graph and no coupling graph, and can work
   neither out for itself.
+
 - **The track around the unit, on the glass and in a window.** The server walks Create's track graph
   five times a minute and sends the edges near the unit as flat segments, quantised to a byte each
   and captured through `TrackEdge.getPosition` so that curves are sampled rather than cut into their
@@ -548,15 +695,18 @@ that can say which end it is, a place for the decision to live, and stations a t
   about where a train can stop. Nothing on the client reads a graph or asks a block entity anything:
   the picture and the station list arrive in the packet that opens the window, and only the moving
   parts travel in data slots.
+
 - **`/create_railway_engineering cab swap`.** Exchange the two ends of a locomotive, so the Ⅰ end is
   the one the number plate is on rather than the one the coordinates happen to put first. Gated like
   a change of ends: driving locomotive, throttle at zero, reverser centred, train standing.
+
 - **The train is drawn as an arrow, and its length as a band.** A cross said where the engine was and
   nothing about where it was going; the direction of travel is now measured from two successive
   positions and drawn as a triangle, cased in dark so it survives crossing a bright line. Behind it
   runs one band per car: a car is a rigid sub-level, so the segment between its two outer bogeys is
   where it actually stands on the rails, and the run of bands is the difference between "a train is
   here" and "this much of the line is taken". Both are on the desk and in the window.
+
 - **Routing from the ATC window.** A destination chosen from the station list is now planned against
   Create's track graph: an A* over graph nodes, weighted by track length, honouring the graph's own
   turn rules, and seeded from both ends of the piece of track the train is standing on so the plan
@@ -566,6 +716,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   station by that name, no way through, and a search that ran out of budget - because they are four
   different things to go and fix. A route is a plan, not a drive: what follows is the automatic side
   writing into the gearbox.
+
 - **The plan drives.** A fourth button on the window hands the lead console's handles to the unit,
   which then works the throttle and the brake it shares with a person: it follows the planned line,
   holds a braking curve to the end of it, and stops there with the brake on. The line, the length
@@ -596,108 +747,6 @@ that can say which end it is, a place for the decision to live, and stations a t
     six blocks off the plan and a stop marker cutting the traction end the run in the same way,
     with the handles left where the controller put them.
 
-### Changed
-
-- **The train list says what an engine is doing, and separately what a click would do to it.**
-  Both used to share one slot at the right of the row, so the word "Cut out" - the label of the
-  button that cuts - stood where the state "cut out" would stand, and an engine that was pulling
-  read as one already switched out; the 27% beside it then looked like a switched-out engine still
-  producing power. The row now carries four columns: the car's name, the load, the state it is in
-  (lead, in service, cut out, no drive) in that state's own colour, and - only where a click does
-  anything - a switch labelled with the action instead.
-- **The item descriptions use the terms the trade uses.** The blocks were described as they look
-  rather than by the names their railway counterparts are defined by, which left the retarder's one
-  defining number unnamed, the track circuit's boundary called a joint between two devices, and the
-  point machine's two positions called left and right. They now follow the published definitions:
-  the retarder's **critical speed** as the boundary between braking work and resistance work
-  (TB/T 2460), the **track section** as the unit carrying occupancy detection for interlocking and
-  blocking logic, bounded by **insulated joints** and shunted by the wheelsets (railway signalling
-  vocabulary), the **point machine's** normal and reverse positions with locking and indication, the
-  weighbridge's **bogie weighing** and the eccentric load it exposes (GB/T 11885), the **locomotive
-  stopping mark** as one of the signal signs, and **lead**, **helper** and **double heading** as the
-  regulations define them for a consist. Nothing about the equipment changed; only what it calls
-  itself.
-- **The automatic unit's icon is a lit console, not a black box.** Its item used the block model
-  unchanged, and every surface that model shows in the inventory - the display glass, the map plate,
-  the panel - is a texture with a brightness around fourteen out of two hundred and fifty-five. The
-  icon therefore read as a featureless slab next to the cab's, which is carried by brass, steel and
-  desk at four to ten times that. The unit now has its own item model, built the way the cab's is:
-  the same stack of plinth, cabinet and desk, the map inlay under a brass frame, three brass keys,
-  steel kick plates on both long faces, and a brass-framed display with a lit glass on **either**
-  side, so the icon reads the same in the inventory and in the hand. The glass itself is a new
-  texture, a dark glass with a route and three stations on it, at the brightness a screen should
-  have.
-- **The desk's map turns with the train, and the marker does not.** North-up on a thumbnail this
-  size asks the reader to do the turn in their head at every curve, which is the one thing the
-  picture exists to save them. The heading now always runs up the plate and the marker is a fixed
-  arrow pointing that way. The sideways stretch went with it: a picture scaled 1.2:1 cannot be
-  rotated without turning every curve into an oval, so the plate shows more railway to either side
-  instead of stretching what it has.
-- **The marker is red.** It was near-white, and the line the engine stands on is pale blue, so the
-  marker dissolved into the track at exactly the place a reader looks first. Red is the hue the
-  drawing had left: stations are amber or pale blue, the planned route is amber, the track is blue at
-  two weights.
-- **Position travels on its own packet, ten times a second.** It used to ride in the unit's update
-  tag, which also carries the whole track picture and could therefore only afford to be sent every
-  thirty-two blocks of travel - so the marker sat where the train had been and then jumped. A
-  position is forty bytes, in floats rather than whole blocks.
-
-- **One authority, one reverser frame.** The authority used to be a flag on every desk, repaired by
-  an election that ran until exactly one flag was set. Two flags can disagree between ticks, and the
-  repair picked the first end whenever it could not tell - so a driver at the Ⅱ end could lose the
-  handles to a desk nobody was standing at, and a reload could hand them over again. It is now one
-  end number kept by one desk on the locomotive (the first by coordinate, the same desk that already
-  arbitrates which end is which), and every other desk derives its flag from it once a tick. The only
-  writers are the three deliberate acts: taking the key, changing ends, swapping the plates - and a
-  swap now carries the authority with the desk rather than with the number.
-- **The reverser is one handle for the machine, read through two frames.** It used to be one per
-  cab, which is how a change of ends handed the new driver a direction nobody had chosen. Sharing it
-  verbatim is no better: the two ends look out at opposite ends of the engine, so the Ⅱ end's
-  "forward" is the Ⅰ end's "backward", and a copied number would send the train out of the window
-  the driver is not looking through. Each desk now carries a sign derived from its own facing against
-  the Ⅰ end's - that end being the one the plates are numbered by, so the end a driver already trusts
-  keeps the meaning it had - and only the hand-over to the gearbox is flipped. Throttle, reverser and
-  brake all pass the same active-end gate; the far end reads and configures, and says so.
-- **The station list is the network, not the picture.** It used to show the stations inside the
-  captured radius, which are exactly the ones a reader can already see on the map - the list could
-  not answer "how do I get to the yard two kilometres down the line", which is the question a
-  timetable exists for. Every named station on the level is listed, nearest first, with its distance
-  from the train on the row. One row per name: two markers on one station are two platforms of one
-  place.
-- **The station a reader picked is held by name, not by row.** The list is rebuilt whenever the
-  picture is re-cut or the train moves, and an index into it points at whatever slide of the network
-  now holds that place. A name is the one thing that does not move when the list underneath it does.
-- **Which end a desk is, is now stored rather than computed.** It used to fall out of the desk's
-  coordinate along the car, which is deterministic but is a fact about the blueprint and not about
-  the locomotive: a player could not nominate the end that faces the headshunt, and mirroring a
-  design renumbered every engine in the fleet. A double-ended engine now numbers its ends by the
-  order the desks were placed - first one down is Ⅰ, coordinates breaking a tie inside one tick -
-  and once the numbers on a car are a permutation of 1..n they are left alone, which is what lets a
-  swap stick across reloads. Old worlds fall back to coordinate order and are frozen there, so a
-  reload does not shuffle every engine's ends. `cab probe` prints both the stored and the computed
-  end, which is what makes a wrong end diagnosable.
-- **A resolved consist no longer outlives the press that changed it.** The consist is resolved once
-  per tick and cached, because coupling cannot change twice inside one. A claim can: taking the train
-  over wrote the claim, and the very next question - the panel redrawing, the unit answering the
-  player who had just pressed it - was still told who drove *before* the press. Changing the claim or
-  the authority now drops the cache.
-- **The map says which line the train is on.** A yard has several roads in it, and at a hundred
-  blocks across every one of them was the same weight: two parallel roads came out as two bars and
-  neither of them was obviously the engine's. The road the train stands on is now drawn bright and
-  wide, and everything else dim and thin, on the desk and in the window alike. The neighbouring road
-  reads as a neighbour rather than as a mark in the wrong place.
-- **The desk plate is a plate, not a Louvre.** Its top face borrowed the screen's texture, which is
-  a dark field with a lighter line every other texel - right for the six-unit display it was drawn
-  for, and ten raised-looking slats when stretched over thirteen units. The map now has its own flat
-  dark plate with a slight gradient towards the edges.
-- **The map's picture is the plate, edge to edge.** The drawing was inset by two tenths of a unit on
-  every side to leave a bare ring of desk around it, and that ring was read - correctly - as the edge
-  of the display: a railway ran across it and out onto the brass surround. The bounds now match the
-  plate's own `from`/`to`, so the picture covers it and everything clipped to those bounds is clipped
-  where the metal ends.
-
-### Fixed
-
 - **A rake with no call sign can be told from the next one.** Cutting a train in two leaves the
   back half unnamed, which is correct - a standing rake is not a service - but every screen that
   named it then looked the same on both halves: the panel said "no number", the window's title said
@@ -706,6 +755,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   engine's locomotive number, which is unique in the save and never reissued, drawn dim so it is not
   mistaken for a call sign; the strip no longer deduplicates it, because that deduplication is for a
   call sign that belongs to a train and would hide a machine that has its own.
+
 - **A train number belongs to the train, not to the engine.** The number was derived per cab from
   that engine's own number, so two coupled locomotives each announced a different train - one rake,
   two call signs, on the plate outside the cab, on the unit's strip and in the window's title. The
@@ -717,6 +767,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   panel as "no number" until something gives it a real one. Nothing invents a temporary number: on a
   railway "temporary" is a designation issued against a path in the timetable, not a string a system
   makes up to fill a field.
+
 - **A dispatch panel no longer turns shutdown into an endless chunk churn.** The cell rescan on
   removal read its neighbours with `Level.getBlockState`, and that read runs from
   `LevelChunk.clearAllBlockEntities` inside `ServerLevel.unload`, reached from the shutdown drain on
@@ -727,6 +778,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   rescan - now goes through the chunk source and returns "no cell here" instead of loading a chunk.
   The unload guard added earlier is still there for the queue itself, but it was only ever half the
   story: this was the loop underneath it.
+
 - **"Save and Quit to Title" can no longer hang on a stuck chunk unload.** Vanilla ticks the chunk
   source during shutdown with a supplier hard-coded to "there is time", and the unload drain then
   polls its queue without a limit; a task whose chunk is not yet ready for saving re-queues itself,
@@ -736,12 +788,14 @@ that can say which end it is, a place for the decision to live, and stations a t
   drain) had written anything, and the process had to be killed. The drain now handles a bounded
   number of tasks per call, so the tick returns and chunk work progresses between passes, and if it
   stays saturated the remaining queue is abandoned with a warning so the shutdown reaches the save.
+
 - **The map no longer draws a road along its own frame.** Every coordinate was clamped to 256
   blocks, a leftover from the byte-per-coordinate layout that predated the signed-short one. A window
   that asks for a 664-block view has segments out to 332, so a quarter of the picture collapsed onto
   the line at 256 and was drawn as one long straight line running down the edge of the map,
   connecting nothing. The clamp is gone - the picture's own reach bounds the values and a short holds
   them - and the layout version is bumped so a picture saved with the bad positions is not read back.
+
 - **A consist is listed from the locomotive back, as a train list is.** The order came from whichever
   end the desk's facing happened to point at, so a locomotive at the head of its train could appear
   on the last row, under the wagons it was pulling. The working locomotive belongs at the head of a
@@ -749,6 +803,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   whenever the lead has at most one car coupled to it - in that case its end is the head by
   construction and no facing needs to be trusted. A lead coupled in the middle of its rake still
   falls back to the geometric order.
+
 - **A wall with a picture on it no longer takes the game down.** The renderer took the quad batch's
   vertex writer once and kept it for the whole cell, but a label has to be drawn after the shapes it
   sits on, which means ending that batch mid-frame. The writer is dead from then on, and the next
@@ -756,6 +811,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   `Not building!` straight out of the block entity renderer, which is fatal to the frame. Each shape
   now asks the buffer for the writer it is holding and appends to that, so ending a batch only costs
   the shapes already drawn.
+
 - **A double-headed train can change which engine is the lead.** The automatic unit on the trailing
   engine refused to take the train - "a box that could promote itself would be a second driver" - and
   yet the button was lit on exactly the units that could never act on it, so the only visible way to
@@ -772,6 +828,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   which car each desk stands on, the coupling graph itself, and per engine the load, the stress and
   the capacity the load is a percentage of, because the window's one percentage per engine cannot say
   whether two engines differ in force or in what their sources can give.
+
 - **A train coupled with copycat couplers is coupled in the window too.** SimuRail ships a
   disguised automatic coupler whose block entity is a *sibling* of the plain one - same interface,
   same fields, different superclass - and the coupling graph read the partner field off the plain
@@ -780,6 +837,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   uncoupled while the cars were physically joined. The interface is now what recognises a coupler and
   the field is looked up on the instance's own class; releasing a joint from the window went through
   the same wrong class and is fixed with it.
+
 - **A point machine finds the points it is standing next to.** It looked four blocks out from its own
   corner, at the same height plus two, and only accepted a block entity whose class name matched
   SimuRail's exactly. A box placed beside the sleepers - the normal way to place one - is five or six
@@ -790,6 +848,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   on the tick after the block is placed instead of up to a second later. The bridge also loses one
   method lookup failing as a reason to stop reading and writing altogether: each SimuRail method is
   now bound on its own, so a renamed helper no longer turns every machine's indication into "unknown".
+
 - **The marker on the desk's map points the way the train is going, and is no longer buried under the
   track.** Two separate faults, both visible at once. The plate's own y axis grows towards the far end
   of the desk, which is where the train is heading, but the picture was projected onto it with the
@@ -798,11 +857,14 @@ that can say which end it is, a place for the decision to live, and stations a t
   depth nearer the plate than the track it crosses, so passing trains drew over the one thing on the
   plate that must never be covered; the layers now step outwards in a fixed order - track, car band,
   station, marker - instead of three of them sharing a depth.
+
 - **The window's direction arrow is visible when the map is zoomed out.** It was there and six pixels
   wide, smaller than the white car band it sits on. Ten pixels at the floor, and a wider dark outline
   underneath, so it survives crossing its own footprint.
+
 - **The scale caption moved to the bottom right corner.** It sat on the position row, which put a lone
   figure a long way from the right edge with the rest of the foot empty to its left.
+
 - **The desk's map no longer blinks off, and no longer flickers between two positions.** Two causes,
   both of them the same mistake - treating a failed lookup as an answer. A unit decided whether it
   was wired up every ten ticks by asking the car's block map for its console, and Sable rebuilds that
@@ -810,6 +872,7 @@ that can say which end it is, a place for the decision to live, and stations a t
   itself unplugged, and the renderer stopped drawing the whole plate. It now keeps its verdict for up
   to two seconds of failed lookups. Separately, an update tag that arrived without the picture bytes
   blanked the copy on the client; a tag with no picture now leaves the old one on the desk.
+
 - **The picture no longer hides because the unit is not in charge.** Whether the unit may command
   the train is a fact for the readout and the lamp. The map, the cars and the marker are facts about
   the railway underneath, and they are drawn whatever the answer is - an unplugged unit on a
@@ -822,11 +885,13 @@ that can say which end it is, a place for the decision to live, and stations a t
   to paint one flat colour instead of a blur. Returning from that override without calling
   `renderBg` deleted the only call site, so everything hung off a dead path. `renderBackground` now
   fills and then calls it, which keeps the intent (no blur nobody would see) and puts the map back.
+
 - **A railway no longer leaves the panel.** Pieces were culled only when both of their ends were
   outside the rectangle, which left every piece that straddled the edge running out over the desk and
   up the brass lip. A block entity renderer has no scissor of its own, so each piece is now shortened
   to the rectangle before it is drawn - Liang-Barsky, four trims, no allocation - and station squares
   are clamped the same way.
+
 - **The map's blue border is gone.** It was drawn to tell an empty plate from a picture in the wrong
   place, and it was the same family of colour as the track inside it: from any angle the two read as
   one drawing and the reader could not tell track from frame. The brass surround is the frame.

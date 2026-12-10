@@ -8,7 +8,10 @@ Before running, generate a token at https://www.curseforge.com/account/api-token
 the environment; the token is not read from a file and is never written to the repository.
 
     CURSEFORGE_API_TOKEN=... python tools/publish_curseforge.py \
-        --changelog build/changelog-1.21.0.md
+        --changelog docs/release-notes/1.21.1-beta.1.md
+
+The changelog is a document written for the file page, not the repository's CHANGELOG.md cut to a
+version: docs/release-notes/TEMPLATE.md says what goes in it and why.
 
 The jar defaults to the newest ``create_railway_engineering-*.jar`` in the Downloads folder,
 which is where ``build_offline.py`` leaves its output.
