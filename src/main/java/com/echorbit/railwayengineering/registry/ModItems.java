@@ -109,6 +109,15 @@ public final class ModItems {
             ITEMS.register("point_machine", () -> new PointMachineItem(
                     ModBlocks.POINT_MACHINE.get(), new Item.Properties()));
 
+    /**
+     * Carriage plate. Described because its rules are not visible from the tablet: each plate gets
+     * one serial that is unique for the save, empty hand opens the name editor, and a named name tag
+     * sets the name directly. Fit it to a trailer so the ATC roster can tell which car it is.
+     */
+    public static final DeferredHolder<Item, BlockItem> VEHICLE_PLATE =
+            ITEMS.register("vehicle_plate", () -> new DescribedBlockItem(
+                    ModBlocks.VEHICLE_PLATE.get(), new Item.Properties()));
+
     private ModItems() {
     }
 }

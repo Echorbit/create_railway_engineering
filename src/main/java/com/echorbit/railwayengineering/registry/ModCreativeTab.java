@@ -29,6 +29,7 @@ public final class ModCreativeTab {
                         out.accept(ModItems.ATC_UNIT.get());
                         out.accept(ModItems.TRAIN_GEARBOX.get());
                         out.accept(ModItems.POINT_MACHINE.get());
+                        out.accept(ModItems.VEHICLE_PLATE.get());
                     })
                     .build());
 

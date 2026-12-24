@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "create_railway_engineering:block/vehicle_plate"
+    },
+    "facing=east": {
+      "model": "create_railway_engineering:block/vehicle_plate",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "create_railway_engineering:block/vehicle_plate",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "create_railway_engineering:block/vehicle_plate",
+      "y": 270
+    }
+  }
+}

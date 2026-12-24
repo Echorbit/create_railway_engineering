@@ -131,7 +131,7 @@ public final class RouteTable {
 
         List<Long> path = route == null ? List.of() : route.path();
         List<Integer> sections = BlockNetwork.sectionsOf(level, path);
-        int blocked = BlockNetwork.blocked(level, mine, sections);
+        int blocked = BlockNetwork.blocked(level, mine, sections, pilot);
         if (blocked != BlockNetwork.NONE) {
             return new Answer(BLOCKED, blocked, 0);
         }
@@ -457,17 +457,21 @@ public final class RouteTable {
                 // stands beside it is the only thing entitled to correct it. A route that cannot
                 // resolve a road for an inert switch reports against and holds the train; the
                 // machine fixes the switch in its own time, with nothing on the wheels.
-                // <b>Say it out loud when the road is changed next to a train.</b> A switch rewritten
-                // while the rake is on it is the one failure whose symptom - cars sent down two roads
-                // - leaves no trace of its cause: every latch reads correct afterwards, and the run
-                // record only knows the train left its plan. One line here, naming the old road, the
-                // new one and the distance, is what turns that into one question with one answer.
-                if (machine.target() != setting.target()
-                        && Math.abs(setting.at() - along) <= NEAR_LOG) {
+                // <b>Say it out loud whenever the road changes.</b> A switch rewritten while the
+                // rake is on it is the one failure whose symptom - cars sent down two roads -
+                // leaves no trace of its cause: every latch reads correct afterwards, and the run
+                // record only knows the train left its plan. The record of 23:42 also showed a road
+                // changed far outside the near window (a passage whose mileage came back wrong
+                // while the throat was being rebuilt), so only logging changes within 48 blocks
+                // hid exactly the write that put the points on the straight road. Every change
+                // now writes one line, with the passage mileage the change was resolved from.
+                if (machine.target() != setting.target()) {
                     LOGGER.info("[create_railway_engineering] switch {} road {} -> {} with the train "
-                                    + "{} blocks away",
+                                    + "{} blocks away (passage at {}, target {})",
                             setting.machine().toShortString(), machine.target(), setting.target(),
-                            String.format(java.util.Locale.ROOT, "%.1f", setting.at() - along));
+                            String.format(java.util.Locale.ROOT, "%.1f", setting.at() - along),
+                            String.format(java.util.Locale.ROOT, "%.1f", setting.at()),
+                            setting.target());
                 }
                 machine.setTarget(setting.target());
             }
@@ -499,15 +503,6 @@ public final class RouteTable {
 
     /** A cost large enough that a passage already behind the train never outranks one ahead. */
     private static final double LOST = 1.0e6;
-
-    /**
-     * How near a train a road change is worth a log line, blocks.
-     *
-     * <p>Forty-eight is three rakes: far enough that a change here cannot touch the train, near
-     * enough that anything the driver could see is recorded. Outside it a rewrite is ordinary route
-     * work and would only fill the log.
-     */
-    private static final double NEAR_LOG = 48.0;
 
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 

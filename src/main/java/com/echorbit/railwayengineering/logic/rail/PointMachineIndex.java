@@ -523,12 +523,22 @@ public final class PointMachineIndex {
             return "?";
         }
         java.util.List<Long> path = pilot.planPath();
-        StringBuilder text = new StringBuilder(3);
+        StringBuilder text = new StringBuilder(roads.length);
         for (int road = 0; road < roads.length; road++) {
             boolean on = roads[road] != 0L && !path.isEmpty() && path.contains(roads[road]);
-            text.append(on ? "SLR".charAt(road) : '-');
+            // <b>As many slots as the throat has roads.</b> A station throat has four or five, and
+            // indexing a three-letter string here threw inside the run record's own header - the
+            // one line that was meant to say which machines the plan drives, replaced by
+            // "(unreadable)". Roads past the named three are printed by number, the same way the
+            // panel and the saved target already number them.
+            text.append(on ? roadLetter(road) : '-');
         }
         return text.toString();
+    }
+
+    /** The one-character name of a road in a diagnostic string: S, L, R, then 3, 4, ... */
+    private static String roadLetter(int road) {
+        return road < 3 ? String.valueOf("SLR".charAt(road)) : String.valueOf(road);
     }
 
     /**
@@ -567,10 +577,7 @@ public final class PointMachineIndex {
                 count++;
             }
         }
-        if (count == 1) {
-            return found;
-        }
-        if (count < 2) {
+        if (count < 1) {
             return -1;
         }
         // <b>Two roads in the plan is not an ambiguity, and the stem is the reason.</b> A plan that
@@ -594,6 +601,25 @@ public final class PointMachineIndex {
         double planLength = Math.sqrt(here[0] * here[0] + here[1] * here[1]);
         if (planLength < 1e-6) {
             return -1;
+        }
+        if (count == 1) {
+            // <b>One matching road is an answer only when it leaves the way the plan travels.</b>
+            // While the graph is being rebuilt a path key can match the edge the train arrives on
+            // and nothing else. That edge is the stem read backwards, and returning its slot is how
+            // a four-road throat was handed road 2 - the straight branch - as "the road the plan
+            // takes" five blocks before the wheels reached it. A road pointing against the plan's
+            // direction is the arrival, not the departure, so this refuses to name one.
+            double[] end = found >= 0 && found < ends.length ? ends[found] : null;
+            if (end == null) {
+                return -1;
+            }
+            double dx = end[0] - centre[0];
+            double dz = end[1] - centre[1];
+            double length = Math.sqrt(dx * dx + dz * dz);
+            if (length < 1e-6) {
+                return -1;
+            }
+            return (dx * here[0] + dz * here[1]) / (length * planLength) > 0 ? found : -1;
         }
         int best = -1;
         double bestDot = -Double.MAX_VALUE;

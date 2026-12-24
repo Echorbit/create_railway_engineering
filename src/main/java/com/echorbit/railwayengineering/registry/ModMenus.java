@@ -63,6 +63,16 @@ public final class ModMenus {
                     () -> IMenuTypeExtension.create(
                             com.echorbit.railwayengineering.menu.StopMarkerMenu::fromNetwork));
 
+    /**
+     * A carriage plate's settings: the fixed serial and one editable name. Same open-packet
+     * contract as the stop marker, for the same reason - a plate fitted to a car lives in a
+     * sub-level where the client has no block entity to look up.
+     */
+    public static final DeferredHolder<MenuType<?>, MenuType<com.echorbit.railwayengineering.menu.VehiclePlateMenu>> VEHICLE_PLATE =
+            MENUS.register("vehicle_plate",
+                    () -> IMenuTypeExtension.create(
+                            com.echorbit.railwayengineering.menu.VehiclePlateMenu::fromNetwork));
+
     private ModMenus() {
     }
 }

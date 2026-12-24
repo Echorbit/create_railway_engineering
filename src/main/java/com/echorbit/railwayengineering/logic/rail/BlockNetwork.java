@@ -138,20 +138,60 @@ public final class BlockNetwork {
             this.zs = zs;
         }
 
-        /** How far a point stands from the nearest sample, on the ground and, when known, in height. */
+        /**
+         * How far a point stands from the rail centreline, measured in the ground plane, and gated
+         * in height when a height is known.
+         *
+         * <p><b>Nearest sample is not the same question as nearest rail.</b> The samples are two
+         * blocks apart and, on a long edge, capped at {@link #SAMPLE_MAX} steps; a bogey standing
+         * midway between samples on a straight road can be one block from its own sample and only a
+         * fraction of a block from a neighbouring diverging road's sample. Seating by nearest sample
+         * then puts the other train's wheels in the wrong section at a throat, and the section it
+         * was wrongly seated in reads as occupied - a train is held for a neighbour that is on
+         * another road and nowhere near its own. Projecting the wheel onto each rail segment
+         * instead answers the physical question: the point is on the rails it is riding (distance
+         * near zero) and off the diverging road by the real track separation.
+         */
         double away(double x, double y, double z) {
             double best = Double.MAX_VALUE;
-            for (int i = 0; i < xs.length; i++) {
-                double dx = xs[i] - x;
-                double dz = zs[i] - z;
+            int count = xs.length;
+            if (count == 0) {
+                return Double.MAX_VALUE;
+            }
+            if (count == 1) {
+                double dx = xs[0] - x;
+                double dz = zs[0] - z;
+                if (!Double.isNaN(y) && Math.abs(ys[0] - y) > REACH) {
+                    return Double.MAX_VALUE;
+                }
+                return Math.hypot(dx, dz);
+            }
+            for (int i = 0; i + 1 < count; i++) {
+                double ax = xs[i];
+                double az = zs[i];
+                double vx = xs[i + 1] - ax;
+                double vz = zs[i + 1] - az;
+                double span = vx * vx + vz * vz;
+                double t = span <= 1.0e-9 ? 0
+                        : ((x - ax) * vx + (z - az) * vz) / span;
+                if (t < 0) {
+                    t = 0;
+                } else if (t > 1) {
+                    t = 1;
+                }
+                double px = ax + vx * t;
+                double pz = az + vz * t;
+                double dx = px - x;
+                double dz = pz - z;
                 double flat = dx * dx + dz * dz;
                 if (flat >= best) {
                     continue;
                 }
                 if (!Double.isNaN(y)) {
-                    double dy = ys[i] - y;
-                    // Height is a gate rather than part of the distance: a line passing overhead is a
-                    // different railway, not a slightly further one.
+                    // Height is a gate rather than part of the distance: a line passing overhead is
+                    // a different railway, not a slightly further one.
+                    double py = ys[i] + (ys[i + 1] - ys[i]) * t;
+                    double dy = py - y;
                     if (dy * dy > REACH * REACH) {
                         continue;
                     }
@@ -398,15 +438,34 @@ public final class BlockNetwork {
     }
 
     /**
+     * The same check without a plan: any foreign wheel seated on the section blocks it. Kept for
+     * callers that only know section numbers (the route grant now passes the plan so the physical
+     * projection can be applied).
+     */
+    public static int blocked(Level level, Set<UUID> mine, List<Integer> sections) {
+        return blocked(level, mine, sections, null);
+    }
+
+    /**
      * The first of these sections this train may not enter, or {@link #NONE} when all of them are
      * free. The whole list is answered, not the first sample: a route is granted as a whole or not
      * at all, and "the third block is somebody's" is a number a dispatcher can look at.
+     *
+     * <p><b>Physical occupation is read through the plan's ground projection, not through the
+     * section number alone.</b> A section is a stretch of track with two ends; at a throat the
+     * rails of two roads lie less than a bogey's reaction distance apart and a car on one road can
+     * be seated in the other road's section. If that alone refused the route, a train would be
+     * denied its line by a neighbour standing on a road it never uses. With a {@code pilot} the
+     * foreign wheels' horizontal projections are tested against the route corridor (the same
+     * {@link #OBSTACLE_LATERAL} gate {@link #obstacleAhead} uses); only a wheel that actually
+     * projects onto this route's centreline counts as standing in its way. A lease is different:
+     * a claim is a reservation of the section itself and stays authoritative either way.
      *
      * <p>An empty {@code mine} answers {@link #NONE}, for the same reason {@link #clearAhead} gives
      * up: a train this mod cannot name cannot be told apart from the one standing in its way, and a
      * refusal inventing a conflict would be worse than no answer.
      */
-    public static int blocked(Level level, Set<UUID> mine, List<Integer> sections) {
+    public static int blocked(Level level, Set<UUID> mine, List<Integer> sections, AutoPilot pilot) {
         if (level == null || sections == null || sections.isEmpty() || mine == null || mine.isEmpty()) {
             return NONE;
         }
@@ -421,7 +480,15 @@ public final class BlockNetwork {
             if (built.get(id) == null) {
                 continue;
             }
-            if (!claimable(built, standing, id, mine, now)) {
+            if (heldByOther(built, id, mine, now)) {
+                return id;
+            }
+            Set<UUID> cars = standing.get(id);
+            if (cars == null) {
+                continue;
+            }
+            if (pilot == null ? hasForeign(cars, mine)
+                    : foreignOnPlan(level, cars, mine, pilot, pilot.along(), false)) {
                 return id;
             }
         }
@@ -465,6 +532,13 @@ public final class BlockNetwork {
      * section is claimed only while the train could still stop inside it, which is the same rule a
      * moving block system uses and the same number this class is handed as {@code reach}.
      *
+     * <p><b>Two different reasons to stop, kept apart.</b> A live claim by another train is a
+     * reservation and blocks its section outright. Physical occupation is the ground projection of
+     * the foreign wheels: a section's occupant set blocks this train only if at least one of those
+     * wheels projects onto this plan's corridor ahead ({@link #foreignOnPlan}); a neighbour seated
+     * in the same section at a throat while standing on another road is not in this train's path.
+     * Wheels on this track are also measured directly by {@link #obstacleAhead}, so the two agree.
+     *
      * @param level the level the train is in
      * @param mine  every car of the train, by sub-level; empty disables the whole check
      * @param pilot the plan being followed; its mileage and geometry are read, not changed
@@ -500,7 +574,17 @@ public final class BlockNetwork {
             // The section begins somewhere between the last sample and this one; the last sample is
             // the conservative answer, because the boundary is never further than that.
             double entry = Math.max(0, ahead - STEP);
-            if (!claimable(built, standing, id, mine, now)) {
+            // A reservation is a fact about the section: somebody has already been granted this
+            // stretch and will be coming down it, whether or not their wheels are on it yet.
+            if (heldByOther(built, id, mine, now)) {
+                return entry <= reach ? entry : Double.MAX_VALUE;
+            }
+            // Physical occupation is a fact about the wheels: it blocks this train only if one of
+            // the foreign bogeys seated in the section actually projects onto this plan's corridor
+            // ahead. A train on the neighbouring road at a throat can be seated in this section by
+            // the section table and still be metres off the plan; the projection is what separates
+            // "standing in my way" from "standing on the other road".
+            if (foreignOnPlan(level, standing.get(id), mine, pilot, from, true)) {
                 return entry <= reach ? entry : Double.MAX_VALUE;
             }
             if (entry > reach) {
@@ -511,6 +595,121 @@ public final class BlockNetwork {
             built.claims.put(id, new Claim(mine, now + CLAIM_TICKS));
         }
         return Double.MAX_VALUE;
+    }
+
+    /**
+     * How near the plan a foreign bogey may stand and still be counted on this line, blocks.
+     *
+     * <p>Tighter than {@link #REACH}: that constant answers "which section does this bogey belong
+     * to" and errs generous so a car rocking on its springs does not drop out of its own block.
+     * This one answers "is this the train in front of me", and a parallel track two blocks away is
+     * a different railway. One and a half blocks accommodates a curve's chord against the bogey's
+     * centre without reaching the neighbouring line.
+     */
+    private static final double OBSTACLE_LATERAL = 1.5;
+
+    /**
+     * Height difference beyond which another bogey is on another level, blocks.
+     *
+     * <p>A line passing overhead is not an obstacle; a bridge or an underpass is common in a yard
+     * and must not stop the train below it.
+     */
+    private static final double OBSTACLE_HEIGHT = 2.5;
+
+    private static final double OBSTACLE_MIN_GAP = 0.0;
+
+    /**
+     * The nearest foreign wheels standing on this plan ahead of the train, in blocks from its centre.
+     *
+     * <p><b>An independent second opinion, not a replacement for the sections.</b> The block layer
+     * is the authority on who owns which stretch, but its occupancy is an inference from bogeys to
+     * sections through the graph table - and that table is rebuilt when the graph changes, which is
+     * exactly when a train is most likely to be briefly missing from it. A moving-block controller
+     * does not trust an inference for the one question it cannot afford to get wrong: it measures
+     * the gap to the wheels themselves. This is the same measurement at the granularity this mod
+     * has: read every bogey, exclude this train's own, project the rest onto the plan, keep those
+     * within a length of rail and height of this train, and return the closest one ahead.
+     *
+     * <p>The answer is combined with {@link #clearAhead} by the caller as the smaller of the two.
+     * {@link Double#MAX_VALUE} means no foreign wheels on this line within the reach asked about.
+     *
+     * @param level the level the train is in
+     * @param mine  every car of this train, by sub-level
+     * @param pilot the plan being followed; read only
+     * @param reach how far ahead is worth looking, blocks
+     */
+    public static double obstacleAhead(Level level, Set<UUID> mine, AutoPilot pilot, double reach) {
+        if (level == null || pilot == null || mine == null || mine.isEmpty() || !(reach > 0)) {
+            return Double.MAX_VALUE;
+        }
+        List<BogeyIndex.Hit> hits = BogeyIndex.hits(level);
+        if (hits.isEmpty()) {
+            return Double.MAX_VALUE;
+        }
+        double sumY = 0;
+        int own = 0;
+        for (BogeyIndex.Hit hit : hits) {
+            if (hit.car() != null && mine.contains(hit.car())) {
+                sumY += hit.y();
+                own++;
+            }
+        }
+        if (own == 0) {
+            // This train's own wheels are unreadable, so no hit can be told apart from them.
+            return Double.MAX_VALUE;
+        }
+        double ownY = sumY / own;
+        double hereAt = pilot.along();
+        TrackRoute.Point here = pilot.pointAt(hereAt);
+        if (here == null) {
+            return Double.MAX_VALUE;
+        }
+        double range = reach + 16.0;
+        // Cheap rejection before the exact projection: a bogey well behind the train or far beyond
+        // the reach cannot be the next train ahead, and skipping it saves a full plan scan.
+        double[] heading = pilot.tangent(hereAt);
+        Table built = table(level);
+        double best = Double.MAX_VALUE;
+        for (BogeyIndex.Hit hit : hits) {
+            if (hit.car() != null && mine.contains(hit.car())) {
+                continue;
+            }
+            if (Math.abs(hit.y() - ownY) > OBSTACLE_HEIGHT) {
+                continue;
+            }
+            double dx = hit.x() - here.x();
+            double dz = hit.z() - here.z();
+            if (dx * dx + dz * dz > range * range) {
+                continue;
+            }
+            double forward = dx * heading[0] + dz * heading[1];
+            if (forward < -8.0 || forward > range + 32.0) {
+                continue;
+            }
+            for (AutoPilot.Fix fix : pilot.locateAll(hit.x(), hit.z(), OBSTACLE_LATERAL)) {
+                // <b>The corridor is one road, not a radius around the plan.</b> At a turnout the
+                // two roads are a fraction of a block apart near the toe, so a foreign train on the
+                // other road passes the lateral gate while standing nowhere near this track. The
+                // section a wheel seats on and the section this stretch of plan seats on name the
+                // same railway only when the wheel is on the plan's own rails; a different section
+                // is the other road, and is not an obstacle to this train. Table unavailable (mid
+                // rebuild) falls back to the lateral gate alone.
+                if (built != null) {
+                    int hitSection = built.seat(hit.x(), hit.y(), hit.z(), NONE);
+                    TrackRoute.Point onPlan = pilot.pointAt(fix.along());
+                    int planSection = onPlan == null ? NONE
+                            : built.seat(onPlan.x(), Double.NaN, onPlan.z(), NONE);
+                    if (hitSection != NONE && planSection != NONE && hitSection != planSection) {
+                        continue;
+                    }
+                }
+                double gap = fix.along() - hereAt;
+                if (gap > OBSTACLE_MIN_GAP && gap < best) {
+                    best = gap;
+                }
+            }
+        }
+        return best;
     }
 
     /**
@@ -532,24 +731,60 @@ public final class BlockNetwork {
     }
 
     /**
-     * Whether one section may be entered by this train.
+     * Whether somebody else holds this section under a live lease.
      *
-     * <p>Two questions, in order: is anybody else standing on it, and has somebody else been given
-     * it. The first is the physical one and cannot be argued with; the second is the lease, and a
-     * lapsed one is dropped here rather than waited for.
+     * <p>The lease is the reservation layer: a claim says another train has been granted this
+     * section, so it is not this one's to enter even if the other's wheels are still blocks away.
      */
-    private static boolean claimable(Table built, Map<Integer, Set<UUID>> standing, int id,
-                                    Set<UUID> mine, long now) {
-        Set<UUID> cars = standing.get(id);
-        if (cars != null) {
-            for (UUID car : cars) {
-                if (!mine.contains(car)) {
-                    return false;
+    private static boolean heldByOther(Table built, int id, Set<UUID> mine, long now) {
+        Claim claim = built.claims.get(id);
+        return claim != null && claim.until() > now && Collections.disjoint(claim.cars(), mine);
+    }
+
+    /** Whether a section's occupant set names at least one car outside this train. */
+    private static boolean hasForeign(Set<UUID> cars, Set<UUID> mine) {
+        if (cars == null) {
+            return false;
+        }
+        for (UUID car : cars) {
+            if (!mine.contains(car)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether any foreign bogey seated in a section actually projects onto this plan's corridor.
+     *
+     * <p><b>The physical question, asked in the ground plane.</b> A bogey is a point on a rail; the
+     * railway's answer to "is this wheel on my route" is the orthogonal projection of that point
+     * onto the plan polyline. The lateral gate is {@link #OBSTACLE_LATERAL}, the same one
+     * {@link #obstacleAhead} uses for a moving train, so the section layer and the moving-block
+     * measurement agree on what "on this line" means. Height is already handled when the bogey was
+     * seated: {@link Table#seat} gates it against the section's own rail height.
+     *
+     * <p>{@code aheadOnly} limits the answer to wheels in front of {@code from}, which is what a
+     * running train asks; a route grant asks about the whole planned corridor and includes every
+     * passage.
+     */
+    private static boolean foreignOnPlan(Level level, Set<UUID> cars, Set<UUID> mine,
+                                         AutoPilot pilot, double from, boolean aheadOnly) {
+        if (cars == null || cars.isEmpty() || pilot == null) {
+            return false;
+        }
+        for (BogeyIndex.Hit hit : BogeyIndex.hits(level)) {
+            UUID car = hit.car() == null ? UNKNOWN : hit.car();
+            if (!cars.contains(car) || mine.contains(car)) {
+                continue;
+            }
+            for (AutoPilot.Fix fix : pilot.locateAll(hit.x(), hit.z(), OBSTACLE_LATERAL)) {
+                if (!aheadOnly || fix.along() - from > OBSTACLE_MIN_GAP) {
+                    return true;
                 }
             }
         }
-        Claim claim = built.claims.get(id);
-        return claim == null || claim.until() <= now || !Collections.disjoint(claim.cars(), mine);
+        return false;
     }
 
     /**

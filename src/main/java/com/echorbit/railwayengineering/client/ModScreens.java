@@ -28,5 +28,6 @@ public final class ModScreens {
         event.register(ModMenus.TRAIN_GEARBOX.get(), TrainGearboxScreen::new);
         event.register(ModMenus.ATC.get(), AtcScreen::new);
         event.register(ModMenus.STOP_MARKER.get(), StopMarkerScreen::new);
+        event.register(ModMenus.VEHICLE_PLATE.get(), VehiclePlateScreen::new);
     }
 }

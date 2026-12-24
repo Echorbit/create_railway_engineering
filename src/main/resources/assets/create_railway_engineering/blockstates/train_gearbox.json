@@ -19,12 +19,12 @@
     "facing=east": {
       "model": "create_railway_engineering:block/train_gearbox",
       "x": 90,
-      "y": 270
+      "y": 90
     },
     "facing=west": {
       "model": "create_railway_engineering:block/train_gearbox",
       "x": 90,
-      "y": 90
+      "y": 270
     }
   }
 }

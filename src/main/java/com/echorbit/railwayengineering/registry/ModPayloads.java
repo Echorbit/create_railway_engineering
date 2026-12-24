@@ -24,6 +24,7 @@ import com.echorbit.railwayengineering.network.SetFrequencyPayload;
 import com.echorbit.railwayengineering.network.SetRangePayload;
 import com.echorbit.railwayengineering.network.StationApproachPayload;
 import com.echorbit.railwayengineering.network.StopMarkerNamePayload;
+import com.echorbit.railwayengineering.network.VehiclePlateSettingsPayload;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
@@ -74,6 +75,8 @@ public final class ModPayloads {
                 AtcUncouplePayload::handle);
         registrar.playToServer(StopMarkerNamePayload.TYPE, StopMarkerNamePayload.CODEC,
                 StopMarkerNamePayload::handle);
+        registrar.playToServer(VehiclePlateSettingsPayload.TYPE, VehiclePlateSettingsPayload.CODEC,
+                VehiclePlateSettingsPayload::handle);
         registrar.playToServer(SetCruisePayload.TYPE, SetCruisePayload.CODEC,
                 SetCruisePayload::handle);
         registrar.playToClient(AtcConsistPayload.TYPE, AtcConsistPayload.CODEC,

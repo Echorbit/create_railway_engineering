@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.blockentity;
 
 import com.echorbit.railwayengineering.block.PointMachineBlock;
+import com.echorbit.railwayengineering.logic.BogeyIndex;
 import com.echorbit.railwayengineering.logic.GogglePanel;
 import com.echorbit.railwayengineering.logic.RailwaysBridge;
 import com.echorbit.railwayengineering.logic.SimuRailBridge;
@@ -88,6 +89,24 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
 
     /** Ticks between looks for the switch this machine drives. */
     private static final int LOOK_PERIOD = 20;
+
+    /**
+     * How near the throat a bogey has to stand for the points to count as under wheels, blocks.
+     *
+     * <p><b>A hard interlock, not a hint.</b> The route table already avoids rewriting a switch
+     * while its own train's plan mileage is near the passage, but that is arithmetic on a plan and
+     * a train can still be on the points for other reasons: a second train, a player-driven rake,
+     * a plan whose mileage jumped when the graph was rebuilt, or the player's own cycle. Throwing
+     * points under a bogey sends the leading car one way and the trailing car the other, and no
+     * lamp or log afterwards can put the coupler back. Interlocking mods and the newer AI traffic
+     * controllers both refuse to move points while occupied; this is the same rule, read from the
+     * bogeys themselves rather than from any train's opinion of where it is.
+     *
+     * <p>Three and a half blocks horizontally is the length of the blades and a little of the
+     * rails either side; 2.5 blocks vertically keeps a line passing overhead out of the question.
+     */
+    private static final double POINTS_CLEAR = 3.5;
+    private static final double POINTS_CLEAR_Y = 2.5;
 
     /**
      * Ticks between reading the switch back and driving it again.
@@ -292,7 +311,17 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
     }
 
     public void setTarget(int next) {
-        int kept = next < 0 ? TARGET_NONE : Math.min(roadCount() - 1, next);
+        // <b>A latch is the road that was asked for, not the road count of this tick.</b> Clamping
+        // the request against {@link #roadCount()} turned a transient graph rebuild into a silent
+        // rewrite of the points: while the throat was being rebuilt its connections fell from four
+        // to three for a tenth of a second, the route's own renewal wrote 3 again, `min(3-1, 3)`
+        // stored 2, and the serve that followed threw the blades for the straight road - a for
+        // four-road throat and five blocks before the train. The road count recovered, the route
+        // wrote 3 back, and the record showed "road 2 -> 3" two blocks from a throat whose train
+        // had already crossed it. A road this turnout does not have is refused by {@link #serve}
+        // (the lamp goes to fault) and never turned into a different road behind the caller's
+        // back. The player's cycle already stays inside {@link #roadCount()} by itself.
+        int kept = next < 0 ? TARGET_NONE : next;
         if (kept == target) {
             return;
         }
@@ -701,6 +730,19 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         // ever written.
         int demanded = Turnouts.read(level, switchPos);
         if (demanded != target) {
+            // <b>Points under wheels are not thrown.</b> Wait for the last bogey to clear the
+            // blades, keeping the old demand alive meanwhile so a train already crossing is not
+            // answered by a lapsed lease. The fault lamp says the ask and the rails disagree; it
+            // clears by itself on the first serve after the points are free. One line every ten
+            // seconds per box, through the same throttled complaint as every other refusal.
+            if (wheelsOnPoints(level)) {
+                Turnouts.keep(level, switchPos);
+                Turnouts.complain(level, worldPosition,
+                        "points are under wheels; holding road " + demanded
+                                + " until they clear (asked " + target + ")");
+                setLamp(level, PointMachineBlock.LAMP_FAULT);
+                return;
+            }
             // Refused rather than fudged: a road this turnout has not got is a fault to report, not
             // something to approximate with the nearest branch.
             if (!Turnouts.set(level, switchPos, target)) {
@@ -736,6 +778,28 @@ public class PointMachineBlockEntity extends BlockEntity implements IHaveGoggleI
         }
         setLamp(level, demanded == target ? PointMachineBlock.LAMP_CLEAR
                 : PointMachineBlock.LAMP_FAULT);
+    }
+
+    /** Whether any physical bogey is standing on the throat's points right now. */
+    private boolean wheelsOnPoints(Level level) {
+        if (level == null || switchPos == null) {
+            return false;
+        }
+        double cx = switchPos.getX() + 0.5;
+        double cy = switchPos.getY() + 0.5;
+        double cz = switchPos.getZ() + 0.5;
+        double clear2 = POINTS_CLEAR * POINTS_CLEAR;
+        for (BogeyIndex.Hit hit : BogeyIndex.hits(level)) {
+            if (Math.abs(hit.y() - cy) > POINTS_CLEAR_Y) {
+                continue;
+            }
+            double dx = hit.x() - cx;
+            double dz = hit.z() - cz;
+            if (dx * dx + dz * dz <= clear2) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether this switch has the named road, as {@code yes}/{@code no}, for a diagnostic line. */

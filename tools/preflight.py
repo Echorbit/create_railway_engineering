@@ -20,6 +20,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import zipfile
 
 import local_env
 
@@ -427,6 +428,36 @@ def check_structures(rep: Report):
                      f"removable in game with /create_railway_engineering station strip)")
 
 
+def check_ponder_schematics(rep: Report):
+    """Every registered scene needs its structure file.
+
+    A scene without one starts on an empty level: `showBasePlate` can only reveal blocks that are
+    already there, so the whole scene renders as nothing but text and an outline. That is what
+    happened once, and Ponder only said `Ponder schematic missing: ...` in the log.
+    """
+    source = JAVA / "com/echorbit/railwayengineering/ponder/CrePonderScenes.java"
+    if not source.exists():
+        return
+    text = source.read_text(encoding="utf-8")
+    pairs = re.findall(r'addStoryBoard\(id\("([^"]+)"\),\s*"([^"]+)"', text)
+    if not pairs:
+        rep.err("CrePonderScenes registers no scene (or the registration pattern changed)")
+        return
+    files = {}
+    for scene_id, schematic in pairs:
+        path = ASSETS / f"ponder/{schematic}.nbt"
+        files[scene_id] = path
+        if not path.exists():
+            rep.err(f"scene {scene_id}: no ponder/{schematic}.nbt - the scene would render empty")
+
+    jar = _create_jar()
+    create = zipfile.ZipFile(jar) if jar and pathlib.Path(jar).exists() else None
+    import gen_ponder_schematics as G
+    for problem in G.check({k: v for k, v in files.items() if v.exists()}, create):
+        rep.err(problem)
+    rep.note(f"{len(files)} scene(s), {sum(1 for p in files.values() if p.exists())} schematic(s)")
+
+
 def check_track_props(rep: Report):
     """The track block's property names must match what TrackBlock in create.jar actually
     registers, character for character.
@@ -792,6 +823,7 @@ def main() -> int:
         ("mixin config and injection points", check_mixins),
         ("vanilla unload guard", check_unload_guard),
         ("station structure integrity", check_structures),
+        ("ponder scene schematics", check_ponder_schematics),
     ]
 
     total = 0

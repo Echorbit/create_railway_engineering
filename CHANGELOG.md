@@ -1,5 +1,66 @@
 # Changelog
 
+## 1.21.1-beta.3
+
+Trackside blocks got their own ponder scenes, carriages got identity plates, and block sections
+stopped treating a train on the neighbouring road as an obstacle.
+
+### Added
+
+- **Ponder scenes for the Stop Marker, the Automatic Point Machine, the ATC Unit, the Retarder
+  Track, the Speed Section and the Train Gearbox.** Each scene shows the block where it belongs and
+  states what the item name cannot: a marker is a name and not a brake, the point machine's lamp is
+  dark only until a road is asked of it, the retarder is a limiter rather than a handbrake, a
+  measuring section answers both as a redstone strength and as a reading over a link, and the
+  gearbox distinguishes the face that takes rotation from the face that gives it.
+- **Carriage plates.** A wall-mounted plate that travels with the car through coupling,
+  uncoupling and blueprinting:
+  - **One serial per car, unique to the save.** Serials start at `C000001` and are never reused.
+    Several plates on one carriage share one identity; a rename on any plate updates the rest
+    within 5 ticks. A car copied by a blueprint finds its serial already owned by the original
+    sub-level and is issued a fresh serial shared by all of its plates.
+  - **Custom carriage name.** The plate shows the serial by default; once the carriage name is
+    set, the plate shows the name and hides the serial. Clearing the name restores the serial. A
+    named name tag writes the name directly and is not consumed.
+  - **Editable finish with live preview.** The settings window edits the name, lettering colour,
+    size (50%-150%), bold, italic, face colour and border colour. Colours can be picked from
+    swatches or typed as six-digit RGB hex. The plate itself is drawn by a block entity renderer,
+    so the rim, enamel, rivets and styled text change per car.
+  - **Consumers.** Goggles report the serial, name and position; the ATC unit's consist list uses
+    the plate name for trailers that have no driver's desk.
+- **Physical wheel-on-points interlock for point machines.** While any bogey is within 3.5 blocks
+  laterally and 2.5 blocks vertically of the points, the machine refuses to move the switch and
+  lights its fault lamp instead of working the points under the train.
+
+### Changed
+
+- **Block sections follow physical projection.** A train's clearance is now measured to the
+  polyline of its planned route rather than to the nearest sample point, and lease claims are
+  separated from physical occupancy. A wheel on a foreign road blocks a plan only when it projects
+  onto the planning train's own corridor (within 1.5 blocks laterally); trains on an adjacent track
+  are skipped when matching the bogey's section to the planned section.
+- **Train gearbox faces corrected.** The output face was rendered on the wrong side because its
+  blockstate quarter-turns were reversed; east/west turns now match the model, and the ponder text
+  names the input and output faces explicitly.
+- **Create's borrowed scenes are refused per entry, not per item.** Create registers its three
+  track-laying scenes against every track material, so all six of this mod's track blocks carried
+  them. A per-item refusal would also have refused this mod's own scenes on the same blocks, so
+  the filter now drops the entries registered by another mod - which is exactly the set Create
+  lends.
+- **ATC consist panel centred horizontally.** The consist detail window moves from the left edge
+  to the horizontal centre of the screen; its vertical position is unchanged, and hit-testing uses
+  the same rectangle.
+
+### Fixed
+
+- **False held section ahead on a parallel road.** A train on a neighbouring track could occupy
+  the section ahead and hold a train whose own road was clear. Clearance now uses segment
+  projection and corridor filtering, and an obstacle is ignored when its bogey belongs to a
+  different section from the planned point.
+- **Point machine silently dropped requests.** Removing the target clamp lets the machine reject an
+  impossible request through the faulty lamp instead of silently substituting another road. The
+  road lookup on a path was also reading past the end of a three-letter path.
+
 ## 1.21.1-beta.2
 
 The Stop Marker had no recipe, which made it the one block a survival railway could not build. It has

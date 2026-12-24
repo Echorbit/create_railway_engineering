@@ -1,6 +1,7 @@
 package com.echorbit.railwayengineering.logic;
 
 import com.echorbit.railwayengineering.blockentity.DriverCabBlockEntity;
+import com.echorbit.railwayengineering.blockentity.VehiclePlateBlockEntity;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -52,8 +53,29 @@ public final class Consist {
      * @param lead      the desk that drives it; never null - a lone desk is its own lead
      * @param cars      the car each desk stands on; empty for a desk standing in the world
      */
+    /**
+     * A carriage plate read off a car: its save-unique serial and the player's name for the car.
+     *
+     * <p>The number is the identity the save issued; the name is what people and the ATC roster
+     * read. An unnamed plate is displayed by its number. The position is only kept to make the
+     * choice deterministic when a car happens to carry more than one plate.
+     */
+    public record CarPlate(String number, String name, BlockPos pos) {
+
+        /** What a panel prints: the chosen name, or the serial until one is given. */
+        public String displayName() {
+            return name == null || name.isEmpty() ? (number == null ? "" : number) : name;
+        }
+    }
+
     public record Info(Set<UUID> subLevels, List<DriverCabBlockEntity> cabs,
-                       DriverCabBlockEntity lead, Map<DriverCabBlockEntity, UUID> cars) {
+                       DriverCabBlockEntity lead, Map<DriverCabBlockEntity, UUID> cars,
+                       Map<UUID, CarPlate> plates) {
+
+        /** The carriage plate fitted to this car, or null when it carries none. */
+        public CarPlate plateOf(UUID car) {
+            return car == null ? null : plates.get(car);
+        }
 
         /**
          * How many <b>locomotives</b> are under this one driver.
@@ -216,7 +238,8 @@ public final class Consist {
     }
 
     private static Info lone(DriverCabBlockEntity self) {
-        return new Info(Set.of(), self == null ? List.of() : List.of(self), self, Map.of());
+        return new Info(Set.of(), self == null ? List.of() : List.of(self), self, Map.of(),
+                Map.of());
     }
 
     private static Info build(Level level, UUID mine, DriverCabBlockEntity self) {
@@ -258,8 +281,37 @@ public final class Consist {
         }
         cabs.sort(BY_NUMBER);
 
+        // Carriage plates: all plates on one car share a single identity from VehicleNumbers, so
+        // whichever plate is read gives the same serial and name. The lowest position is still
+        // chosen to make the reported position deterministic when a car carries several plates.
+        Map<UUID, CarPlate> plates = new HashMap<>();
+        Map<UUID, Map<BlockPos, BlockEntity>> byCar = SableBogeys.blocksBySubLevel(level);
+        for (UUID car : group) {
+            Map<BlockPos, BlockEntity> blocks = byCar.get(car);
+            if (blocks == null) {
+                continue;
+            }
+            BlockPos bestPos = null;
+            String bestNumber = "";
+            String bestName = "";
+            for (Map.Entry<BlockPos, BlockEntity> entry : blocks.entrySet()) {
+                if (!(entry.getValue() instanceof VehiclePlateBlockEntity plate)
+                        || plate.isRemoved()) {
+                    continue;
+                }
+                if (bestPos == null || entry.getKey().asLong() < bestPos.asLong()) {
+                    bestPos = entry.getKey();
+                    bestNumber = plate.plateNumber();
+                    bestName = plate.carName();
+                }
+            }
+            if (bestPos != null) {
+                plates.put(car, new CarPlate(bestNumber, bestName, bestPos.immutable()));
+            }
+        }
+
         return new Info(Set.copyOf(group), List.copyOf(cabs), pickLead(cabs, cars),
-                Map.copyOf(cars));
+                Map.copyOf(cars), Map.copyOf(plates));
     }
 
     /**

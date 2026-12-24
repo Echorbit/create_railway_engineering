@@ -11,6 +11,7 @@ import com.echorbit.railwayengineering.blockentity.SectionSensorBlockEntity;
 import com.echorbit.railwayengineering.blockentity.SensorTrackBlockEntity;
 import com.echorbit.railwayengineering.blockentity.StopMarkerBlockEntity;
 import com.echorbit.railwayengineering.blockentity.TrainGearboxBlockEntity;
+import com.echorbit.railwayengineering.blockentity.VehiclePlateBlockEntity;
 import com.echorbit.railwayengineering.logic.SensorKind;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -100,6 +101,15 @@ public final class ModBlockEntities {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<PointMachineBlockEntity>> POINT_MACHINE =
             TYPES.register("point_machine", () -> BlockEntityType.Builder
                     .of(PointMachineBlockEntity::new, ModBlocks.POINT_MACHINE.get())
+                    .build(null));
+
+    /**
+     * Carriage plate. An ordinary block entity with no kinetic role: it holds the vehicle serial
+     * and the carriage name and is scanned by the consist resolver once per car.
+     */
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<VehiclePlateBlockEntity>> VEHICLE_PLATE =
+            TYPES.register("vehicle_plate", () -> BlockEntityType.Builder
+                    .of(VehiclePlateBlockEntity::new, ModBlocks.VEHICLE_PLATE.get())
                     .build(null));
 
     private ModBlockEntities() {

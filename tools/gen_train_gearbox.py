@@ -407,15 +407,17 @@ def build_item() -> dict:
 # ------------------------------------------------------------------ blockstate
 
 # The model is drawn along +Y, so the variants are the standard directional ones: +Y has to land on
-# the block's FACING, which is the output face. Same set Create uses for its rods, and the opposite
-# convention to the old z-aligned model this replaces.
+# the block's FACING, which is the output face. The Y angle is measured clockwise seen from above
+# (vanilla lightning_rod / end_rod): north 0, east 90, south 180, west 270. The old table had east
+# and west exchanged, which drew the yellow output ring on the input face when the block was
+# FACING east or west - the model and the block's logic disagreed.
 ROTATION = {
     "up": {},
     "down": {"x": 180},
     "north": {"x": 90},
     "south": {"x": 90, "y": 180},
-    "east": {"x": 90, "y": 270},
-    "west": {"x": 90, "y": 90},
+    "east": {"x": 90, "y": 90},
+    "west": {"x": 90, "y": 270},
 }
 
 

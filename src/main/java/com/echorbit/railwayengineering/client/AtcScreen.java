@@ -2354,12 +2354,14 @@ public class AtcScreen extends AbstractContainerScreen<AtcMenu> {
      * full-screen map is that the map continues behind everything, and a modal would hide the
      * railway while the colour was being chosen.
      */
-    /** Where the car list sits: down the left edge, under the buttons. */
+    /** Where the car list sits: centred on the display so the detail window reads as a popup. */
     private int[] carsRect(int rows) {
         int width = 252;
         int height = 18 + Math.max(1, rows) * CARS_STEP + 4;
         height = Math.min(height, imageHeight - TOP_BAR - BOTTOM_BAR - 12);
-        return new int[]{MARGIN, TOP_BAR + 8, width, height};
+        int x = Math.max(0, (imageWidth - width) / 2);
+        int y = TOP_BAR + 8;
+        return new int[]{x, y, width, height};
     }
 
     /**

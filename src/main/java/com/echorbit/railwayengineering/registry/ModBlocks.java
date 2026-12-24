@@ -12,6 +12,7 @@ import com.echorbit.railwayengineering.block.SectionSensorBlock;
 import com.echorbit.railwayengineering.block.StopMarkerBlock;
 import com.echorbit.railwayengineering.block.TrainCabBlock;
 import com.echorbit.railwayengineering.block.TrainGearboxBlock;
+import com.echorbit.railwayengineering.block.VehiclePlateBlock;
 import com.echorbit.railwayengineering.logic.SensorKind;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
@@ -128,6 +129,14 @@ public final class ModBlocks {
      */
     public static final DeferredHolder<Block, PointMachineBlock> POINT_MACHINE =
             BLOCKS.register("point_machine", () -> new PointMachineBlock(props()));
+
+    /**
+     * Carriage plate: a small tablet fitted to a car's structure carrying a save-unique serial and
+     * the carriage name the player gives it. It does not create power or command anything; it is the
+     * vehicle-level identity the ATC roster reads for trailers that have no driver's desk.
+     */
+    public static final DeferredHolder<Block, VehiclePlateBlock> VEHICLE_PLATE =
+            BLOCKS.register("vehicle_plate", () -> new VehiclePlateBlock(props().noCollission()));
 
     private static BlockBehaviour.Properties props() {
         return BlockBehaviour.Properties.of()

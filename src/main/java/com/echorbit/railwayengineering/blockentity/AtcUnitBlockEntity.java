@@ -1791,6 +1791,12 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             String name = "";
             if (engine == null) {
                 kind = AtcConsistPayload.WAGON;
+                // A trailer has no desk to carry a name, so its carriage plate is the identity the
+                // roster reads. Unplated wagons stay blank and print as a dash.
+                Consist.CarPlate plate = info.plateOf(car);
+                if (plate != null) {
+                    name = plate.displayName();
+                }
             } else {
                 name = engine.displayName();
                 if (leadCar != null && leadCar.equals(car)) {
@@ -2211,6 +2217,13 @@ public class AtcUnitBlockEntity extends SmartBlockEntity
             Set<UUID> mine = Consist.of(level, cab).subLevels();
             if (roadOpen) {
                 blockAhead = BlockNetwork.clearAhead(level, mine, pilot, stopping);
+                // The wheels themselves, independent of the section table: a train standing just
+                // ahead on this plan is a stop even if the graph was rebuilt under the occupancy
+                // map that was supposed to name its block.
+                double wheelsAhead = BlockNetwork.obstacleAhead(level, mine, pilot, stopping);
+                if (wheelsAhead < blockAhead) {
+                    blockAhead = wheelsAhead;
+                }
             } else {
                 blockAhead = 0;
             }
